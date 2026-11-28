@@ -81,14 +81,14 @@ export class DynamicStyle {
     border-left: 1px solid ${rimSide};
     border-right: 1px solid ${rimSide};
     border-bottom: 1px solid ${rimBottom};
-    box-shadow: inset 0 2px 3px 0 ${rimHighlight}, 0 10px 26px rgba(0, 0, 0, 0.22);
+    box-shadow: inset 0 2px 3px 0 ${rimHighlight};
     transition-duration: ${durationMs}ms;
 }
 
 .lgs-dock-surface.lgs-hovered {
     border-top-color: ${rimShimmer};
     border-left-color: ${rimShimmer};
-    box-shadow: inset 0 2px 3px 0 ${rimShimmer}, 0 10px 26px rgba(0, 0, 0, 0.22);
+    box-shadow: inset 0 2px 3px 0 ${rimShimmer};
 }
 
 .lgs-dock-icon {
@@ -99,7 +99,7 @@ export class DynamicStyle {
 .lgs-dock-icon:hover,
 .lgs-dock-icon.lgs-hovered {
     background-color: rgba(255, 255, 255, ${(0.12 + spec * 0.24).toFixed(3)});
-    box-shadow: inset 0 1px 0 0 ${rimShimmer}, 0 4px 12px rgba(0, 0, 0, 0.16);
+    box-shadow: inset 0 1px 0 0 ${rimShimmer};
 }
 
 .lgs-dock-icon.lgs-pressed {
@@ -114,7 +114,7 @@ export class DynamicStyle {
     border-left: 1px solid ${rimSide};
     border-right: 1px solid ${rimSide};
     border-bottom: 1px solid ${rimBottom};
-    box-shadow: inset 0 1px 0 0 ${rimHighlight}, 0 14px 36px rgba(0, 0, 0, 0.28);
+    box-shadow: inset 0 1px 0 0 ${rimHighlight};
 }
 
 .lgs-glass-preview-card {
@@ -126,7 +126,7 @@ export class DynamicStyle {
 .lgs-glass-preview-card.lgs-hovered {
     background-color: ${cardHover};
     border-color: ${rimShimmer};
-    box-shadow: inset 0 1px 0 0 ${rimShimmer}, 0 8px 20px rgba(0, 0, 0, 0.20);
+    box-shadow: inset 0 1px 0 0 ${rimShimmer};
 }
 
 .lgs-glass-notification {
@@ -136,13 +136,13 @@ export class DynamicStyle {
     border-left: 1px solid ${rimSide};
     border-right: 1px solid ${rimSide};
     border-bottom: 1px solid ${rimBottom};
-    box-shadow: inset 0 1px 0 0 ${rimHighlight}, 0 12px 30px rgba(0, 0, 0, 0.24);
+    box-shadow: inset 0 1px 0 0 ${rimHighlight};
     transition-duration: ${durationMs}ms;
 }
 
 .lgs-glass-notification.lgs-hovered {
     border-top-color: ${rimShimmer};
-    box-shadow: inset 0 1px 0 0 ${rimShimmer}, 0 16px 36px rgba(0, 0, 0, 0.30);
+    box-shadow: inset 0 1px 0 0 ${rimShimmer};
 }
 
 .lgs-glass-popover {
@@ -151,7 +151,7 @@ export class DynamicStyle {
     border-left: 1px solid ${rimSide};
     border-right: 1px solid ${rimSide};
     border-bottom: 1px solid ${rimBottom};
-    box-shadow: inset 0 1px 0 0 ${rimHighlight}, 0 16px 40px rgba(0, 0, 0, 0.26);
+    box-shadow: inset 0 1px 0 0 ${rimHighlight};
 }
 
 /* Compound selectors beat BMS's important border/shadow reset. */
@@ -162,7 +162,7 @@ export class DynamicStyle {
     border-left: 1px solid ${rimSide} !important;
     border-right: 1px solid ${rimSide} !important;
     border-bottom: 1px solid ${rimBottom} !important;
-    box-shadow: inset 0 1px 0 0 ${rimHighlight}, 0 6px 18px rgba(0, 0, 0, 0.16) !important;
+    box-shadow: inset 0 1px 0 0 ${rimHighlight} !important;
 }
 
 .lgs-menu-item {
@@ -187,7 +187,7 @@ export class DynamicStyle {
     border-left: 1px solid ${rimSide};
     border-right: 1px solid ${rimSide};
     border-bottom: 1px solid ${rimBottom};
-    box-shadow: inset 0 1px 0 0 ${rimHighlight}, 0 4px 12px rgba(0, 0, 0, 0.16);
+    box-shadow: inset 0 1px 0 0 ${rimHighlight};
     transition-duration: ${durationMs}ms;
 }
 
@@ -203,7 +203,7 @@ export class DynamicStyle {
 .lgs-glass-folder.lgs-hovered {
     border-top-color: ${rimShimmer};
     border-left-color: ${rimShimmer};
-    box-shadow: inset 0 1px 2px 0 ${rimShimmer}, 0 6px 16px rgba(0, 0, 0, 0.18);
+    box-shadow: inset 0 1px 2px 0 ${rimShimmer};
 }
 
 /* Top Bar: Ultra-low-power static glass + touch liquid pills */
@@ -226,7 +226,7 @@ export class DynamicStyle {
     border-left: 1px solid ${rimSide};
     border-right: 1px solid ${rimSide};
     border-bottom: 1px solid ${rimBottom};
-    box-shadow: inset 0 1px 0 0 ${rimHighlight}, 0 6px 18px rgba(0, 0, 0, 0.20);
+    box-shadow: inset 0 1px 0 0 ${rimHighlight};
     transition-duration: ${durationMs}ms;
 }
 
@@ -241,7 +241,7 @@ export class DynamicStyle {
 
 .lgs-panel-button.lgs-hovered {
     background-color: rgba(255, 255, 255, ${(0.14 + spec * 0.22).toFixed(3)});
-    box-shadow: inset 0 1px 0 0 ${rimShimmer}, 0 2px 8px rgba(0, 0, 0, 0.16);
+    box-shadow: inset 0 1px 0 0 ${rimShimmer};
 }
 
 .lgs-panel-button.lgs-pressed {

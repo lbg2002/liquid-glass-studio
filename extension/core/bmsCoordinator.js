@@ -247,10 +247,7 @@ export class BmsCoordinator {
             effectList.push(noiseDict.end());
         }
 
-        const effectsArray = GLib.Variant.new_array(
-            new GLib.VariantType('a{sv}'),
-            effectList
-        );
+        const effectsArray = new GLib.Variant('av', effectList);
         const pipelineDict = new GLib.VariantDict(null);
         pipelineDict.insert_value('name', new GLib.Variant('s', name));
         pipelineDict.insert_value('effects', effectsArray);

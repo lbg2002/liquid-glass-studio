@@ -302,7 +302,10 @@ export class SurfaceBinder {
         if (!rec.scalable || !rec.actor)
             return;
         if (!rec.savedPivot) {
-            rec.savedPivot = rec.actor.pivot_point.copy();
+            const pivot = rec.actor.pivot_point;
+            rec.savedPivot = pivot
+                ? new Graphene.Point({ x: pivot.x, y: pivot.y })
+                : new Graphene.Point({ x: 0, y: 0 });
             rec.actor.pivot_point = CENTER_PIVOT;
         }
         const capped = rec.kind === 'panel-btn'
