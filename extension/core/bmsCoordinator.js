@@ -291,16 +291,16 @@ export class BmsCoordinator {
 
         // 2. Popup pipeline: real underlying-window refraction + readable frosted tint
         const popupTintColor = dark
-            ? [0.11, 0.13, 0.18, 0.72]
-            : baseTint;
+            ? [0.10, 0.12, 0.16, 0.88]
+            : [baseTint[0], baseTint[1], baseTint[2], Math.max(baseTint[3] ?? 0.22, 0.82)];
         const popupTintAmount = dark
-            ? clamp(Math.max(config.tintStrength, 0.34), 0.24, 0.62)
-            : clamp(Math.max(config.tintStrength, 0.22), 0.14, 0.55);
+            ? clamp(Math.max(config.tintStrength + 0.42, 0.58), 0.48, 0.80)
+            : clamp(Math.max(config.tintStrength + 0.34, 0.48), 0.38, 0.74);
 
         const popupPipeline = this._buildPipelineVariant('Liquid Glass Popup', 'lgs_popup', {
             saturation: 1.12,
             strength: clamp(config.refractionStrength, 0.0, 1.0),
-            blurRadius: clamp(Math.max(6, config.blurRadius + 2), 0, 48),
+            blurRadius: clamp(Math.max(18, config.blurRadius * 3 + 6), 0, 48),
             edgeSize: config.bezelWidth,
             falloff: config.glassThickness,
             refractionStyle: snell,

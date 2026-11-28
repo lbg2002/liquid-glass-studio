@@ -5,7 +5,7 @@ from pathlib import Path
 import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
 APP_DIR = Path(__file__).resolve().parent
 if str(APP_DIR) not in sys.path:
@@ -15,8 +15,11 @@ from preview_widget import LiquidGlassPreviewWidget
 from settings_bridge import SettingsBridge, format_rgba, parse_rgba
 
 APP_CSS = """
+.lgs-preview-dock {
+    background-color: alpha(@headerbar_bg_color, 0.55);
+}
 .lgs-preview-frame {
-    border-radius: 16px;
+    border-radius: 14px;
     border: 1px solid alpha(@borders, 0.8);
 }
 .lgs-preset-card {
@@ -40,19 +43,50 @@ APP_CSS = """
     background-color: alpha(@accent_bg_color, 0.18);
     color: @accent_color;
 }
+.lgs-value-pill {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    color: @accent_color;
+}
 """
+
+PRESET_NOVICE_HINTS = {
+    'ios27-clear': '通透自然、接近原生苹果质感，适合大多数壁纸与日常使用',
+    'aurora-prism': '悬浮胶囊顶栏 + 触碰冰蓝紫罗兰扫光，喜欢氛围感可以选它',
+    'ios27-tinted': '磨砂与底色遮罩更强，桌面背景很花或浅色窗口多时最清晰',
+    'ios27-warm-dock': '保留温暖琥珀色调与暖金流光，适合暖色系桌面壁纸',
+    'ios26-vivid': '边缘彩虹色散与透镜弯曲感最明显，追求炫彩玻璃视觉可选',
+    'ultra-eco': '完全关闭 GPU 玻璃渲染，仅保留轻盈半透明描边，最省电',
+}
+
+
+def format_slider_value(val: float, is_int: bool, digits: int, as_percent: bool, unit: str) -> str:
+    if as_percent:
+        return f'{round(val * 100)}%'
+    num = f'{int(round(val))}' if is_int else f'{val:.{digits}f}'
+    if unit == '°':
+        return f'{num}°'
+    return f'{num} {unit}' if unit else num
+
+
+def values_match(cur, default, is_int: bool) -> bool:
+    if cur is None or default is None:
+        return True
+    if is_int:
+        return int(round(cur)) == int(round(default))
+    return abs(float(cur) - float(default)) < 1e-4
 
 
 class LiquidGlassWindow(Adw.ApplicationWindow):
     def __init__(self, app: Adw.Application):
         super().__init__(application=app, title='Liquid Glass Studio · 液态玻璃管理器')
-        self.set_default_size(980, 740)
-        self.set_size_request(760, 560)
+        self.set_default_size(1020, 820)
+        self.set_size_request(780, 600)
 
         self.bridge = SettingsBridge()
         self._syncing_ui = False
         self._slider_handlers = []
-        self._switch_bindings = []
+        self._combo_bindings = []
         self._color_bindings = []
         self._preset_cards = {}
 
@@ -62,29 +96,79 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         toolbar = Adw.ToolbarView()
         self._toast_overlay.set_child(toolbar)
 
-        self._stack = Adw.ViewStack()
-        toolbar.set_content(self._stack)
-
         header = Adw.HeaderBar()
         toolbar.add_top_bar(header)
 
+        # Left header: collapse/expand persistent live preview
+        self._preview_toggle = Gtk.ToggleButton(active=True, valign=Gtk.Align.CENTER)
+        toggle_box = Gtk.Box(spacing=6)
+        toggle_box.append(Gtk.Image.new_from_icon_name('view-reveal-symbolic'))
+        toggle_box.append(Gtk.Label(label='预览'))
+        self._preview_toggle.set_child(toggle_box)
+        self._preview_toggle.set_tooltip_text('展开或收起顶部的实时交互预览画布')
+        header.pack_start(self._preview_toggle)
+
+        self._stack = Adw.ViewStack()
         switcher = Adw.ViewSwitcher(stack=self._stack, policy=Adw.ViewSwitcherPolicy.WIDE)
         header.set_title_widget(switcher)
 
-        # Header controls: Test Notification + Master Enable Switch
-        notif_btn = Gtk.Button(label='测试通知')
-        notif_btn.set_tooltip_text('发送一条原生测试通知以体验液态玻璃悬浮与点击效果')
+        # Right header: Test notification + Master switch
+        notif_btn = Gtk.Button(label='发测试通知')
+        notif_btn.set_tooltip_text('在桌面右上角弹出一条通知，体验真实液态玻璃悬浮与点击效果')
         notif_btn.connect('clicked', self._on_test_notification)
         header.pack_end(notif_btn)
 
         self._master_switch = Gtk.Switch(valign=Gtk.Align.CENTER)
-        self._master_switch.set_tooltip_text('全局启用 / 暂停液态玻璃引擎')
+        self._master_switch.set_tooltip_text('总开关：随时开启或暂停全部液态玻璃效果')
         self.bridge.settings.bind('enabled', self._master_switch, 'active', Gio.SettingsBindFlags.DEFAULT)
         header.pack_end(self._master_switch)
 
-        # Build the 4 pages
-        self._build_overview_page()
-        self._build_material_page()
+        # Persistent collapsible preview dock above tabs
+        content_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self._preview_revealer = Gtk.Revealer(
+            transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN,
+            reveal_child=True,
+        )
+        self._preview_toggle.bind_property(
+            'active', self._preview_revealer, 'reveal-child',
+            GObject.BindingFlags.BIDIRECTIONAL | GObject.BindingFlags.SYNC_CREATE,
+        )
+
+        preview_dock = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, css_classes=['lgs-preview-dock'])
+        preview_dock.set_margin_top(10)
+        preview_dock.set_margin_bottom(10)
+        preview_dock.set_margin_start(18)
+        preview_dock.set_margin_end(18)
+
+        preview_clamp = Adw.Clamp(maximum_size=880, tightening_threshold=640)
+        preview_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        frame = Gtk.Frame(css_classes=['lgs-preview-frame'])
+        frame.set_overflow(Gtk.Overflow.HIDDEN)
+        self._preview = LiquidGlassPreviewWidget()
+        self._preview.set_content_height(300)
+        frame.set_child(self._preview)
+        preview_inner.append(frame)
+
+        hint_lbl = Gtk.Label(
+            label='提示：把鼠标移到上面画布的顶栏、菜单、Dock 图标或通知上并点击，就能实时体验当前参数效果',
+            xalign=0,
+            wrap=True,
+            css_classes=['dim-label', 'caption'],
+        )
+        preview_inner.append(hint_lbl)
+        preview_clamp.set_child(preview_inner)
+        preview_dock.append(preview_clamp)
+        self._preview_revealer.set_child(preview_dock)
+
+        self._stack.set_vexpand(True)
+        content_box.append(self._preview_revealer)
+        content_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        content_box.append(self._stack)
+        toolbar.set_content(content_box)
+
+        # Build 4 novice-friendly pages
+        self._build_quickstart_page()
+        self._build_appearance_page()
         self._build_surfaces_page()
         self._build_power_page()
 
@@ -92,7 +176,6 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         self._refresh_all_ui()
         self._refresh_telemetry()
 
-        # Lightweight 3s telemetry refresh only while window is visible
         self._telemetry_timer_id = GLib.timeout_add_seconds(3, self._on_telemetry_tick)
         self.connect('close-request', self._on_close_request)
 
@@ -122,15 +205,22 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         scrolled.set_child(clamp)
         return scrolled
 
-    def _add_switch_row(self, group: Adw.PreferencesGroup, key: str, title: str, subtitle: str):
+    @staticmethod
+    def _attach_row(container, row: Gtk.Widget):
+        if isinstance(container, Adw.ExpanderRow):
+            container.add_row(row)
+        else:
+            container.add(row)
+
+    def _add_switch_row(self, container, key: str, title: str, subtitle: str):
         row = Adw.SwitchRow(title=title, subtitle=subtitle)
         self.bridge.settings.bind(key, row, 'active', Gio.SettingsBindFlags.DEFAULT)
-        group.add(row)
+        self._attach_row(container, row)
         return row
 
     def _add_slider_row(
         self,
-        group: Adw.PreferencesGroup,
+        container,
         key: str,
         title: str,
         subtitle: str,
@@ -140,31 +230,58 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         digits: int = 2,
         is_int: bool = False,
         mark_custom: bool = True,
+        as_percent: bool = False,
+        unit: str = '',
+        recommend: str = '',
     ):
-        row = Adw.ActionRow(title=title, subtitle=subtitle)
+        full_subtitle = f'{subtitle} · 推荐：{recommend}' if recommend else subtitle
+        row = Adw.ActionRow(title=title, subtitle=full_subtitle)
+        default_val = self.bridge.get_default_value(key)
+
         adj = Gtk.Adjustment(lower=vmin, upper=vmax, step_increment=step, page_increment=step * 5)
         scale = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=adj)
-        scale.set_size_request(210, -1)
-        scale.set_draw_value(True)
-        scale.set_digits(0 if is_int else digits)
-        scale.set_value_pos(Gtk.PositionType.LEFT)
+        scale.set_size_request(180, -1)
+        scale.set_draw_value(False)
         scale.set_valign(Gtk.Align.CENTER)
+        if default_val is not None:
+            scale.add_mark(float(default_val), Gtk.PositionType.BOTTOM, None)
+
+        val_label = Gtk.Label(width_chars=7, xalign=1.0, valign=Gtk.Align.CENTER, css_classes=['lgs-value-pill'])
+
+        reset_btn = Gtk.Button(
+            icon_name='edit-undo-symbolic',
+            valign=Gtk.Align.CENTER,
+            css_classes=['flat', 'circular'],
+        )
+        default_text = (
+            format_slider_value(float(default_val), is_int, digits, as_percent, unit)
+            if default_val is not None else '默认'
+        )
+        reset_btn.set_tooltip_text(f'恢复默认值（{default_text}）')
+        reset_btn.connect('clicked', lambda _b: self.bridge.reset_key(key, mark_custom=mark_custom))
 
         def on_val_changed(sc):
+            val = int(round(sc.get_value())) if is_int else float(round(sc.get_value(), digits))
+            val_label.set_label(format_slider_value(float(val), is_int, digits, as_percent, unit))
+            reset_btn.set_sensitive(not values_match(val, default_val, is_int))
             if self._syncing_ui:
                 return
-            val = int(round(sc.get_value())) if is_int else float(round(sc.get_value(), digits))
             self.bridge.set_value(key, val, mark_custom=mark_custom)
 
         scale.connect('value-changed', on_val_changed)
-        row.add_suffix(scale)
-        group.add(row)
-        self._slider_handlers.append((key, scale, is_int))
+
+        suffix_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, valign=Gtk.Align.CENTER)
+        suffix_box.append(val_label)
+        suffix_box.append(scale)
+        suffix_box.append(reset_btn)
+        row.add_suffix(suffix_box)
+        self._attach_row(container, row)
+        self._slider_handlers.append((key, scale, val_label, reset_btn, default_val, is_int, digits, as_percent, unit))
         return row
 
     def _add_combo_row(
         self,
-        group: Adw.PreferencesGroup,
+        container,
         key: str,
         title: str,
         subtitle: str,
@@ -186,80 +303,13 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
                     on_change(val)
 
         row.connect('notify::selected', on_selected)
-        group.add(row)
-        self._switch_bindings.append((key, row, options))
+        self._attach_row(container, row)
+        self._combo_bindings.append((key, row, options))
         return row
-
-    # ---------------- Page 1: Overview & Live Preview ----------------
-    def _build_overview_page(self):
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
-
-        preview_group = Adw.PreferencesGroup(
-            title='实时交互预览画布（顶栏静态 + 触碰即渲模拟）',
-            description='将鼠标悬停或点击顶栏按钮、Dock 胶囊、图标或通知横幅，体验“平时极简静态 · 触碰瞬时液态流光”',
-        )
-        frame = Gtk.Frame(css_classes=['lgs-preview-frame'])
-        frame.set_overflow(Gtk.Overflow.HIDDEN)
-        self._preview = LiquidGlassPreviewWidget()
-        frame.set_child(self._preview)
-        preview_group.add(frame)
-        box.append(preview_group)
-
-        # Preset cards
-        preset_group = Adw.PreferencesGroup(
-            title='风格预设',
-            description='一键切换贴合 iOS 27 / iOS 26 的液态玻璃配方，或切换到零功耗纯 CSS 方案',
-        )
-        flow = Gtk.FlowBox(
-            selection_mode=Gtk.SelectionMode.NONE,
-            max_children_per_line=3,
-            min_children_per_line=2,
-            column_spacing=10,
-            row_spacing=10,
-            homogeneous=True,
-        )
-        for preset in self.bridge.presets:
-            pid = preset['id']
-            btn = Gtk.Button(css_classes=['lgs-preset-card', 'flat'])
-            btn.connect('clicked', self._on_preset_clicked, pid)
-
-            vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-            top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            title_lbl = Gtk.Label(label=preset['name'], xalign=0, hexpand=True)
-            title_lbl.add_css_class('heading')
-            badge_lbl = Gtk.Label(label=preset.get('badge', ''), css_classes=['lgs-badge'])
-            top_row.append(title_lbl)
-            top_row.append(badge_lbl)
-
-            sub_lbl = Gtk.Label(label=preset['subtitle'], xalign=0, wrap=True)
-            sub_lbl.add_css_class('dim-label')
-            sub_lbl.add_css_class('caption')
-
-            vbox.append(top_row)
-            vbox.append(sub_lbl)
-            btn.set_child(vbox)
-            flow.append(btn)
-            self._preset_cards[pid] = btn
-
-        preset_group.add(flow)
-        box.append(preset_group)
-
-        # Live runtime status summary
-        status_group = Adw.PreferencesGroup(title='实时功耗与渲染遥测')
-        self._row_effective = Adw.ActionRow(title='当前运行策略', subtitle='检测中…')
-        self._row_power = Adw.ActionRow(title='电源与功耗配置', subtitle='检测中…')
-        self._row_gpu = Adw.ActionRow(title='着色器实时状态', subtitle='检测中…')
-        status_group.add(self._row_effective)
-        status_group.add(self._row_power)
-        status_group.add(self._row_gpu)
-        box.append(status_group)
-
-        page = self._stack.add_titled(self._wrap_page(box), 'overview', '总览与预览')
-        page.set_icon_name('view-reveal-symbolic')
 
     def _add_color_row(
         self,
-        group: Adw.PreferencesGroup,
+        container,
         key: str,
         title: str,
         subtitle: str,
@@ -281,251 +331,445 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
 
         btn.connect('notify::rgba', on_rgba)
         row.add_suffix(btn)
-        group.add(row)
+        self._attach_row(container, row)
         self._color_bindings.append((key, btn))
         return row
 
-    # ---------------- Page 2: Optical Material & Shimmer ----------------
-    def _build_material_page(self):
+    # ---------------- Page 1: Quick Start ----------------
+    def _build_quickstart_page(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
 
-        g1 = Adw.PreferencesGroup(
-            title='iOS 27 通透度与明暗色彩（Clear ↔ Tinted）',
-            description='支持亮色与暗色桌面独立调色，平衡透明玻璃美感与文字对比度',
+        preset_group = Adw.PreferencesGroup(
+            title='第一步：直接选一个喜欢的风格（新手推荐）',
+            description='点一下卡片就能立刻套用整套调好的参数，不用自己一个个摸索滑块',
         )
-        self._add_slider_row(g1, 'tint-strength', '着色浓度 (Clear ↔ Tinted)', '值越高文字对比度越强，越低越接近透明水晶', 0.0, 0.85, 0.01)
-        self._add_color_row(g1, 'tint-color', '亮色模式玻璃染色', '浅色壁纸/主题下的玻璃基底色调与溢光底色')
-        self._add_switch_row(g1, 'adaptive-theme-tint', '明暗主题自动切换色调', '系统处于深色模式时自动启用下方暗色玻璃配色')
-        self._add_color_row(g1, 'dark-mode-tint-color', '暗色模式玻璃染色', '深色模式下更沉稳通透的暗灰/幽蓝玻璃底色')
-        self._add_slider_row(g1, 'blur-radius', '内部模糊半径', 'iOS 27 推荐 3–8 px；0 表示纯折射不模糊', 0, 32, 1, is_int=True)
-        self._add_slider_row(g1, 'corner-radius', '玻璃胶囊圆角', '统一应用于 Dock 边缘光圈、通知横幅与悬浮预览卡片', 6, 40, 1, is_int=True)
-        box.append(g1)
+        flow = Gtk.FlowBox(
+            selection_mode=Gtk.SelectionMode.NONE,
+            max_children_per_line=3,
+            min_children_per_line=2,
+            column_spacing=10,
+            row_spacing=10,
+            homogeneous=True,
+        )
+        for preset in self.bridge.presets:
+            pid = preset['id']
+            btn = Gtk.Button(css_classes=['lgs-preset-card', 'flat'])
+            btn.connect('clicked', self._on_preset_clicked, pid)
+
+            vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            title_lbl = Gtk.Label(label=preset['name'], xalign=0, hexpand=True, wrap=True)
+            title_lbl.add_css_class('heading')
+            badge_lbl = Gtk.Label(label=preset.get('badge', ''), css_classes=['lgs-badge'], valign=Gtk.Align.START)
+            top_row.append(title_lbl)
+            top_row.append(badge_lbl)
+
+            sub_lbl = Gtk.Label(
+                label=PRESET_NOVICE_HINTS.get(pid, preset['subtitle']),
+                xalign=0,
+                wrap=True,
+                css_classes=['dim-label', 'caption'],
+            )
+            vbox.append(top_row)
+            vbox.append(sub_lbl)
+            btn.set_child(vbox)
+            flow.append(btn)
+            self._preset_cards[pid] = btn
+
+        preset_group.add(flow)
+        box.append(preset_group)
+
+        quick_group = Adw.PreferencesGroup(
+            title='第二步：遇到常见小问题？点这里一键调整',
+            description='想微调某一方面但不知道动哪个参数时，直接用下面三个快捷按钮',
+        )
+        quick_actions = [
+            (
+                '弹窗或菜单背景太透明、文字看不清？',
+                '自动提高磨砂模糊半径与底色遮罩浓度，文字立刻清晰',
+                '一键变清晰',
+                {'tint-strength': 0.34, 'blur-radius': 12},
+                '已提高磨砂与遮罩浓度，菜单文字更清晰',
+            ),
+            (
+                '觉得界面太朴素，想带点高级彩色流光？',
+                '开启触碰时的一次性冰蓝紫罗兰流光，平时依然 0 功耗',
+                '开启轻柔极光',
+                {'shimmer-style': 'aurora', 'shimmer-intensity': 0.55, 'shimmer-sweep-on-touch': True},
+                '已开启极光双色触碰流光',
+            ),
+            (
+                '担心显卡或电池消耗，想尽量省电？',
+                '切换为“触碰即渲 + 静态底座”，闲置时零额外 GPU 开销',
+                '一键省电',
+                {'render-mode': 'touch-only', 'idle-dock-backdrop': 'static-glass', 'frost-noise': 0.0},
+                '已切换为低功耗省电配置',
+            ),
+        ]
+        for title, subtitle, btn_label, updates, toast_msg in quick_actions:
+            row = Adw.ActionRow(title=title, subtitle=subtitle)
+            btn = Gtk.Button(label=btn_label, valign=Gtk.Align.CENTER)
+            btn.connect('clicked', self._on_quick_adjust, updates, toast_msg)
+            row.add_suffix(btn)
+            quick_group.add(row)
+        box.append(quick_group)
+
+        status_group = Adw.PreferencesGroup(title='当前运行状态一览')
+        self._row_effective = Adw.ActionRow(title='渲染与供电状态', subtitle='检测中…')
+        self._row_gpu = Adw.ActionRow(title='桌面扩展连接情况', subtitle='检测中…')
+        status_group.add(self._row_effective)
+        status_group.add(self._row_gpu)
+        box.append(status_group)
+
+        page = self._stack.add_titled(self._wrap_page(box), 'quickstart', '快速开始')
+        page.set_icon_name('starred-symbolic')
+
+    # ---------------- Page 2: Appearance ----------------
+    def _build_appearance_page(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+
+        g_basic = Adw.PreferencesGroup(
+            title='常用外观调节（新手调这 5 项就够了）',
+            description='每条滑块下方的小竖线代表默认值，点最右侧撤销按钮可恢复单个参数',
+        )
+        self._add_slider_row(
+            g_basic, 'tint-strength', '底色遮罩浓度（透明 ↔ 清晰）',
+            '往左更透明像水晶，往右磨砂遮罩更浓、白字更清楚',
+            0.0, 0.85, 0.01, as_percent=True, recommend='15% ~ 35%',
+        )
+        self._add_slider_row(
+            g_basic, 'blur-radius', '背景磨砂程度',
+            '往左背景轮廓清楚，往右背景更朦胧柔和（0 表示纯折射不模糊）',
+            0, 32, 1, is_int=True, unit='px', recommend='4 ~ 12 px',
+        )
+        self._add_slider_row(
+            g_basic, 'refraction-strength', '玻璃边缘立体折射感',
+            '控制玻璃四边弯曲背景光线的强弱，往右更有“水滴放大镜”感',
+            0.0, 1.0, 0.01, as_percent=True, recommend='70% ~ 90%',
+        )
+        self._add_slider_row(
+            g_basic, 'specular-strength', '边缘高光亮度',
+            '鼠标碰触和玻璃边角处闪亮的白色高光线条强度',
+            0.0, 1.0, 0.01, as_percent=True, recommend='35% ~ 55%',
+        )
+        self._add_slider_row(
+            g_basic, 'corner-radius', '胶囊圆角大小',
+            '统一调整 Dock 底座、通知横幅与弹出窗口的圆润程度',
+            6, 40, 1, is_int=True, unit='px', recommend='18 ~ 24 px',
+        )
+        box.append(g_basic)
+
+        g_tint = Adw.PreferencesGroup(
+            title='玻璃色调（跟随系统明暗主题）',
+            description='可分别设置浅色桌面和深色桌面下的玻璃底色',
+        )
+        self._add_color_row(g_tint, 'tint-color', '浅色模式玻璃底色', '系统使用浅色主题时的玻璃底色与透明度')
+        self._add_switch_row(g_tint, 'adaptive-theme-tint', '深色模式自动切换专用色调', '系统切到深色主题时自动改用下方暗色玻璃配色')
+        self._row_dark_tint = self._add_color_row(g_tint, 'dark-mode-tint-color', '深色模式玻璃底色', '深色主题下推荐偏深灰蓝的半透明底色，既高级又不刺眼')
+        box.append(g_tint)
 
         g_shim = Adw.PreferencesGroup(
-            title='流光与炫彩边缘（事件触发 · 闲置 0 功耗）',
-            description='只在鼠标进入或点击时触发一次边缘流光扫掠与局部高光染色，动画结束立即停绘，绝不后台死循环',
+            title='触碰流光（仅鼠标移入/点击时闪过，平时 0 耗电）',
+            description='想要低调原生质感选“关闭流光”；喜欢交互呼吸感可选极光或暖金',
         )
         self._add_combo_row(
             g_shim,
             'shimmer-style',
-            '流光色系风格',
-            '默认关闭流光以保持克制内敛；开启后仅在触碰时绘制，闲置 0 功耗',
+            '流光风格',
+            '选择鼠标触碰控件时边缘闪烁的流光颜色',
             [
                 ('none', '关闭流光（克制内敛 · 默认）'),
-                ('crystal', '纯白水晶（iOS 27 微弱边光）'),
+                ('crystal', '纯白水晶（微弱清透边光）'),
                 ('aurora', '极光双色（冰蓝 ↔ 紫罗兰）'),
-                ('warm-gold', '暖金琥珀（贴合暖调 Dock）'),
+                ('warm-gold', '暖金琥珀（温暖金色边光）'),
                 ('prism', '棱镜彩虹（柔彩分光流光）'),
                 ('custom', '自定义双色渐变'),
             ],
             mark_custom=True,
             on_change=self._on_shimmer_style_changed,
         )
-        self._row_shim_primary = self._add_color_row(g_shim, 'shimmer-primary-color', '自定义流光主色', '在“自定义双色渐变”模式下作为左/上侧流光主色')
-        self._row_shim_secondary = self._add_color_row(g_shim, 'shimmer-secondary-color', '自定义流光辅色', '在“自定义双色渐变”模式下作为右/下侧流光辅色')
-        self._row_shim_intensity = self._add_slider_row(g_shim, 'shimmer-intensity', '流光饱和度与亮度', '控制边缘流光和色带的显眼程度', 0.0, 1.0, 0.02)
-        self._row_shim_sweep = self._add_switch_row(g_shim, 'shimmer-sweep-on-touch', '触碰一次性扫光（Shimmer Sweep）', '鼠标移入或点击瞬间沿边缘扫过一道流光，扫完即停')
-        self._row_shim_sweep_dur = self._add_slider_row(g_shim, 'shimmer-sweep-duration-ms', '扫光时长 (ms)', '一次性边缘流光划过控件的持续时间', 160, 900, 20, is_int=True)
-        self._row_shim_band_width = self._add_slider_row(g_shim, 'shimmer-band-width', '流光光带宽度', '扫光高亮波峰的宽窄程度', 0.08, 0.65, 0.02)
+        self._row_shim_primary = self._add_color_row(g_shim, 'shimmer-primary-color', '流光主色', '自定义渐变时的起始颜色')
+        self._row_shim_secondary = self._add_color_row(g_shim, 'shimmer-secondary-color', '流光辅色', '自定义渐变时的结束颜色')
+        self._row_shim_intensity = self._add_slider_row(
+            g_shim, 'shimmer-intensity', '流光显眼度',
+            '往左若隐若现，往右更鲜艳醒目',
+            0.0, 1.0, 0.02, as_percent=True, recommend='45% ~ 70%',
+        )
+        self._row_shim_sweep = self._add_switch_row(g_shim, 'shimmer-sweep-on-touch', '移入时划过一道扫光', '鼠标刚碰到图标或卡片时沿对角线扫过一道光，扫完即停')
+        self._row_shim_sweep_dur = self._add_slider_row(
+            g_shim, 'shimmer-sweep-duration-ms', '扫光划过速度',
+            '数值越小划过越干脆利落，越大越舒缓优雅',
+            160, 900, 20, is_int=True, unit='ms', recommend='340 ~ 420 ms',
+        )
+        self._row_shim_band_width = self._add_slider_row(
+            g_shim, 'shimmer-band-width', '扫光光带宽度',
+            '往左是一道细锐亮线，往右是更宽柔的光晕',
+            0.08, 0.65, 0.02, as_percent=True, recommend='24% ~ 32%',
+        )
         box.append(g_shim)
 
-        g2 = Adw.PreferencesGroup(
-            title='透镜折射与色散（Snell Optics）',
-            description='控制玻璃边缘弯曲背景光线的幅度与棱镜色散',
+        g_adv = Adw.PreferencesGroup(title='专家微调区')
+        adv_expander = Adw.ExpanderRow(
+            title='高级光学微调（一般无需修改）',
+            subtitle='展开后可精细控制透镜弧度、边缘描边、彩虹色散与环绕溢光',
+            expanded=False,
         )
-        self._add_slider_row(g2, 'refraction-strength', '边缘折射强度', '模拟透镜弯曲光线程度（0 关闭折射）', 0.0, 1.0, 0.01)
-        self._add_slider_row(g2, 'bezel-width', '透镜边框宽度', '折射与高光从边缘向内渗透的像素宽度', 6, 80, 1, is_int=True)
-        self._add_slider_row(g2, 'glass-thickness', '虚拟玻璃厚度', '控制边缘折射落差曲线陡峭度', 0.3, 5.0, 0.05)
-        self._add_slider_row(g2, 'rim-spread', '边缘折射扩散度', '折射在边缘与内部之间的过渡范围', 1.0, 6.5, 0.1)
-        self._add_slider_row(g2, 'rgb-fringing', '棱镜 RGB 色散', '边缘微弱红蓝分光效果（iOS 27 建议 0.06–0.12）', 0.0, 0.6, 0.01)
-        self._add_slider_row(g2, 'snell-curve', '斯涅尔透镜曲率', '模拟 iOS 27 曲面玻璃边缘凸起折射轮廓', 0.0, 1.0, 0.02)
-        self._add_slider_row(g2, 'refraction-reach', '折射向内渗透深度', '边缘折射越过圆角向中心延伸的像素', 0, 48, 1, is_int=True)
-        self._add_slider_row(g2, 'fresnel-width', '菲涅尔光环宽度', '边缘高光环带的粗细倍率', 0.5, 5.0, 0.1)
-        self._add_slider_row(g2, 'dock-glass-boost', 'Dock 玻璃折射增强倍率', '单独加强底部 Dock 胶囊的折射与高光显眼度', 0.6, 1.8, 0.05)
-        box.append(g2)
-
-        g3 = Adw.PreferencesGroup(
-            title='镜面高光与轮廓（iOS 27 克制光照）',
-            description='锚定在结构边缘的菲涅尔反光与亮/暗背景边界线',
+        self._add_slider_row(
+            adv_expander, 'bezel-width', '边缘弯曲宽度',
+            '控制折射与高光从边框向内部延伸的宽度',
+            6, 80, 1, is_int=True, unit='px', recommend='28 ~ 34 px',
         )
-        self._add_slider_row(g3, 'fresnel-gloss', '菲涅尔边缘高光', '结构边缘的定向玻璃反光强度', 0.0, 1.0, 0.01)
-        self._add_slider_row(g3, 'fresnel-angle', '光照角度 (°)', '0° 照亮顶部与底部对边；可微调侧向斜光', -180, 180, 5, is_int=True)
-        self._add_slider_row(g3, 'specular-strength', '镜面高光亮度', '鼠标触碰与边缘高光叠加的锐利亮线', 0.0, 1.0, 0.01)
-        self._add_slider_row(g3, 'edge-border', '细暗轮廓描边', '增强浅色窗口上方玻璃边缘的清晰度', 0.0, 1.0, 0.01)
-        self._add_slider_row(g3, 'edge-glow', '环境色溢光', '玻璃边缘吸收底部桌面彩光的效果', 0.0, 1.0, 0.01)
-        self._add_slider_row(g3, 'frost-noise', '微磨砂噪点（默认 0 省电）', '大于 0 时会额外开启一层 Blur my Shell 噪点 Pass', 0.0, 0.35, 0.01)
-        box.append(g3)
+        self._add_slider_row(
+            adv_expander, 'glass-thickness', '玻璃厚度感',
+            '数值越大，边缘过渡越厚重有立体感',
+            0.3, 5.0, 0.05, digits=2, recommend='1.35 ~ 1.60',
+        )
+        self._add_slider_row(
+            adv_expander, 'rim-spread', '边缘柔和扩散度',
+            '边缘折射往玻璃中心融化的柔和程度',
+            1.0, 6.5, 0.1, digits=1, recommend='4.0 ~ 4.8',
+        )
+        self._add_slider_row(
+            adv_expander, 'snell-curve', '透镜凸起弧度',
+            '往右更像苹果 iOS 27 曲面玻璃边缘凸起',
+            0.0, 1.0, 0.02, as_percent=True, recommend='45% ~ 65%',
+        )
+        self._add_slider_row(
+            adv_expander, 'refraction-reach', '折射向内渗透范围',
+            '边缘弯曲效果越过圆角继续向内延伸的像素',
+            0, 48, 1, is_int=True, unit='px', recommend='12 ~ 18 px',
+        )
+        self._add_slider_row(
+            adv_expander, 'fresnel-gloss', '结构边缘反光强度',
+            '玻璃上下/左右对边自带的环境光条亮度',
+            0.0, 1.0, 0.01, as_percent=True, recommend='80% ~ 92%',
+        )
+        self._add_slider_row(
+            adv_expander, 'fresnel-width', '边缘光环粗细',
+            '边角亮线的粗细倍率，过粗会偏卡通',
+            0.5, 5.0, 0.1, digits=1, unit='倍', recommend='1.8 ~ 2.4 倍',
+        )
+        self._add_slider_row(
+            adv_expander, 'fresnel-angle', '环境光照角度',
+            '0° 照亮上下两边，可微调成侧上方斜射光',
+            -180, 180, 5, is_int=True, unit='°', recommend='0° 或 -15°',
+        )
+        self._add_slider_row(
+            adv_expander, 'rgb-fringing', '棱镜彩虹色散',
+            '玻璃边缘轻微的红蓝紫分光效果（过高会发彩边）',
+            0.0, 0.6, 0.01, as_percent=True, recommend='8% ~ 16%',
+        )
+        self._add_slider_row(
+            adv_expander, 'edge-border', '细暗轮廓描边',
+            '当玻璃叠在纯白窗口上时，靠这条细边分清轮廓',
+            0.0, 1.0, 0.01, as_percent=True, recommend='40% ~ 55%',
+        )
+        self._add_slider_row(
+            adv_expander, 'edge-glow', '环境色溢光',
+            '让玻璃边缘微微吸收底下壁纸或窗口的彩色光芒',
+            0.0, 1.0, 0.01, as_percent=True, recommend='45% ~ 60%',
+        )
+        self._add_slider_row(
+            adv_expander, 'dock-glass-boost', '底部 Dock 玻璃强化倍率',
+            '单独放大底部 Dock 胶囊的折射和高光，比其他部位更通透',
+            0.6, 1.8, 0.05, digits=2, unit='倍', recommend='1.15 ~ 1.35 倍',
+        )
+        self._add_slider_row(
+            adv_expander, 'frost-noise', '磨砂颗粒噪点',
+            '模拟细砂玻璃颗粒质感；保持 0% 可少一层 GPU 处理更省电',
+            0.0, 0.35, 0.01, as_percent=True, recommend='0%（省电）',
+        )
+        g_adv.add(adv_expander)
+        box.append(g_adv)
 
-        page = self._stack.add_titled(self._wrap_page(box), 'material', '材质与流光')
+        page = self._stack.add_titled(self._wrap_page(box), 'appearance', '外观调节')
         page.set_icon_name('applications-graphics-symbolic')
 
-    # ---------------- Page 3: Surfaces & Interactive Physics ----------------
+    # ---------------- Page 3: Surfaces & Interaction ----------------
     def _build_surfaces_page(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
 
-        g_dock = Adw.PreferencesGroup(
-            title='Dock 与悬浮预览（基于现有 Dash to Dock 样式）',
-            description='完整保留你现有的悬浮胶囊、角标和智能隐藏行为，仅注入液态玻璃材质与触碰交互',
-        )
-        self._add_switch_row(g_dock, 'apply-dock', 'Dock 胶囊底座', '给 Dash to Dock 底座注入液态玻璃折射管线与高光边框')
-        self._add_switch_row(g_dock, 'dock-preserve-tint', '保留原 Dock 背景色调', '开启后保留你当前暖调半透明底色，仅叠加液态玻璃边光')
-        self._add_switch_row(g_dock, 'apply-dock-icons', 'Dock 应用图标悬浮 / 点击玻璃化', '鼠标碰触图标时才激活局部高光透镜与微胀弹性回弹')
-        self._add_switch_row(g_dock, 'apply-dock-preview', 'Dock 悬浮预览窗（Dock Hover Preview）', '将预览弹窗及窗口缩略卡片统一为液态玻璃材质')
-        box.append(g_dock)
-
         g_topbar = Adw.PreferencesGroup(
-            title='顶栏（Top Bar · 平时静态省电 + 悬浮触碰液态）',
-            description='平时使用静态壁纸/纯 CSS 玻璃保持极低功耗，鼠标悬停在顶栏及按钮上才亮起液态玻璃胶囊与流光',
+            title='顶部状态栏',
+            description='平时保持静态省电，鼠标滑过状态栏按钮时亮起胶囊高光',
         )
-        self._add_switch_row(g_topbar, 'apply-top-bar', '启用顶栏液态玻璃', '开启后给 GNOME 顶部状态栏应用静态玻璃底座与交互边光')
-        self._add_combo_row(
+        self._add_switch_row(g_topbar, 'apply-top-bar', '开启顶部状态栏玻璃', '控制屏幕最上方状态栏是否应用玻璃样式')
+        self._row_topbar_style = self._add_combo_row(
             g_topbar,
             'top-bar-style',
-            '顶栏静态样式',
-            '静态壁纸通栏与悬浮玻璃岛均在闲置时零重绘，纯 CSS 则完全免除着色器',
+            '顶栏外观样式',
+            '通栏玻璃贴合屏幕顶部；悬浮玻璃岛四周带圆角与边距',
             [
-                ('static-glass', '静态壁纸通栏玻璃（极低功耗 · 最兼容）'),
+                ('static-glass', '静态壁纸通栏玻璃（最稳妥省电）'),
                 ('floating-pill', '顶部悬浮玻璃岛（圆角边距胶囊）'),
-                ('eco-css', '纯 CSS 零 GPU 静态玻璃'),
+                ('eco-css', '纯 CSS 静态玻璃（零 GPU 开销）'),
             ],
         )
-        self._add_switch_row(
-            g_topbar,
-            'top-bar-touch-liquid',
-            '悬浮才激活顶栏液态胶囊与流光',
-            '鼠标移到顶栏或按钮（工作区/时间/Quick Chat/托盘）时才激活流光，移开即卸载',
+        self._row_topbar_touch = self._add_switch_row(
+            g_topbar, 'top-bar-touch-liquid', '鼠标移上去才亮起按钮胶囊',
+            '移到左上角“应用”、中间时间或右上角图标时才出现玻璃高光，移开即关闭',
         )
-        self._add_color_row(g_topbar, 'top-bar-tint-color', '顶栏玻璃底色', '用于调节顶栏静态玻璃的冷暖基调', mark_custom=False)
-        self._add_slider_row(g_topbar, 'top-bar-opacity', '顶栏底色不透明度', '适当提高可确保全屏浅色窗口时顶栏白字清晰可读', 0.0, 0.85, 0.02, mark_custom=False)
+        self._row_topbar_tint = self._add_color_row(g_topbar, 'top-bar-tint-color', '顶栏底色', '调节顶栏静态玻璃的冷暖基调', mark_custom=False)
+        self._row_topbar_opacity = self._add_slider_row(
+            g_topbar, 'top-bar-opacity', '顶栏底色不透明度',
+            '全屏打开白色网页时，适当调高可避免顶栏白字看不清',
+            0.0, 0.85, 0.02, mark_custom=False, as_percent=True, recommend='22% ~ 34%',
+        )
         box.append(g_topbar)
 
-        g_notif = Adw.PreferencesGroup(
-            title='弹窗与概览场景',
-            description='保持通知正文文字锐利清晰，仅对玻璃底层与交互边缘做光学处理',
+        g_dock = Adw.PreferencesGroup(
+            title='底部 Dock 栏与缩略预览',
+            description='保留你现有的 Dash to Dock 布局与角标，只增加玻璃光学质感',
         )
-        self._add_switch_row(g_notif, 'apply-notifications', '桌面通知横幅（Notification Banners）', '弹出横幅带玻璃边光，鼠标悬停/点击时实时亮起透镜高光')
-        self._add_switch_row(g_notif, 'apply-notification-center', '通知中心与日历抽屉', '展开顶栏时间/通知抽屉时应用液态玻璃表面与消息卡片高光')
-        self._add_switch_row(g_notif, 'apply-quick-settings', '快捷设置面板与弹出菜单', '右上角快捷开关面板、子菜单与按钮按压玻璃反馈')
-        self._add_switch_row(g_notif, 'apply-panel-menus', '顶栏全部图标弹窗（应用 / 位置 / 剪贴板 / 监控等）', '点击顶栏任意图标弹出的菜单均套用实时下层窗口玻璃与悬浮胶囊')
-        self._add_switch_row(g_notif, 'apply-overview-glass', '概览与应用网格玻璃（搜索框 / 文件夹 / 概览 Dock）', '仅在打开概览时生效，退出后零残余开销')
-        box.append(g_notif)
+        self._add_switch_row(g_dock, 'apply-dock', 'Dock 胶囊底座玻璃', '为底部 Dock 背景套用液态玻璃折射与高光边框')
+        self._add_switch_row(g_dock, 'dock-preserve-tint', '保留原来 Dock 的底色', '开启后只叠加玻璃边光，不覆盖你原本的半透明底色')
+        self._add_switch_row(g_dock, 'apply-dock-icons', '图标触碰高光与微弹', '鼠标移过 Dock 图标时显示局部透镜高光与轻微放大')
+        self._add_switch_row(g_dock, 'apply-dock-preview', '窗口悬浮预览卡片玻璃化', '配合 Dock Hover Preview，让缩略图弹窗统一为玻璃卡片')
+        box.append(g_dock)
 
-        g_phys = Adw.PreferencesGroup(
-            title='悬浮与点击流体交互参数',
-            description='所有交互动画均采用事件驱动，动画结束即停止重绘，静止时 0 CPU/GPU 占用',
+        g_popups = Adw.PreferencesGroup(
+            title='弹窗、通知与桌面概览',
+            description='按需勾选想要套用玻璃效果的系统弹出面板',
         )
-        self._add_switch_row(g_phys, 'hover-specular-follow', '鼠标位置高光跟随', '仅在鼠标位于控件内部移动时更新透镜高光焦点，移开立即断开监听')
-        self._add_slider_row(g_phys, 'hover-scale', '悬浮微胀比例', '鼠标悬停在图标或通知卡片时的轻微放大倍率', 1.0, 1.16, 0.01)
-        self._add_slider_row(g_phys, 'press-scale', '点击按压下沉比例', '鼠标按下瞬间的弹性压缩倍率', 0.85, 1.0, 0.01)
-        self._add_slider_row(g_phys, 'press-refraction-boost', '点击高光收紧强化', '按下时边缘光圈变锐并额外增强的镜面高光强度', 0.0, 0.8, 0.02)
-        self._add_slider_row(g_phys, 'spring-duration-ms', '弹性过渡时长 (ms)', '悬浮与回弹动画时间（越短越省电跟手）', 90, 350, 10, is_int=True)
+        self._add_switch_row(g_popups, 'apply-notifications', '桌面通知横幅', '收到通知时带玻璃边框，鼠标悬停或点击时亮起透镜高光')
+        self._add_switch_row(g_popups, 'apply-notification-center', '通知中心与日历面板', '点击顶部时间弹出的日历和消息列表')
+        self._add_switch_row(g_popups, 'apply-quick-settings', '右上角快捷设置面板', 'Wi-Fi、音量、电源模式所在的快捷控制菜单')
+        self._add_switch_row(g_popups, 'apply-panel-menus', '顶栏所有图标弹出菜单', '包括左上角“应用”“位置”以及剪贴板、系统监控等弹出菜单')
+        self._add_switch_row(g_popups, 'apply-overview-glass', '概览页面（搜索框与文件夹）', '按下 Super 键进入概览时给搜索栏与应用文件夹加上玻璃感')
+        box.append(g_popups)
+
+        g_phys = Adw.PreferencesGroup(title='鼠标触碰手感（进阶）')
+        phys_exp = Adw.ExpanderRow(
+            title='交互动画与点击反馈手感',
+            subtitle='调整鼠标移入跟随高光、悬停放大、按压回弹的速度与幅度',
+            expanded=False,
+        )
+        self._add_switch_row(phys_exp, 'hover-specular-follow', '高光跟随鼠标指针移动', '鼠标在图标或卡片内移动时，反光焦点跟着光标走')
+        self._add_slider_row(
+            phys_exp, 'hover-scale', '悬停轻微放大倍率',
+            '鼠标移到图标或通知卡片上时的膨胀比例（1.00 表示不放大）',
+            1.0, 1.16, 0.01, digits=2, unit='倍', recommend='1.05 ~ 1.06 倍',
+        )
+        self._add_slider_row(
+            phys_exp, 'press-scale', '点击按下收缩倍率',
+            '鼠标按下去瞬间的Q弹下沉比例（1.00 表示不收缩）',
+            0.85, 1.0, 0.01, digits=2, unit='倍', recommend='0.94 倍',
+        )
+        self._add_slider_row(
+            phys_exp, 'press-refraction-boost', '按下时高光强化幅度',
+            '鼠标点击瞬间额外增强一圈锐利亮边',
+            0.0, 0.8, 0.02, as_percent=True, recommend='32% ~ 42%',
+        )
+        self._add_slider_row(
+            phys_exp, 'spring-duration-ms', '回弹动画时长',
+            '越短越跟手省电，越长越有慢动作弹性感',
+            90, 350, 10, is_int=True, unit='ms', recommend='170 ~ 210 ms',
+        )
+        g_phys.add(phys_exp)
         box.append(g_phys)
 
-        page = self._stack.add_titled(self._wrap_page(box), 'surfaces', '应用与交互')
+        page = self._stack.add_titled(self._wrap_page(box), 'surfaces', '生效位置')
         page.set_icon_name('preferences-desktop-display-symbolic')
 
-    # ---------------- Page 4: Power & Ecosystem ----------------
+    # ---------------- Page 4: Power & Maintenance ----------------
     def _build_power_page(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
 
         g_render = Adw.PreferencesGroup(
-            title='触碰即渲 · 零闲置功耗策略',
-            description='控制 GLSL 着色器与背景捕获何时介入渲染，确保静止桌面零额外功耗',
+            title='性能与省电模式',
+            description='默认“触碰即渲”兼顾颜值和续航：不碰桌面时零额外 GPU 占用',
         )
         self._add_combo_row(
             g_render,
             'render-mode',
-            '渲染触发模式',
-            '默认“触碰即渲”：平时完全卸载交互着色器，仅触碰瞬间渲染',
+            '整体渲染模式',
+            '决定液态玻璃平时什么时候消耗显卡资源',
             [
-                ('touch-only', '触碰即渲 · 闲置不渲染（推荐低功耗）'),
-                ('adaptive', '智能动态折射 · 全时开启背景实时采样'),
-                ('eco-css', '纯 CSS 省电模式 · 零 GLSL 着色器'),
+                ('touch-only', '触碰即渲（平时休眠 · 推荐）'),
+                ('adaptive', '全时动态折射（视觉最炫 · 较耗电）'),
+                ('eco-css', '纯 CSS 省电玻璃（零着色器开销）'),
             ],
         )
-        self._add_slider_row(
-            g_render, 'idle-cooldown-ms', '离开后休眠延迟 (ms)',
-            '鼠标离开控件并完成回弹后，彻底从场景树卸载着色器的等待时间',
-            80, 1200, 20, is_int=True, mark_custom=False,
-        )
-        self._add_combo_row(
-            g_render,
-            'idle-dock-backdrop',
-            '闲置时 Dock 背景处理',
-            '决定鼠标未触碰 Dock 时，底座是否保留静态壁纸折射或纯 CSS',
-            [
-                ('smart-live', '智能按需底层折射 · 自动隐藏时零功耗（推荐）'),
-                ('static-glass', '静态壁纸玻璃（0 每帧采样，极省电）'),
-                ('css-only', '仅纯 CSS 玻璃（完全关闭底座 Blur my Shell）'),
-                ('keep-dynamic', '保持动态窗口折射（耗电较高）'),
-            ],
-        )
-        self._add_switch_row(
-            g_render,
-            'touch-upgrade-dock-refraction',
-            '触碰 Dock 时升级实时窗口折射',
-            '仅在鼠标悬停 Dock 期间临时开启动态底层窗口采样，离开即恢复静态省电',
-        )
-        self._add_switch_row(g_render, 'popup-live-backdrop', '弹窗实时折射下层实际窗口（关闭时 0 功耗）', '仅在弹窗打开瞬间采样背后实际应用窗口，关闭后零重绘')
-        self._add_switch_row(g_render, 'dock-live-backdrop-when-autohide', 'Dock 开启自动隐藏时折射下层实际窗口', '检测到 Dash to Dock 自动隐藏时启用真实底层窗口折射，隐藏期间零开销')
         box.append(g_render)
 
         g_bat = Adw.PreferencesGroup(
-            title='电池与系统省电联动（UPower + PowerProfiles）',
-            description='自动感知交流电源 / 电池供电、剩余电量及 Ubuntu 电源模式并动态降级',
+            title='笔记本电池与系统省电联动',
+            description='拔掉电源或电量偏低时自动切换到更省电的模式',
         )
-        self._add_switch_row(g_bat, 'battery-auto-downgrade', '电池供电自动限制渲染档位', '拔掉电源后限制最高渲染强度以延长续航')
-        self._add_combo_row(
+        self._add_switch_row(g_bat, 'battery-auto-downgrade', '使用电池时自动限制功耗', '拔掉充电器后限制最高渲染档位以延长续航')
+        self._row_bat_target = self._add_combo_row(
             g_bat,
             'battery-target-mode',
-            '电池供电最高允许模式',
-            '使用电池时自动封顶到此模式',
+            '电池供电最高允许档位',
+            '用电池时最多只开启到此档位',
             [
-                ('touch-only', '触碰即渲模式（推荐）'),
+                ('touch-only', '触碰即渲（推荐）'),
                 ('eco-css', '纯 CSS 省电模式'),
-                ('paused', '暂停全部效果'),
+                ('paused', '暂停全部玻璃效果'),
             ],
         )
-        self._add_slider_row(
-            g_bat, 'low-battery-threshold', '低电量保护阈值 (%)',
-            '电池低于此百分比时自动切换至极致省电',
-            5, 50, 5, is_int=True, mark_custom=False,
+        self._row_bat_thresh = self._add_slider_row(
+            g_bat, 'low-battery-threshold', '低电量自动保护阈值',
+            '剩余电量低于此百分比时强制切换极省电方案',
+            5, 50, 5, is_int=True, unit='%', mark_custom=False, recommend='20% ~ 25%',
         )
-        self._add_combo_row(
+        self._row_bat_low_mode = self._add_combo_row(
             g_bat,
             'low-battery-mode',
-            '低电量保护动作',
-            '触发低电量阈值时执行的策略',
+            '触发低电量时的动作',
+            '电量跌破上面阈值后采取的省电方式',
             [
                 ('eco-css', '降级为纯 CSS 省电玻璃'),
                 ('paused', '完全暂停液态玻璃效果'),
             ],
         )
-        self._add_switch_row(
-            g_bat,
-            'respect-power-saver',
-            '跟随系统“省电模式”（Power Saver）',
-            '当顶栏电源切换为“省电”时自动降级为零着色器开销',
-        )
+        self._add_switch_row(g_bat, 'respect-power-saver', '跟随系统“省电模式”', '当你在右上角打开 Ubuntu 的“省电模式”时，自动暂停 GPU 着色器')
         box.append(g_bat)
 
+        g_adv_power = Adw.PreferencesGroup(title='底层采样细节（进阶）')
+        adv_power_exp = Adw.ExpanderRow(
+            title='背景采集与休眠延迟设置（一般无需修改）',
+            subtitle='控制鼠标离开后多久休眠，以及 Dock/弹窗何时采集真实下层窗口',
+            expanded=False,
+        )
+        self._add_slider_row(
+            adv_power_exp, 'idle-cooldown-ms', '鼠标离开后休眠等待',
+            '离开控件后等几百毫秒再彻底卸载 GPU 效果（太短频繁切换，太长略费电）',
+            80, 1200, 20, is_int=True, unit='ms', mark_custom=False, recommend='240 ~ 300 ms',
+        )
+        self._add_combo_row(
+            adv_power_exp,
+            'idle-dock-backdrop',
+            '闲置时 Dock 底座背景策略',
+            '鼠标未碰触底部 Dock 时底座如何渲染模糊',
+            [
+                ('smart-live', '智能按需折射 · 自动隐藏时零功耗（推荐）'),
+                ('static-glass', '静态壁纸玻璃（极省电）'),
+                ('css-only', '仅纯 CSS（完全关闭底座模糊）'),
+                ('keep-dynamic', '始终实时折射下层窗口（耗电较高）'),
+            ],
+        )
+        self._add_switch_row(adv_power_exp, 'touch-upgrade-dock-refraction', '鼠标悬停 Dock 时临时开启实时折射', '平时用静态玻璃省电，鼠标移上去才实时折射后面的窗口')
+        self._add_switch_row(adv_power_exp, 'popup-live-backdrop', '弹窗打开时实时折射背后窗口', '只在菜单/弹窗打开时工作，关闭菜单后零开销')
+        self._add_switch_row(adv_power_exp, 'dock-live-backdrop-when-autohide', 'Dock 自动隐藏时启用真实底层折射', 'Dock 平时隐藏收起，只有呼出时才折射后面的应用窗口')
+        g_adv_power.add(adv_power_exp)
+        box.append(g_adv_power)
+
         g_eco = Adw.PreferencesGroup(
-            title='生态协同与组件状态',
-            description='与你现有的 Dash to Dock、Blur my Shell v78 和 Dock Hover Preview 联动管理',
+            title='扩展状态与配置维护',
+            description='如果界面没有变化，或想恢复到默认配置，可以在这里操作',
         )
         self._add_switch_row(
-            g_eco,
-            'sync-blur-my-shell',
-            '自动同步参数到 Blur my Shell v78',
-            '自动备份原配置，并写入精简无冗余 Pass 的 Liquid Glass 管线',
+            g_eco, 'sync-blur-my-shell', '自动联动 Blur my Shell 模糊引擎',
+            '开启后会自动接管并写入适配好的液态玻璃管线，关闭则不修改 BMS 配置',
         )
 
         self._ext_rows = {}
         ext_names = [
-            ('liquid-glass-studio@lbg2002.github.io', 'Liquid Glass Studio 核心扩展'),
-            ('dash-to-dock@micxgx.gmail.com', 'Dash to Dock 底座扩展'),
-            ('blur-my-shell@aunetx', 'Blur my Shell (v78 折射管线引擎)'),
-            ('dock-hover-preview@kaleabcodes.dev', 'Dock Hover Preview 悬浮预览扩展'),
+            ('liquid-glass-studio@lbg2002.github.io', 'Liquid Glass Studio 主扩展'),
+            ('blur-my-shell@aunetx', 'Blur my Shell（底层玻璃管线依赖）'),
+            ('dash-to-dock@micxgx.gmail.com', 'Dash to Dock（底部 Dock 扩展）'),
+            ('dock-hover-preview@kaleabcodes.dev', 'Dock Hover Preview（悬浮缩略图扩展）'),
         ]
         for uuid, label in ext_names:
             r = Adw.ActionRow(title=label, subtitle='检查中…')
@@ -537,15 +781,18 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             g_eco.add(r)
             self._ext_rows[uuid] = r
 
-        actions_row = Adw.ActionRow(title='配置同步与还原', subtitle='可随时立即同步、还原 Blur my Shell 原始备份或重置全部参数')
+        actions_row = Adw.ActionRow(
+            title='同步、备份还原与重置',
+            subtitle='遇到异常时可重新推送参数，或安全恢复全部默认参数',
+        )
         btn_box = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER)
 
         sync_btn = Gtk.Button(label='立即同步')
         sync_btn.connect('clicked', self._on_force_sync)
         restore_btn = Gtk.Button(label='还原 BMS 备份')
         restore_btn.connect('clicked', self._on_restore_bms)
-        reset_btn = Gtk.Button(label='重置默认', css_classes=['destructive-action'])
-        reset_btn.connect('clicked', self._on_reset_defaults)
+        reset_btn = Gtk.Button(label='恢复全部默认', css_classes=['destructive-action'])
+        reset_btn.connect('clicked', self._on_reset_defaults_clicked)
 
         btn_box.append(sync_btn)
         btn_box.append(restore_btn)
@@ -554,7 +801,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         g_eco.add(actions_row)
         box.append(g_eco)
 
-        page = self._stack.add_titled(self._wrap_page(box), 'power', '省电与协同')
+        page = self._stack.add_titled(self._wrap_page(box), 'power', '省电与维护')
         page.set_icon_name('battery-good-symbolic')
 
     # ---------------- Sync & Event Handlers ----------------
@@ -571,12 +818,14 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
 
         self._syncing_ui = True
         try:
-            for key, scale, is_int in self._slider_handlers:
+            for key, scale, val_label, reset_btn, default_val, is_int, digits, as_percent, unit in self._slider_handlers:
                 val = cfg.get(key)
                 if val is not None:
                     scale.set_value(float(val))
+                    val_label.set_label(format_slider_value(float(val), is_int, digits, as_percent, unit))
+                    reset_btn.set_sensitive(not values_match(val, default_val, is_int))
 
-            for key, combo, options in self._switch_bindings:
+            for key, combo, options in self._combo_bindings:
                 cur = cfg.get(key)
                 idx = next((i for i, (v, _) in enumerate(options) if v == cur), 0)
                 combo.set_selected(idx)
@@ -594,16 +843,31 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
                 else:
                     card.remove_css_class('lgs-preset-active')
 
+            # Adaptive dark tint toggle
+            self._row_dark_tint.set_sensitive(bool(cfg.get('adaptive-theme-tint', True)))
+
+            # Shimmer progressive visibility
             shimmer_style = cfg.get('shimmer-style', 'none')
             shimmer_enabled = shimmer_style != 'none'
             is_custom_shimmer = shimmer_style == 'custom'
             sweep_enabled = shimmer_enabled and bool(cfg.get('shimmer-sweep-on-touch', False))
-            self._row_shim_primary.set_sensitive(is_custom_shimmer)
-            self._row_shim_secondary.set_sensitive(is_custom_shimmer)
-            self._row_shim_intensity.set_sensitive(shimmer_enabled)
-            self._row_shim_sweep.set_sensitive(shimmer_enabled)
-            self._row_shim_sweep_dur.set_sensitive(sweep_enabled)
-            self._row_shim_band_width.set_sensitive(sweep_enabled)
+            self._row_shim_primary.set_visible(is_custom_shimmer)
+            self._row_shim_secondary.set_visible(is_custom_shimmer)
+            self._row_shim_intensity.set_visible(shimmer_enabled)
+            self._row_shim_sweep.set_visible(shimmer_enabled)
+            self._row_shim_sweep_dur.set_visible(sweep_enabled)
+            self._row_shim_band_width.set_visible(sweep_enabled)
+
+            # Topbar sub-controls sensitivity
+            topbar_on = bool(cfg.get('apply-top-bar', True))
+            for r in (self._row_topbar_style, self._row_topbar_touch, self._row_topbar_tint, self._row_topbar_opacity):
+                r.set_sensitive(topbar_on)
+
+            # Battery auto-downgrade sensitivity
+            bat_auto = bool(cfg.get('battery-auto-downgrade', True))
+            self._row_bat_target.set_sensitive(bat_auto)
+            self._row_bat_thresh.set_sensitive(bat_auto)
+            self._row_bat_low_mode.set_sensitive(bat_auto)
         finally:
             self._syncing_ui = False
 
@@ -624,51 +888,54 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         })
 
         mode_names = {
-            'touch-only': '触碰即渲（闲置零开销）',
-            'adaptive': '智能动态折射',
+            'touch-only': '触碰即渲（平时休眠省电）',
+            'adaptive': '全时动态折射',
             'eco-css': '纯 CSS 零着色器省电',
             'paused': '已暂停',
         }
         m = mode_names.get(st.get('effectiveMode', 'touch-only'), '触碰即渲')
-        self._row_effective.set_subtitle(f"{m} — {st.get('reason', '')}")
-
         bat_text = (
-            f"电池供电 ({round(st['batteryPercent'])}%)"
+            f"电池供电 {round(st['batteryPercent'])}%"
             if st.get('onBattery') and st.get('batteryPercent', -1) >= 0
-            else ('电池供电' if st.get('onBattery') else '交流电源插电中')
+            else ('电池供电' if st.get('onBattery') else '已接通电源')
         )
-        prof_map = {'power-saver': '省电模式', 'balanced': '平衡模式', 'performance': '性能模式'}
+        prof_map = {'power-saver': '省电档', 'balanced': '平衡档', 'performance': '性能档'}
         prof = prof_map.get(st.get('powerProfile', 'balanced'), st.get('powerProfile', 'balanced'))
-        self._row_power.set_subtitle(f'{bat_text} · 系统性能档位：{prof}')
+        self._row_effective.set_subtitle(f"{m} · {bat_text}（系统{prof}）— {st.get('reason', '')}")
 
         if st.get('dbusConnected'):
             self._row_gpu.set_subtitle(
-                f"当前活跃交互着色器：{st.get('activeEffects', 0)} 个 · "
-                f"已纳管交互节点：{st.get('boundActors', 0)} 个 · "
-                f"Dock：{'已连接' if st.get('dockDetected') else '等待出现'} · "
-                f"BMS 同步：{'已同步' if st.get('bmsSynced') else '未同步'}"
+                f"已正常连接桌面 · 当前正在绘制 {st.get('activeEffects', 0)} 个交互光效 · "
+                f"已接管 {st.get('boundActors', 0)} 个界面元素 · "
+                f"BMS 模糊引擎：{'已同步' if st.get('bmsSynced') else '未同步'}"
             )
         else:
             self._row_gpu.set_subtitle(
-                '桌面扩展当前未在会话中激活（如刚首次安装扩展，注销重登一次即可在 GNOME 50 中生效；上方预览画布已可实时调试全部参数）'
+                '桌面扩展当前未在当前登录会话中激活（如刚安装或更新代码，注销重登后即可生效；上方预览画布可随时实时调试）'
             )
 
         ext_infos = self.bridge.get_extension_infos()
         for uuid, row in self._ext_rows.items():
             info = ext_infos.get(uuid, {})
-            row.set_subtitle(f"{uuid} · {info.get('state', '未知')}")
+            row.set_subtitle(f"{info.get('state', '未知')}（{uuid}）")
         core_info = ext_infos.get('liquid-glass-studio@lbg2002.github.io', {})
         if hasattr(self, '_enable_ext_btn'):
             self._enable_ext_btn.set_sensitive(not core_info.get('active', False))
-            self._enable_ext_btn.set_label('已运行' if core_info.get('active') else '启用扩展')
+            self._enable_ext_btn.set_label('运行中' if core_info.get('active') else '启用扩展')
 
     def _on_preset_clicked(self, _btn, preset_id: str):
         if self.bridge.apply_preset(preset_id):
-            self._show_toast(f'已应用预设：{preset_id}')
+            preset = next((p for p in self.bridge.presets if p['id'] == preset_id), None)
+            display_name = preset['name'] if preset else preset_id
+            self._show_toast(f'已套用预设：{display_name}')
+
+    def _on_quick_adjust(self, _btn, updates: dict, toast_msg: str):
+        self.bridge.apply_quick_adjust(updates, mark_custom=True)
+        self._show_toast(toast_msg)
 
     def _on_test_notification(self, _btn):
         if self.bridge.send_test_notification():
-            self._show_toast('已发送测试通知横幅，请将鼠标移到通知上查看效果')
+            self._show_toast('已发出测试通知，把鼠标移到桌面弹出的通知卡片上试试看')
         else:
             self._show_toast('无法发送桌面通知')
 
@@ -679,21 +946,39 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
 
     def _on_force_sync(self, _btn):
         if self.bridge.call_extension_dbus('ForceSync'):
-            self._show_toast('已立即同步全部液态玻璃参数到桌面和 Blur my Shell')
+            self._show_toast('已立刻同步全部设置到桌面与 Blur my Shell')
         else:
-            self._show_toast('已保存 GSettings 参数（扩展激活后自动生效）')
+            self._show_toast('已保存参数（扩展运行后自动生效）')
         self._refresh_telemetry()
 
     def _on_restore_bms(self, _btn):
         if self.bridge.call_extension_dbus('RestoreBmsBackup'):
             self._show_toast('已还原 Blur my Shell 原始备份配置')
         else:
-            self._show_toast('未找到可还原的运行中备份或扩展未激活')
+            self._show_toast('未找到可还原的备份或桌面扩展未激活')
         self._refresh_telemetry()
 
-    def _on_reset_defaults(self, _btn):
-        self.bridge.reset_defaults()
-        self._show_toast('已恢复默认 iOS 27 低功耗液态玻璃参数')
+    def _on_reset_defaults_clicked(self, _btn):
+        if hasattr(Adw, 'AlertDialog'):
+            dialog = Adw.AlertDialog.new(
+                '恢复全部默认设置？',
+                '所有透明浓度、模糊程度、流光与开关都会回到最初的推荐状态。',
+            )
+            dialog.add_response('cancel', '取消')
+            dialog.add_response('reset', '确认恢复')
+            dialog.set_response_appearance('reset', Adw.ResponseAppearance.DESTRUCTIVE)
+            dialog.set_default_response('cancel')
+            dialog.set_close_response('cancel')
+            dialog.connect('response', self._on_reset_dialog_response)
+            dialog.present(self)
+        else:
+            self.bridge.reset_defaults()
+            self._show_toast('已恢复全部默认推荐设置')
+
+    def _on_reset_dialog_response(self, _dialog, response: str):
+        if response == 'reset':
+            self.bridge.reset_defaults()
+            self._show_toast('已恢复全部默认推荐设置')
 
 
 class LiquidGlassApp(Adw.Application):

@@ -272,6 +272,27 @@ class SettingsBridge:
         finally:
             self.suppress_custom_mark = False
 
+    def get_default_value(self, key: str):
+        variant = self.settings.get_default_value(key)
+        return variant.unpack() if variant is not None else None
+
+    def reset_key(self, key: str, mark_custom: bool = True):
+        self.settings.reset(key)
+        if mark_custom and not self.suppress_custom_mark:
+            if self.settings.get_string('preset') != 'custom':
+                self.settings.set_string('preset', 'custom')
+
+    def apply_quick_adjust(self, updates: dict, mark_custom: bool = True):
+        self.suppress_custom_mark = True
+        try:
+            for key, value in updates.items():
+                self.set_value(key, value, mark_custom=False)
+        finally:
+            self.suppress_custom_mark = False
+        if mark_custom and not self.suppress_custom_mark:
+            if self.settings.get_string('preset') != 'custom':
+                self.settings.set_string('preset', 'custom')
+
     def query_system_power(self) -> dict:
         state = {
             'onBattery': False,

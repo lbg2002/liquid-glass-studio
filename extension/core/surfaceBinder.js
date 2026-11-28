@@ -319,6 +319,83 @@ export class SurfaceBinder {
         });
     }
 
+    _beginHover(rec, event = null) {
+        if (this._effectiveMode === 'paused')
+            return;
+        if ((rec.kind === 'panel' || rec.kind === 'panel-btn') && !this._config?.topBarTouchLiquid)
+            return;
+
+        if (rec.kind === 'menu-item') {
+            for (const other of this._bindings.values()) {
+                if (other !== rec && other.kind === 'menu-item' && other.hovered)
+                    this._endHover(other);
+            }
+        }
+
+        if (rec.hovered) {
+            if (event && rec.effect)
+                this._updatePointer(rec, event);
+            return;
+        }
+
+        rec.hovered = true;
+        this._cancelCooldown(rec);
+        rec.actor.add_style_class_name?.('lgs-hovered');
+
+        if (rec.kind === 'dock-bg')
+            this._onDockHoverChanged?.(true);
+
+        const effect = this._ensureEffect(rec);
+        if (effect) {
+            if (event)
+                this._updatePointer(rec, event);
+            effect.setHoverTarget(true);
+            if (this._config?.shimmerSweepOnTouch && this._config?.shimmerStyle !== 'none')
+                effect.triggerSweep(this._config?.shimmerSweepDurationMs ?? 380);
+            if (this._config?.hoverSpecularFollow && !rec.motionId) {
+                rec.motionId = rec.actor.connect('motion-event', (_act, ev) => {
+                    this._updatePointer(rec, ev);
+                    return Clutter.EVENT_PROPAGATE;
+                });
+            }
+        }
+
+        if (rec.scalable) {
+            const scale = Number(this._config?.hoverScale) || 1.06;
+            const dur = Number(this._config?.springDurationMs) || 190;
+            this._animateScale(rec, scale, Clutter.AnimationMode.EASE_OUT_CUBIC, dur);
+        }
+    }
+
+    _endHover(rec) {
+        if (!rec.hovered && !rec.pressed && !rec.effect && !rec.actor.has_style_class_name?.('lgs-hovered'))
+            return;
+
+        rec.hovered = false;
+        rec.pressed = false;
+        rec.actor.remove_style_class_name?.('lgs-hovered');
+        rec.actor.remove_style_class_name?.('lgs-pressed');
+
+        if (rec.kind === 'dock-bg')
+            this._onDockHoverChanged?.(false);
+
+        if (rec.motionId) {
+            rec.actor.disconnect(rec.motionId);
+            rec.motionId = 0;
+        }
+
+        if (rec.effect) {
+            rec.effect.setPressTarget(false);
+            rec.effect.setHoverTarget(false);
+            this._scheduleDetach(rec);
+        }
+
+        if (rec.scalable) {
+            const dur = Number(this._config?.springDurationMs) || 190;
+            this._animateScale(rec, 1.0, Clutter.AnimationMode.EASE_OUT_CUBIC, dur);
+        }
+    }
+
     _bindInteractive(actor, kind, options = {}) {
         if (!actor || this._bindings.has(actor) || this._effectiveMode === 'paused' || !this._shouldKeepBinding(kind))
             return;
@@ -345,72 +422,36 @@ export class SurfaceBinder {
 
         if (interactive) {
             rec.signals.push(actor.connect('enter-event', (_a, event) => {
-                if (this._effectiveMode === 'paused')
-                    return Clutter.EVENT_PROPAGATE;
-                if ((kind === 'panel' || kind === 'panel-btn') && !this._config?.topBarTouchLiquid)
-                    return Clutter.EVENT_PROPAGATE;
-
-                rec.hovered = true;
-                this._cancelCooldown(rec);
-                actor.add_style_class_name?.('lgs-hovered');
-
-                if (kind === 'dock-bg')
-                    this._onDockHoverChanged?.(true);
-
-                const effect = this._ensureEffect(rec);
-                if (effect) {
-                    this._updatePointer(rec, event);
-                    effect.setHoverTarget(true);
-                    if (this._config?.shimmerSweepOnTouch && this._config?.shimmerStyle !== 'none')
-                        effect.triggerSweep(this._config?.shimmerSweepDurationMs ?? 380);
-                    if (this._config?.hoverSpecularFollow && !rec.motionId) {
-                        rec.motionId = actor.connect('motion-event', (_act, ev) => {
-                            this._updatePointer(rec, ev);
-                            return Clutter.EVENT_PROPAGATE;
-                        });
-                    }
-                }
-
-                if (scalable) {
-                    const scale = Number(this._config?.hoverScale) || 1.06;
-                    const dur = Number(this._config?.springDurationMs) || 190;
-                    this._animateScale(rec, scale, Clutter.AnimationMode.EASE_OUT_CUBIC, dur);
-                }
+                this._beginHover(rec, event);
                 return Clutter.EVENT_PROPAGATE;
             }));
 
             rec.signals.push(actor.connect('leave-event', () => {
-                rec.hovered = false;
-                rec.pressed = false;
-                actor.remove_style_class_name?.('lgs-hovered');
-                actor.remove_style_class_name?.('lgs-pressed');
-
-                if (kind === 'dock-bg')
-                    this._onDockHoverChanged?.(false);
-
-                if (rec.motionId) {
-                    actor.disconnect(rec.motionId);
-                    rec.motionId = 0;
-                }
-
-                if (rec.effect) {
-                    rec.effect.setPressTarget(false);
-                    rec.effect.setHoverTarget(false);
-                    this._scheduleDetach(rec);
-                }
-
-                if (scalable) {
-                    const dur = Number(this._config?.springDurationMs) || 190;
-                    this._animateScale(rec, 1.0, Clutter.AnimationMode.EASE_OUT_CUBIC, dur);
-                }
+                this._endHover(rec);
                 return Clutter.EVENT_PROPAGATE;
             }));
+
+            if ('hover' in actor) {
+                rec.signals.push(actor.connect('notify::hover', () => {
+                    if (actor.hover)
+                        this._beginHover(rec, null);
+                    else
+                        this._endHover(rec);
+                }));
+            }
 
             rec.signals.push(actor.connect('button-press-event', (_a, event) => {
                 if (this._effectiveMode === 'paused')
                     return Clutter.EVENT_PROPAGATE;
                 if ((kind === 'panel' || kind === 'panel-btn') && !this._config?.topBarTouchLiquid)
                     return Clutter.EVENT_PROPAGATE;
+
+                if (kind === 'menu-item') {
+                    for (const other of this._bindings.values()) {
+                        if (other !== rec && other.kind === 'menu-item' && other.hovered)
+                            this._endHover(other);
+                    }
+                }
 
                 rec.pressed = true;
                 this._cancelCooldown(rec);
