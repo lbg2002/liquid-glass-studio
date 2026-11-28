@@ -18,9 +18,10 @@ echo "[2/5] 安装 GNOME Shell 扩展软链接..."
 mkdir -p "${EXT_DEST_DIR}"
 ln -sfn "${ROOT_DIR}/extension" "${EXT_DEST}"
 
-echo "[3/5] 安装桌面管理器启动命令..."
+echo "[3/5] 安装桌面管理器启动命令 (liquid-shell & liquid-glass-studio)..."
 mkdir -p "${BIN_DIR}"
-chmod +x "${ROOT_DIR}/bin/liquid-glass-studio"
+chmod +x "${ROOT_DIR}/bin/liquid-shell" "${ROOT_DIR}/bin/liquid-glass-studio"
+ln -sfn "${ROOT_DIR}/bin/liquid-shell" "${BIN_DIR}/liquid-shell"
 ln -sfn "${ROOT_DIR}/bin/liquid-glass-studio" "${BIN_DIR}/liquid-glass-studio"
 
 echo "[4/5] 安装应用图标..."
@@ -35,10 +36,10 @@ mkdir -p "${APPS_DIR}"
 cat > "${APPS_DIR}/${APP_ID}.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Liquid Glass Studio
-Name[zh_CN]=液态玻璃管理器
-Comment=iOS 27 低功耗触碰即渲液态玻璃配置与实时预览管理器
-Exec=${BIN_DIR}/liquid-glass-studio
+Name=Liquid Shell
+Name[zh_CN]=Liquid Shell 液态桌面
+Comment=iOS 27 低功耗触碰即渲液态玻璃与实时灵动岛管理器
+Exec=${BIN_DIR}/liquid-shell
 Icon=${APP_ID}
 Terminal=false
 Categories=Settings;DesktopSettings;GTK;
@@ -49,4 +50,4 @@ if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "${APPS_DIR}" >/dev/null 2>&1 || true
 fi
 
-echo "安装完成！桌面启动器：${BIN_DIR}/liquid-glass-studio"
+echo "安装完成！桌面启动器：${BIN_DIR}/liquid-shell (兼容 ${BIN_DIR}/liquid-glass-studio)"

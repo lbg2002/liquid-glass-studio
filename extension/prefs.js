@@ -5,32 +5,37 @@ import Gtk from 'gi://Gtk';
 import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
 function resolveManagerExecutable() {
-    const localBin = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'liquid-glass-studio']);
-    if (GLib.file_test(localBin, GLib.FileTest.IS_EXECUTABLE))
-        return localBin;
-    return GLib.find_program_in_path('liquid-glass-studio');
+    for (const cmd of ['liquid-shell', 'liquid-glass-studio']) {
+        const localBin = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', cmd]);
+        if (GLib.file_test(localBin, GLib.FileTest.IS_EXECUTABLE))
+            return localBin;
+        const found = GLib.find_program_in_path(cmd);
+        if (found)
+            return found;
+    }
+    return null;
 }
 
-export default class LiquidGlassStudioPreferences extends ExtensionPreferences {
+export default class LiquidShellPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         const settings = this.getSettings();
-        window.set_title('Liquid Glass Studio · 扩展快捷设置');
+        window.set_title('Liquid Shell · 扩展快捷设置');
 
         const page = new Adw.PreferencesPage({
-            title: '液态玻璃引擎',
+            title: 'Liquid Shell 引擎',
             icon_name: 'preferences-desktop-appearance-symbolic',
         });
 
         const launchGroup = new Adw.PreferencesGroup({
             title: '桌面管理器',
-            description: '使用独立工作台可实时预览 iOS 27 液态玻璃材质、精细调节折射高光与省电策略',
+            description: '使用独立工作台可实时预览液态玻璃与灵动岛、精细调节光学参数与省电策略',
         });
 
         const managerPath = resolveManagerExecutable();
         const launchRow = new Adw.ActionRow({
-            title: '打开 Liquid Glass Studio 桌面应用',
+            title: '打开 Liquid Shell 管理器',
             subtitle: managerPath
-                ? '包含实时交互预览画布、预设切换、电池策略与通知测试'
+                ? '包含实时交互桌面预览画布、灵动岛排版、预设切换与电池策略'
                 : '未检测到本地桌面管理器（若通过扩展商店安装，可在下方直接切换开关，或克隆仓库运行 ./install.sh 获取完整工作台）',
         });
         const launchBtn = new Gtk.Button({
@@ -99,6 +104,13 @@ export default class LiquidGlassStudioPreferences extends ExtensionPreferences {
         });
         settings.bind('apply-panel-menus', panelMenusRow, 'active', Gio.SettingsBindFlags.DEFAULT);
         quickGroup.add(panelMenusRow);
+
+        const islandRow = new Adw.SwitchRow({
+            title: '启用灵动岛（iOS 居中胶囊）',
+            subtitle: '顶栏实时显示播放中的音乐、歌词与开放应用活动（平时 0 轮询）',
+        });
+        settings.bind('island-enabled', islandRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        quickGroup.add(islandRow);
 
         page.add(quickGroup);
         window.add(page);

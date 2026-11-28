@@ -1,12 +1,12 @@
 {
   "uuid": "liquid-glass-studio@lbg2002.github.io",
-  "name": "Liquid Glass Studio · 液态玻璃",
-  "description": "iOS 27 低功耗触碰即渲液态玻璃引擎（适配真实下层窗口折射、顶栏静态玻璃、全部弹窗、Dock 与概览应用网格）",
+  "name": "Liquid Shell · 液态玻璃与灵动岛",
+  "description": "iOS 27 低功耗触碰即渲液态玻璃与实时灵动岛引擎（真实下层窗口折射、顶栏居中灵动岛、MPRIS 通用播控与开放 Live Activity D-Bus 接口）",
   "shell-version": [
     "50"
   ],
   "settings-schema": "org.gnome.shell.extensions.liquid-glass-studio",
   "url": "https://github.com/lbg2002/liquid-glass-studio",
-  "version": 3,
-  "version-name": "1.2.0"
+  "version": 4,
+  "version-name": "2.0.0"
 }

@@ -50,6 +50,9 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
 
         self._topbar_rect = (0.0, 0.0, 0.0, 0.0)
         self._panel_btn_rects = []
+        self._island_pill_rect = (0.0, 0.0, 0.0, 0.0)
+        self._island_card_rect = (0.0, 0.0, 0.0, 0.0)
+        self._island_expanded = False
         self._dock_rect = (0.0, 0.0, 0.0, 0.0)
         self._notif_rect = (0.0, 0.0, 0.0, 0.0)
         self._icon_rects = []
@@ -68,11 +71,22 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
     def update_state(self, config: dict, power_state: dict):
         self._config = dict(config)
         self._power_state = dict(power_state)
+        if not self._config.get('island-enabled', True):
+            self._island_expanded = False
         if self._config.get('shimmer-style', 'none') == 'none' or not self._config.get('shimmer-sweep-on-touch', False):
             self._sweep_active = False
         self.queue_draw()
 
     def _hit_test(self, x: float, y: float):
+        if self._island_expanded:
+            cx, cy, cw, ch = self._island_card_rect
+            if cx <= x <= cx + cw and cy <= y <= cy + ch:
+                return 'island-card', -1, -1
+
+        ix, iy, iw, ih = self._island_pill_rect
+        if self._config.get('island-enabled', True) and ix <= x <= ix + iw and iy <= y <= iy + ih:
+            return 'island', -1, -1
+
         tx, ty, tw, th = self._topbar_rect
         if tx <= x <= tx + tw and ty <= y <= ty + th:
             pidx = -1
@@ -177,6 +191,11 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
         self._pointer_y = y
         target, _, _ = self._hit_test(x, y)
         self._pressed_target = target
+        if target == 'island':
+            self._island_expanded = not self._island_expanded
+            self._trigger_sweep()
+        elif target != 'island-card' and self._island_expanded:
+            self._island_expanded = False
         if target is not None:
             self._trigger_sweep()
         self._ensure_anim()
@@ -421,12 +440,19 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
             cr.set_source_rgba(0.08, 0.09, 0.11, 0.85)
             cr.fill()
 
-        # Miniature Top Bar buttons (Activities, Clock, Quick Settings)
-        btn_specs = [
-            ('工作区', tx + 10, 62.0),
-            ('11月27日 19:50', tx + tw * 0.5 - 56, 112.0),
-            ('Wi-Fi · 96%', tx + tw - 96, 86.0),
-        ]
+        # Miniature Top Bar buttons (Activities, Clock, Dynamic Island, Quick Settings)
+        island_on = bool(cfg.get('island-enabled', True))
+        island_pos = cfg.get('island-position', 'center')
+        clock_mode = cfg.get('island-clock-mode', 'auto')
+        clock_relocated = island_on and island_pos == 'center' and clock_mode in ('auto', 'always')
+
+        btn_specs = [('工作区', tx + 10, 62.0)]
+        if clock_relocated:
+            btn_specs.append(('11月27日 19:50', tx + tw - 210, 108.0))
+        else:
+            btn_specs.append(('11月27日 19:50', tx + tw * 0.5 - 56, 112.0))
+        btn_specs.append(('Wi-Fi · 96%', tx + tw - 96, 86.0))
+
         self._panel_btn_rects = []
         shimmer = resolve_shimmer_colors(cfg)
         s1 = shimmer['primary']
@@ -450,6 +476,124 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
             ext = cr.text_extents(label)
             cr.move_to(bx + (bw - ext.width) * 0.5, by + bh * 0.5 + ext.height * 0.42)
             cr.show_text(label)
+
+        # Miniature Dynamic Island Pill
+        if island_on:
+            max_w = max(160.0, min(480.0, float(cfg.get('island-compact-max-width', 280))))
+            pw = min(198.0, max(136.0, max_w * 0.68))
+            ph = th - 6.0
+            py = ty + 3.0
+            if island_pos == 'left':
+                px = tx + 80.0
+            elif island_pos == 'right':
+                px = tx + tw - 104.0 - pw
+            elif island_pos == 'center-left':
+                px = tx + tw * 0.5 - 64.0 - pw
+            elif island_pos == 'center-right':
+                px = tx + tw * 0.5 + 64.0
+            else:
+                px = tx + (tw - pw) * 0.5
+
+            self._island_pill_rect = (px, py, pw, ph)
+            if not self._island_expanded:
+                island_hover = self._hover_anim if self._hover_target == 'island' else 0.0
+                rounded_rect_path(cr, px, py, pw, ph, ph * 0.5)
+                cr.set_source_rgba(0.08, 0.10, 0.15, 0.78 + 0.12 * island_hover)
+                cr.fill_preserve()
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.30 + 0.25 * island_hover)
+                cr.set_line_width(1.0)
+                cr.stroke()
+
+                # Mini cover circle
+                cr.set_source_rgba(0.28, 0.74, 0.92, 0.95)
+                cr.arc(px + 12.0, py + ph * 0.5, 6.5, 0, 2 * math.pi)
+                cr.fill()
+
+                # Lyric text
+                cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+                cr.set_font_size(10.0)
+                if cfg.get('island-follow-accent', True):
+                    cr.set_source_rgba(0.42, 0.85, 0.96, 0.98)
+                else:
+                    cr.set_source_rgba(0.96, 0.98, 1.0, 0.95)
+                cr.move_to(px + 24.0, py + ph * 0.5 + 3.5)
+                cr.show_text('是不是我又做错了什么')
+
+                # Accent status dot
+                cr.set_source_rgba(0.39, 0.82, 1.0, 0.95)
+                cr.arc(px + pw - 10.0, py + ph * 0.5, 2.8, 0, 2 * math.pi)
+                cr.fill()
+        else:
+            self._island_pill_rect = (0.0, 0.0, 0.0, 0.0)
+
+    def _draw_island_expanded(self, cr: cairo.Context, w: int, eff_mode: str):
+        cfg = self._config
+        px_pill, py_pill, pw_pill, _ = self._island_pill_rect
+        cw, ch = min(292.0, w - 32.0), 144.0
+        pill_cx = (px_pill + pw_pill * 0.5) if pw_pill > 0 else w * 0.5
+        cx = max(14.0, min(w - cw - 14.0, pill_cx - cw * 0.5))
+        cy = max(6.0, py_pill)
+        self._island_card_rect = (cx, cy, cw, ch)
+
+        allow_refract = bool(cfg.get('island-glass-refraction', True))
+        active = 1.0 if (eff_mode != 'paused' and allow_refract) else 0.0
+        card_eff = eff_mode if allow_refract else 'eco-css'
+        self._draw_glass_surface(
+            cr, cx, cy, cw, ch, 24.0,
+            active, 0.0,
+            (0.11, 0.14, 0.20, 0.82), card_eff,
+            allow_shader=allow_refract, surface='island',
+        )
+
+        # Cover thumbnail
+        rounded_rect_path(cr, cx + 14.0, cy + 14.0, 44.0, 44.0, 12.0)
+        cr.set_source_rgba(0.28, 0.72, 0.90, 0.92)
+        cr.fill()
+
+        # Metadata
+        cr.set_source_rgba(0.97, 0.98, 1.0, 0.96)
+        cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+        cr.set_font_size(12.0)
+        cr.move_to(cx + 68.0, cy + 31.0)
+        cr.show_text('童话 · 光良')
+        cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+        cr.set_font_size(10.0)
+        cr.set_source_rgba(0.84, 0.88, 0.94, 0.76)
+        cr.move_to(cx + 68.0, cy + 48.0)
+        cr.show_text('流光音乐 · MPRIS + Live Activity')
+
+        # Lyrics strip
+        rounded_rect_path(cr, cx + 14.0, cy + 68.0, cw - 28.0, 26.0, 9.0)
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.10)
+        cr.fill()
+        cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+        cr.set_font_size(10.5)
+        if cfg.get('island-follow-accent', True):
+            cr.set_source_rgba(0.42, 0.86, 0.98, 0.98)
+        else:
+            cr.set_source_rgba(0.96, 0.98, 1.0, 0.95)
+        cr.move_to(cx + 22.0, cy + 84.5)
+        cr.show_text('是不是我又做错了什么')
+
+        # Progress bar
+        bar_w = cw - 28.0
+        rounded_rect_path(cr, cx + 14.0, cy + 102.0, bar_w, 3.5, 1.8)
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.20)
+        cr.fill()
+        rounded_rect_path(cr, cx + 14.0, cy + 102.0, bar_w * 0.42, 3.5, 1.8)
+        cr.set_source_rgba(0.39, 0.82, 1.0, 0.96)
+        cr.fill()
+
+        # Controls circles
+        mid_x = cx + cw * 0.5
+        ctrl_y = cy + 124.0
+        for dx, rad, is_primary in ((-36.0, 11.0, False), (0.0, 14.0, True), (36.0, 11.0, False)):
+            if is_primary:
+                cr.set_source_rgba(0.39, 0.82, 1.0, 0.96)
+            else:
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.18)
+            cr.arc(mid_x + dx, ctrl_y, rad, 0, 2 * math.pi)
+            cr.fill()
 
     def _on_draw(self, _area, cr: cairo.Context, w: int, h: int):
         self._backdrop_surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
@@ -661,3 +805,9 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
         cr.set_font_size(11.2)
         cr.move_to(40, 220)
         cr.show_text(badge_text)
+
+        # 5. Expanded Liquid Glass Dynamic Island Floating Card
+        if self._config.get('island-enabled', True) and self._island_expanded:
+            self._draw_island_expanded(cr, w, eff_mode)
+        else:
+            self._island_card_rect = (0.0, 0.0, 0.0, 0.0)

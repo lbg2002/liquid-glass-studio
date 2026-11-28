@@ -234,6 +234,14 @@ class SettingsBridge:
             'press-scale': s.get_double('press-scale'),
             'press-refraction-boost': s.get_double('press-refraction-boost'),
             'spring-duration-ms': s.get_int('spring-duration-ms'),
+            'island-enabled': s.get_boolean('island-enabled'),
+            'island-clock-mode': s.get_string('island-clock-mode'),
+            'island-position': s.get_string('island-position'),
+            'island-enable-mpris': s.get_boolean('island-enable-mpris'),
+            'island-enable-dbus-api': s.get_boolean('island-enable-dbus-api'),
+            'island-glass-refraction': s.get_boolean('island-glass-refraction'),
+            'island-follow-accent': s.get_boolean('island-follow-accent'),
+            'island-compact-max-width': s.get_int('island-compact-max-width'),
         }
 
     def set_value(self, key: str, value, mark_custom: bool = False):
@@ -410,6 +418,15 @@ class SettingsBridge:
             'previewDetected': False,
             'bmsAvailable': bms_schema_ok,
             'bmsSynced': False,
+            'island': {
+                'active': False,
+                'count': 0,
+                'clockRelocated': False,
+                'currentTitle': '',
+                'sourceLabel': '',
+                'mprisEnabled': bool(cfg.get('island-enable-mpris', True)),
+                'dbusApiEnabled': bool(cfg.get('island-enable-dbus-api', True)),
+            },
         }
 
     def send_test_notification(self) -> bool:
@@ -419,11 +436,32 @@ class SettingsBridge:
         try:
             subprocess.Popen([
                 'notify-send',
-                '-a', 'Liquid Glass Studio',
-                'Liquid Glass Studio · 效果测试',
+                '-a', 'Liquid Shell',
+                'Liquid Shell · 效果测试',
                 '将鼠标悬停或点击此通知横幅，即可触发 iOS 27 液态玻璃折射与高光反馈。',
             ])
             return True
+        except Exception:
+            return False
+
+    def send_test_island(self) -> bool:
+        res = self.call_extension_dbus('SendTestIsland')
+        if res is True:
+            return True
+        try:
+            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            reply = bus.call_sync(
+                'io.github.lbg2002.LiquidShell',
+                '/io/github/lbg2002/LiquidShell/Island',
+                'io.github.lbg2002.LiquidShell.Island',
+                'SendTestActivity',
+                None,
+                None,
+                Gio.DBusCallFlags.NONE,
+                1000,
+                None,
+            )
+            return bool(reply.unpack()[0])
         except Exception:
             return False
 

@@ -7,6 +7,7 @@ import { BmsCoordinator } from './core/bmsCoordinator.js';
 import { DynamicStyle } from './core/dynamicStyle.js';
 import { PowerMonitor } from './core/powerMonitor.js';
 import { SurfaceBinder } from './core/surfaceBinder.js';
+import { IslandController } from './island/islandController.js';
 import { resolveEffectivePowerMode } from './shared/presets.js';
 
 const DBUS_IFACE_XML = `
@@ -16,6 +17,9 @@ const DBUS_IFACE_XML = `
       <arg type="s" direction="out" name="statusJson"/>
     </method>
     <method name="SendTestNotification">
+      <arg type="b" direction="out" name="sent"/>
+    </method>
+    <method name="SendTestIsland">
       <arg type="b" direction="out" name="sent"/>
     </method>
     <method name="RestoreBmsBackup">
@@ -60,6 +64,9 @@ export default class LiquidGlassStudioExtension extends Extension {
                 this._binderStats = stats;
                 this._publishStatusSnapshot();
             },
+        });
+        this._island = new IslandController({
+            onStatsChanged: () => this._publishStatusSnapshot(),
         });
         this._powerMonitor = new PowerMonitor(state => {
             this._powerState = state;
@@ -142,6 +149,14 @@ export default class LiquidGlassStudioExtension extends Extension {
             pressScale: s.get_double('press-scale'),
             pressRefractionBoost: s.get_double('press-refraction-boost'),
             springDurationMs: s.get_int('spring-duration-ms'),
+            islandEnabled: s.get_boolean('island-enabled'),
+            islandClockMode: s.get_string('island-clock-mode'),
+            islandPosition: s.get_string('island-position'),
+            islandEnableMpris: s.get_boolean('island-enable-mpris'),
+            islandEnableDbusApi: s.get_boolean('island-enable-dbus-api'),
+            islandGlassRefraction: s.get_boolean('island-glass-refraction'),
+            islandFollowAccent: s.get_boolean('island-follow-accent'),
+            islandCompactMaxWidth: s.get_int('island-compact-max-width'),
         };
     }
 
@@ -161,6 +176,7 @@ export default class LiquidGlassStudioExtension extends Extension {
         this._style.apply(config, this._effective.mode);
         this._bms.sync(config, this._effective.mode);
         this._binder.update(config, this._effective.mode);
+        this._island.update(config, this._effective.mode);
         this._binderStats = this._binder.getStats();
         this._publishStatusSnapshot();
     }
@@ -181,6 +197,15 @@ export default class LiquidGlassStudioExtension extends Extension {
             previewDetected: this._binderStats.previewDetected,
             bmsAvailable: this._bms.isAvailable,
             bmsSynced: this._bms.isSynced,
+            island: this._island?.getStats() || {
+                active: false,
+                count: 0,
+                clockRelocated: false,
+                currentTitle: '',
+                sourceLabel: '',
+                mprisEnabled: false,
+                dbusApiEnabled: false,
+            },
             updatedAt: Date.now(),
         };
     }
@@ -212,10 +237,14 @@ export default class LiquidGlassStudioExtension extends Extension {
 
     SendTestNotification() {
         Main.notify(
-            'Liquid Glass Studio · 效果测试',
+            'Liquid Shell · 效果测试',
             '将鼠标悬停或点击此通知横幅，即可触发 iOS 27 液态玻璃折射与高光反馈（离开后自动休眠零功耗）。'
         );
         return true;
+    }
+
+    SendTestIsland() {
+        return this._island?.sendTestActivity() ?? false;
     }
 
     RestoreBmsBackup() {
@@ -247,6 +276,9 @@ export default class LiquidGlassStudioExtension extends Extension {
             Gio.bus_unown_name(this._dbusNameId);
             this._dbusNameId = 0;
         }
+
+        this._island?.destroy();
+        this._island = null;
 
         this._powerMonitor?.destroy();
         this._powerMonitor = null;

@@ -79,8 +79,8 @@ def values_match(cur, default, is_int: bool) -> bool:
 
 class LiquidGlassWindow(Adw.ApplicationWindow):
     def __init__(self, app: Adw.Application):
-        super().__init__(application=app, title='Liquid Glass Studio · 液态玻璃管理器')
-        self.set_default_size(1020, 820)
+        super().__init__(application=app, title='Liquid Shell · 液态玻璃与灵动岛')
+        self.set_default_size(1040, 840)
         self.set_size_request(780, 600)
 
         self.bridge = SettingsBridge()
@@ -112,7 +112,12 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         switcher = Adw.ViewSwitcher(stack=self._stack, policy=Adw.ViewSwitcherPolicy.WIDE)
         header.set_title_widget(switcher)
 
-        # Right header: Test notification + Master switch
+        # Right header: Test island + Test notification + Master switch
+        island_test_btn = Gtk.Button(label='演示灵动岛')
+        island_test_btn.set_tooltip_text('在桌面顶栏推送一条 10 秒液态玻璃灵动岛演示活动')
+        island_test_btn.connect('clicked', self._on_test_island)
+        header.pack_end(island_test_btn)
+
         notif_btn = Gtk.Button(label='发测试通知')
         notif_btn.set_tooltip_text('在桌面右上角弹出一条通知，体验真实液态玻璃悬浮与点击效果')
         notif_btn.connect('clicked', self._on_test_notification)
@@ -150,7 +155,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         preview_inner.append(frame)
 
         hint_lbl = Gtk.Label(
-            label='提示：把鼠标移到上面画布的顶栏、菜单、Dock 图标或通知上并点击，就能实时体验当前参数效果',
+            label='提示：鼠标移到画布顶栏/Dock/通知可体验液态玻璃；点击顶部正中「灵动岛胶囊」可原地展开控制卡',
             xalign=0,
             wrap=True,
             css_classes=['dim-label', 'caption'],
@@ -166,8 +171,9 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         content_box.append(self._stack)
         toolbar.set_content(content_box)
 
-        # Build 4 novice-friendly pages
+        # Build 5 pages (QuickStart, Dynamic Island, Appearance, Surfaces, Power)
         self._build_quickstart_page()
+        self._build_island_page()
         self._build_appearance_page()
         self._build_surfaces_page()
         self._build_power_page()
@@ -424,7 +430,87 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         page = self._stack.add_titled(self._wrap_page(box), 'quickstart', '快速开始')
         page.set_icon_name('starred-symbolic')
 
-    # ---------------- Page 2: Appearance ----------------
+    # ---------------- Page 2: Dynamic Island ----------------
+    def _build_island_page(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+
+        g_main = Adw.PreferencesGroup(
+            title='iOS 液态玻璃灵动岛',
+            description='事件驱动零轮询、复用整套液态玻璃与省电降级策略；左键点击胶囊原地展开，中键暂停/播放',
+        )
+        self._add_switch_row(
+            g_main, 'island-enabled', '启用灵动岛',
+            '关闭后彻底卸载全部监听器、归位顶栏时钟，恢复原生顶栏（零内存与电量占用）',
+        )
+        self._row_island_status = Adw.ActionRow(title='灵动岛运行状态', subtitle='检测中…')
+        demo_btn = Gtk.Button(label='发送演示卡片', valign=Gtk.Align.CENTER)
+        demo_btn.connect('clicked', self._on_test_island)
+        self._row_island_status.add_suffix(demo_btn)
+        g_main.add(self._row_island_status)
+
+        self._row_island_pos = self._add_combo_row(
+            g_main,
+            'island-position',
+            '顶栏显示位置',
+            '默认在屏幕正上方居中显示，也可停靠时钟两侧或顶栏左右',
+            [
+                ('center', '居中（覆盖时间位置 · 推荐）'),
+                ('center-left', '时钟左侧'),
+                ('center-right', '时钟右侧'),
+                ('left', '顶栏左侧'),
+                ('right', '顶栏右侧'),
+            ],
+        )
+        self._row_island_clock = self._add_combo_row(
+            g_main,
+            'island-clock-mode',
+            '时钟自动让位策略',
+            '灵动岛居中显示时如何安置原本正中的系统日期时间',
+            [
+                ('auto', '活动激活时移至右侧，结束自动归位（推荐）'),
+                ('always', '开启居中灵动岛时始终移至右侧'),
+                ('keep-center', '不移动时钟（紧靠时钟旁显示）'),
+            ],
+        )
+        self._row_island_width = self._add_slider_row(
+            g_main, 'island-compact-max-width', '胶囊最大文字宽度',
+            '避免超长歌名或歌词遮挡顶栏左右图标',
+            160, 480, 10, is_int=True, unit='px', mark_custom=False, recommend='260 ~ 300 px',
+        )
+        box.append(g_main)
+
+        g_sources = Adw.PreferencesGroup(
+            title='可插拔活动数据源（0 轮询事件驱动）',
+            description='支持通用媒体播放控制与任意桌面应用的开放 Live Activity 接口',
+        )
+        self._row_island_mpris = self._add_switch_row(
+            g_sources, 'island-enable-mpris', '通用媒体播放器（MPRIS）',
+            '自动接入流光音乐、浏览器、Spotify、VLC 等任何媒体播放器（开箱即用）',
+        )
+        self._row_island_dbus = self._add_switch_row(
+            g_sources, 'island-enable-dbus-api', '开放活动接口（D-Bus: io.github.lbg2002.LiquidShell.Island）',
+            '允许流光音乐推送实时歌词与强调色，或由 Quick Chat 等工具推送系统活动卡片',
+        )
+        box.append(g_sources)
+
+        g_look = Adw.PreferencesGroup(
+            title='视觉质感与省电协同',
+            description='收起态始终采用静态玻璃零着色器开销；仅展开大岛时按需唤醒光学层',
+        )
+        self._row_island_refract = self._add_switch_row(
+            g_look, 'island-glass-refraction', '展开卡片启用实时液态折射与模糊',
+            '受电源/低电量模式自动管理；切为纯 CSS 省电模式时自动关闭着色器',
+        )
+        self._row_island_accent = self._add_switch_row(
+            g_look, 'island-follow-accent', '跟随当前歌曲/应用强调色',
+            '用封面主题色点亮胶囊状态点、歌词高亮与播放主按钮',
+        )
+        box.append(g_look)
+
+        page = self._stack.add_titled(self._wrap_page(box), 'island', '灵动岛')
+        page.set_icon_name('media-playback-start-symbolic')
+
+    # ---------------- Page 3: Appearance ----------------
     def _build_appearance_page(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
 
@@ -766,7 +852,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
 
         self._ext_rows = {}
         ext_names = [
-            ('liquid-glass-studio@lbg2002.github.io', 'Liquid Glass Studio 主扩展'),
+            ('liquid-glass-studio@lbg2002.github.io', 'Liquid Shell 主扩展（液态玻璃 + 灵动岛）'),
             ('blur-my-shell@aunetx', 'Blur my Shell（底层玻璃管线依赖）'),
             ('dash-to-dock@micxgx.gmail.com', 'Dash to Dock（底部 Dock 扩展）'),
             ('dock-hover-preview@kaleabcodes.dev', 'Dock Hover Preview（悬浮缩略图扩展）'),
@@ -868,6 +954,19 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             self._row_bat_target.set_sensitive(bat_auto)
             self._row_bat_thresh.set_sensitive(bat_auto)
             self._row_bat_low_mode.set_sensitive(bat_auto)
+
+            # Dynamic Island sensitivity gating
+            island_on = bool(cfg.get('island-enabled', True))
+            for r in (
+                self._row_island_pos,
+                self._row_island_width,
+                self._row_island_mpris,
+                self._row_island_dbus,
+                self._row_island_refract,
+                self._row_island_accent,
+            ):
+                r.set_sensitive(island_on)
+            self._row_island_clock.set_sensitive(island_on and cfg.get('island-position', 'center') == 'center')
         finally:
             self._syncing_ui = False
 
@@ -903,6 +1002,20 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         prof = prof_map.get(st.get('powerProfile', 'balanced'), st.get('powerProfile', 'balanced'))
         self._row_effective.set_subtitle(f"{m} · {bat_text}（系统{prof}）— {st.get('reason', '')}")
 
+        isl = st.get('island', {})
+        if not cfg.get('island-enabled', True):
+            self._row_island_status.set_subtitle('已关闭（零监听 · 时钟保持原生居中）')
+        elif st.get('dbusConnected') and isl.get('active'):
+            clk = '时钟已右移让位' if isl.get('clockRelocated') else '时钟原位'
+            self._row_island_status.set_subtitle(
+                f"正在显示：{isl.get('currentTitle') or '实时活动'}（{isl.get('sourceLabel') or 'App'}）"
+                f" · 活动队列 {isl.get('count', 1)} 个 · {clk}"
+            )
+        elif st.get('dbusConnected'):
+            self._row_island_status.set_subtitle('事件监听待命中（0 轮询）· 播放音乐或调用 D-Bus 后自动浮出')
+        else:
+            self._row_island_status.set_subtitle('扩展尚未在当前会话激活；上方画布可直接点击胶囊预览效果')
+
         if st.get('dbusConnected'):
             self._row_gpu.set_subtitle(
                 f"已正常连接桌面 · 当前正在绘制 {st.get('activeEffects', 0)} 个交互光效 · "
@@ -932,6 +1045,12 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
     def _on_quick_adjust(self, _btn, updates: dict, toast_msg: str):
         self.bridge.apply_quick_adjust(updates, mark_custom=True)
         self._show_toast(toast_msg)
+
+    def _on_test_island(self, _btn):
+        if self.bridge.send_test_island():
+            self._show_toast('已推送 10 秒灵动岛演示卡片，请查看屏幕顶部正中央')
+        else:
+            self._show_toast('扩展未在当前桌面会话连接，请先启用扩展或重登会话（可在上方画布点击胶囊预览）')
 
     def _on_test_notification(self, _btn):
         if self.bridge.send_test_notification():

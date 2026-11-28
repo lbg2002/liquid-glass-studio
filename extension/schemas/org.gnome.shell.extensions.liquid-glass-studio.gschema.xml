@@ -288,6 +288,41 @@
       <summary>Duration of interactive spring animation in milliseconds</summary>
     </key>
 
+    <!-- Dynamic Island -->
+    <key type="b" name="island-enabled">
+      <default>true</default>
+      <summary>Enable iOS-style Liquid Glass Dynamic Island in top panel</summary>
+    </key>
+    <key type="s" name="island-clock-mode">
+      <default>'auto'</default>
+      <summary>Clock relocation mode: auto, always, or keep-center</summary>
+    </key>
+    <key type="s" name="island-position">
+      <default>'center'</default>
+      <summary>Dynamic Island placement: center, center-left, center-right, left, or right</summary>
+    </key>
+    <key type="b" name="island-enable-mpris">
+      <default>true</default>
+      <summary>Discover universal media players automatically via MPRIS</summary>
+    </key>
+    <key type="b" name="island-enable-dbus-api">
+      <default>true</default>
+      <summary>Expose io.github.lbg2002.LiquidShell.Island D-Bus Live Activity API</summary>
+    </key>
+    <key type="b" name="island-glass-refraction">
+      <default>true</default>
+      <summary>Enable touch-only optical glass refraction on expanded Dynamic Island card</summary>
+    </key>
+    <key type="b" name="island-follow-accent">
+      <default>true</default>
+      <summary>Allow active media or app payloads to tint the Dynamic Island accent</summary>
+    </key>
+    <key type="i" name="island-compact-max-width">
+      <default>280</default>
+      <range min="160" max="480"/>
+      <summary>Maximum width of compact Dynamic Island pill text in pixels</summary>
+    </key>
+
     <!-- Telemetry Snapshot -->
     <key type="s" name="runtime-status-json">
       <default>'{}'</default>

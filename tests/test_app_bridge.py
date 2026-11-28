@@ -58,6 +58,22 @@ try:
     assert snap2['blur-radius'] == 9
     assert snap2['preset'] == 'custom'
 
+    island_updates = {
+        'island-enabled': False,
+        'island-clock-mode': 'always',
+        'island-position': 'center-left',
+        'island-enable-mpris': False,
+        'island-enable-dbus-api': False,
+        'island-glass-refraction': False,
+        'island-follow-accent': False,
+        'island-compact-max-width': 340,
+    }
+    for k, v in island_updates.items():
+        bridge.set_value(k, v, mark_custom=False)
+    snap3 = SettingsBridge().get_snapshot()
+    for k, v in island_updates.items():
+        assert snap3[k] == v, k
+
     power = bridge.query_system_power()
     assert 'onBattery' in power and 'powerProfile' in power
     eff = resolve_effective_power_mode(snap2, power)
@@ -69,6 +85,10 @@ finally:
         assert value == bridge.settings.get_default_value(key).unpack(), key
         assert bridge.settings.get_user_value(key) is None, key
     assert reset['idle-dock-backdrop'] == 'smart-live'
+    assert reset['island-enabled'] is True
+    assert reset['island-clock-mode'] == 'auto'
+    assert reset['island-position'] == 'center'
+    assert reset['island-compact-max-width'] == 280
     assert reset['shimmer-style'] == 'none'
     assert reset['shimmer-intensity'] == 0.0
     assert reset['shimmer-sweep-on-touch'] is False
