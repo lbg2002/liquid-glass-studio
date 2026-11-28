@@ -45,11 +45,11 @@ export class DynamicStyle {
         const lyricBoxBg = dark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(18, 24, 36, 0.05)';
         const trackBg = dark ? 'rgba(255, 255, 255, 0.15)' : 'rgba(18, 24, 36, 0.12)';
         const shadowPill = dark
-            ? `inset 0 1px 0 0 ${rimHighlight}, 0 4px 14px rgba(0, 0, 0, 0.28)`
-            : `inset 0 1px 0 0 rgba(255, 255, 255, 0.90), 0 4px 14px rgba(15, 23, 42, 0.12)`;
+            ? '0 4px 14px rgba(0, 0, 0, 0.28)'
+            : '0 4px 14px rgba(15, 23, 42, 0.12)';
         const shadowCard = dark
-            ? `inset 0 1px 0 0 ${rimHighlight}, 0 18px 44px rgba(0, 0, 0, 0.48)`
-            : `inset 0 1px 0 0 rgba(255, 255, 255, 0.92), 0 16px 40px rgba(15, 23, 42, 0.22)`;
+            ? '0 18px 44px rgba(0, 0, 0, 0.48)'
+            : '0 16px 40px rgba(15, 23, 42, 0.22)';
 
         return `
 .ls-island-btn {
@@ -87,7 +87,7 @@ export class DynamicStyle {
 .ls-island-btn:hover .ls-island-pill {
     background-color: ${pillHoverBg};
     border-top-color: ${rimShimmer};
-    box-shadow: inset 0 1px 0 0 ${rimShimmer}, 0 6px 18px rgba(0, 0, 0, 0.28);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
 }
 
 .ls-island-cover-sm {
@@ -95,7 +95,6 @@ export class DynamicStyle {
     height: 18px;
     border-radius: 999px;
     background-size: cover;
-    background-position: center;
     background-color: ${chipBg};
 }
 
@@ -111,10 +110,6 @@ export class DynamicStyle {
     height: 6px;
     border-radius: 999px;
     margin-left: 1px;
-}
-
-.ls-island-scrim {
-    background-color: transparent;
 }
 
 .ls-island-card {
@@ -140,7 +135,6 @@ export class DynamicStyle {
     height: 60px;
     border-radius: 16px;
     background-size: cover;
-    background-position: center;
     background-color: ${chipBg};
     border: 1px solid ${rimSide};
 }
@@ -214,18 +208,30 @@ export class DynamicStyle {
 }
 
 .ls-island-progress-wrap {
-    spacing: 4px;
+    spacing: 2px;
+}
+
+.ls-island-progress-hit {
+    height: 18px;
 }
 
 .ls-island-progress-bg {
-    height: 4px;
+    height: 5px;
     border-radius: 999px;
     background-color: ${trackBg};
 }
 
 .ls-island-progress-fg {
-    height: 4px;
+    height: 5px;
     border-radius: 999px;
+}
+
+.ls-island-progress-knob {
+    width: 11px;
+    height: 11px;
+    border-radius: 999px;
+    background-color: #FFFFFF;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
 }
 
 .ls-island-time-row {

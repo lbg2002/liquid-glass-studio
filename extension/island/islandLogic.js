@@ -69,6 +69,8 @@ export function mergeActivities(mprisActivities = [], dbusActivities = []) {
             }
             if (typeof dbusItem.priority === 'number')
                 matched.priority = Math.max(matched.priority || 0, dbusItem.priority);
+            if (typeof dbusItem.canSeek === 'boolean')
+                matched.canSeek = dbusItem.canSeek;
             matched.dbusEnhanced = true;
             matched.dbusAppId = dbusItem.appId;
         } else {

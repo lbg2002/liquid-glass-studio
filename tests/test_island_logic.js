@@ -26,6 +26,9 @@ const mpris = [{
     id: 'mpris:org.mpris.MediaPlayer2.sodam',
     kind: 'mpris',
     busName: 'org.mpris.MediaPlayer2.sodam',
+    desktopEntry: 'sodam',
+    trackId: '/org/mpris/MediaPlayer2/sodam/track/1',
+    canSeek: true,
     title: '童话',
     subtitle: '光良',
     lyric: '',
@@ -65,6 +68,9 @@ assert(merged[0].id === 'mpris:org.mpris.MediaPlayer2.sodam', 'Playing media sho
 assert(merged[0].lyric === '是不是我又做错了什么', 'D-Bus lyric should enrich MPRIS entry');
 assert(merged[0].accentHex === '#57D7E8', 'D-Bus accentHex should enrich MPRIS entry');
 assert(merged[0].canControl === true, 'Merged entry should preserve MPRIS control');
+assert(merged[0].canSeek === true, 'Merged entry should preserve canSeek');
+assert(merged[0].trackId === '/org/mpris/MediaPlayer2/sodam/track/1', 'Merged entry should preserve trackId');
+assert(merged[0].desktopEntry === 'sodam', 'Merged entry should preserve desktopEntry');
 assert(merged[1].id === 'dbus:quick-chat', 'Standalone D-Bus activity should appear');
 
 const selDefault = selectPrimaryActivity(merged, null);

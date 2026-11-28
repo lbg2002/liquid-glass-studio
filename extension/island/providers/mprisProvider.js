@@ -75,6 +75,9 @@ export class MprisProvider {
                 kind: 'mpris',
                 busName: rec.busName,
                 appId: rec.busName.slice(MPRIS_PREFIX.length),
+                desktopEntry: rec.desktopEntry,
+                trackId: rec.trackId,
+                canSeek: rec.canSeek,
                 title: rec.title,
                 subtitle: rec.artist,
                 lyric: '',
@@ -114,6 +117,9 @@ export class MprisProvider {
         const rec = {
             busName,
             identity: '',
+            desktopEntry: '',
+            trackId: '',
+            canSeek: true,
             title: '',
             artist: '',
             artUrl: '',
@@ -139,9 +145,18 @@ export class MprisProvider {
                 if (ifaceName === MPRIS_PLAYER_IFACE) {
                     this._applyChangedProps(rec, changed);
                     this._queryPosition(rec);
-                } else if (ifaceName === MPRIS_ROOT_IFACE && typeof changed.Identity === 'string') {
-                    rec.identity = changed.Identity;
-                    this._emit();
+                } else if (ifaceName === MPRIS_ROOT_IFACE) {
+                    let dirty = false;
+                    if (typeof changed.Identity === 'string') {
+                        rec.identity = changed.Identity;
+                        dirty = true;
+                    }
+                    if (typeof changed.DesktopEntry === 'string') {
+                        rec.desktopEntry = changed.DesktopEntry;
+                        dirty = true;
+                    }
+                    if (dirty)
+                        this._emit();
                 }
             },
         );
@@ -197,8 +212,10 @@ export class MprisProvider {
                     const [props] = conn.call_finish(res).recursiveUnpack();
                     if (typeof props.Identity === 'string')
                         rec.identity = props.Identity;
+                    if (typeof props.DesktopEntry === 'string')
+                        rec.desktopEntry = props.DesktopEntry;
                 } catch (_e) {
-                    // ignore optional Identity failure
+                    // ignore optional root metadata failure
                 }
             },
         );
@@ -269,6 +286,8 @@ export class MprisProvider {
             return;
         if (typeof props.PlaybackStatus === 'string')
             rec.playing = props.PlaybackStatus === 'Playing';
+        if (typeof props.CanSeek === 'boolean')
+            rec.canSeek = props.CanSeek;
         if (props.Metadata && typeof props.Metadata === 'object') {
             const md = props.Metadata;
             const title = typeof md['xesam:title'] === 'string' ? md['xesam:title'].trim() : '';
@@ -278,15 +297,18 @@ export class MprisProvider {
                 : (typeof artistRaw === 'string' ? artistRaw : '');
             const artUrl = typeof md['mpris:artUrl'] === 'string' ? md['mpris:artUrl'].trim() : '';
             const lenUsec = Number(md['mpris:length'] || 0);
+            const trackIdRaw = md['mpris:trackid'];
+            const trackId = typeof trackIdRaw === 'string' ? trackIdRaw.trim() : '';
             rec.title = title;
             rec.artist = artist;
             rec.artUrl = artUrl;
+            rec.trackId = trackId;
             rec.durationMs = lenUsec > 0 ? Math.round(lenUsec / 1000) : 0;
         }
         rec.updatedAtMs = Date.now();
     }
 
-    _callMethod(busName, iface, method) {
+    _callMethod(busName, iface, method, params = null) {
         if (!busName)
             return;
         Gio.DBus.session.call(
@@ -294,13 +316,50 @@ export class MprisProvider {
             MPRIS_PATH,
             iface,
             method,
-            null,
+            params,
             null,
             Gio.DBusCallFlags.NO_AUTO_START,
             1500,
             null,
-            null,
+            (conn, res) => {
+                try {
+                    conn.call_finish(res);
+                } catch (_e) {
+                    // ignore transient D-Bus player errors
+                }
+            },
         );
+    }
+
+    seekTo(busName, targetMs) {
+        const rec = this._players.get(busName);
+        if (!rec)
+            return;
+        const clampedMs = Math.max(0, Math.min(rec.durationMs || targetMs, Math.round(targetMs)));
+        let curMs = rec.positionMs || 0;
+        if (rec.playing && rec.updatedAtMs > 0)
+            curMs += Math.max(0, Date.now() - rec.updatedAtMs);
+
+        rec.positionMs = clampedMs;
+        rec.updatedAtMs = Date.now();
+        this._emit();
+
+        if (rec.trackId && rec.trackId.startsWith('/')) {
+            this._callMethod(
+                busName,
+                MPRIS_PLAYER_IFACE,
+                'SetPosition',
+                new GLib.Variant('(ox)', [rec.trackId, Math.round(clampedMs * 1000)]),
+            );
+        } else {
+            const deltaUsec = Math.round((clampedMs - curMs) * 1000);
+            this._callMethod(
+                busName,
+                MPRIS_PLAYER_IFACE,
+                'Seek',
+                new GLib.Variant('(x)', [deltaUsec]),
+            );
+        }
     }
 
     playPause(busName) {

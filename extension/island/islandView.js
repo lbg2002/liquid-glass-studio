@@ -24,14 +24,17 @@ export class IslandView {
         this._currentIndex = 0;
         this._position = null;
         this._expanded = false;
+        this._draggingProgress = false;
+        this._scrubFrac = 0;
         this._lastRendered = {};
 
         this._progressTimerId = 0;
-        this._stageKeyId = 0;
+        this._stageEventId = 0;
+        this._modalGrab = null;
         this._lensEffect = null;
 
         this._buildCompactPill();
-        this._buildExpandedOverlay();
+        this._buildExpandedCard();
     }
 
     get isExpanded() {
@@ -109,28 +112,13 @@ export class IslandView {
         });
     }
 
-    _buildExpandedOverlay() {
-        this._overlay = new St.Widget({
-            layout_manager: new Clutter.FixedLayout(),
-            reactive: true,
-            visible: false,
-        });
-
-        this._scrim = new St.Widget({
-            style_class: 'ls-island-scrim',
-            reactive: true,
-        });
-        this._scrim.connect('button-press-event', () => {
-            this.collapse(false);
-            return Clutter.EVENT_STOP;
-        });
-
+    _buildExpandedCard() {
         this._islandCard = new St.BoxLayout({
             vertical: true,
             reactive: true,
+            visible: false,
             style_class: 'ls-island-card',
         });
-        this._islandCard.connect('button-press-event', () => Clutter.EVENT_STOP);
 
         const header = new St.BoxLayout({
             style_class: 'ls-island-header',
@@ -250,14 +238,21 @@ export class IslandView {
         this._lyricBox.add_child(this._cardCurLyric);
         this._lyricBox.add_child(this._cardNextLyric);
 
+        // Interactive click & drag progress scrubber
         this._progressWrap = new St.BoxLayout({
             vertical: true,
             style_class: 'ls-island-progress-wrap',
             visible: false,
         });
+        this._progressHit = new St.Widget({
+            layout_manager: new Clutter.FixedLayout(),
+            style_class: 'ls-island-progress-hit',
+            reactive: true,
+            track_hover: true,
+            x_expand: true,
+        });
         this._progressTrack = new St.Widget({
             style_class: 'ls-island-progress-bg',
-            x_expand: true,
         });
         this._progressFill = new St.Widget({
             style_class: 'ls-island-progress-fg',
@@ -265,13 +260,34 @@ export class IslandView {
         this._progressFill.set_width(0);
         this._progressTrack.add_child(this._progressFill);
 
+        this._progressKnob = new St.Widget({
+            style_class: 'ls-island-progress-knob',
+            visible: false,
+        });
+
+        this._progressHit.add_child(this._progressTrack);
+        this._progressHit.add_child(this._progressKnob);
+        this._progressHit.connect('notify::width', () => this._syncTrackLayout());
+        this._progressHit.connect('notify::hover', () => this._syncKnobVisibility());
+        this._progressHit.connect('button-press-event', (_actor, event) => {
+            if (event.get_button() !== Clutter.BUTTON_PRIMARY)
+                return Clutter.EVENT_PROPAGATE;
+            if (!this._activity || !(this._activity.durationMs > 0) || this._activity.canSeek === false)
+                return Clutter.EVENT_PROPAGATE;
+            this._draggingProgress = true;
+            this._syncKnobVisibility();
+            const [ex] = event.get_coords();
+            this._updateScrubFromStageX(ex);
+            return Clutter.EVENT_STOP;
+        });
+
         const timeRow = new St.BoxLayout({style_class: 'ls-island-time-row'});
         this._timeCurLabel = new St.Label({text: '00:00', x_expand: true});
         this._timeDurLabel = new St.Label({text: '00:00'});
         timeRow.add_child(this._timeCurLabel);
         timeRow.add_child(this._timeDurLabel);
 
-        this._progressWrap.add_child(this._progressTrack);
+        this._progressWrap.add_child(this._progressHit);
         this._progressWrap.add_child(timeRow);
 
         this._controlsBox = new St.BoxLayout({
@@ -318,12 +334,62 @@ export class IslandView {
         this._islandCard.add_child(this._progressWrap);
         this._islandCard.add_child(this._controlsBox);
 
-        this._overlay.add_child(this._scrim);
-        this._overlay.add_child(this._islandCard);
-        Main.layoutManager.addChrome(this._overlay, {
+        Main.layoutManager.addTopChrome(this._islandCard, {
+            affectsInputRegion: true,
             affectsStruts: false,
             trackFullscreen: true,
         });
+    }
+
+    _syncTrackLayout() {
+        const w = Math.max(40, Math.round(this._progressHit?.get_width() || 340));
+        this._progressTrack?.set_size(w, 5);
+        this._progressTrack?.set_position(0, 6);
+        this._updateProgressUi();
+    }
+
+    _syncKnobVisibility() {
+        if (!this._progressKnob)
+            return;
+        const canSeek = Boolean(this._activity && this._activity.durationMs > 0 && this._activity.canSeek !== false);
+        this._progressKnob.visible = canSeek && (this._draggingProgress || Boolean(this._progressHit?.hover));
+    }
+
+    _updateScrubFromStageX(stageX) {
+        const [tx] = this._progressHit.get_transformed_position();
+        const totalW = Math.max(40, this._progressHit.get_width() || 340);
+        const frac = Math.max(0, Math.min(1, (stageX - tx) / totalW));
+        this._scrubFrac = frac;
+        this._applyProgressVisuals(frac, Math.round((this._activity?.durationMs || 0) * frac));
+    }
+
+    _finishScrub() {
+        if (!this._draggingProgress)
+            return;
+        this._draggingProgress = false;
+        this._syncKnobVisibility();
+        const dur = this._activity?.durationMs || 0;
+        if (dur > 0) {
+            const targetMs = Math.round(dur * this._scrubFrac);
+            if (this._activity) {
+                this._activity.positionMs = targetMs;
+                this._activity.updatedAtMs = Date.now();
+            }
+            this._callbacks.onSeek?.(targetMs);
+        }
+    }
+
+    _applyProgressVisuals(frac, posMs) {
+        const totalW = Math.max(40, Math.round(this._progressHit?.get_width() || 340));
+        this._progressTrack?.set_size(totalW, 5);
+        this._progressTrack?.set_position(0, 6);
+        const fillW = Math.round(totalW * frac);
+        this._progressFill?.set_width(fillW);
+        const knobX = Math.max(0, Math.min(totalW - 11, fillW - 5));
+        this._progressKnob?.set_position(knobX, 3);
+        const dur = this._activity?.durationMs || 0;
+        this._timeCurLabel?.clutter_text.set_text(formatMs(posMs));
+        this._timeDurLabel?.clutter_text.set_text(formatMs(dur));
     }
 
     _place(position, isClockRelocated) {
@@ -435,13 +501,11 @@ export class IslandView {
             return;
         }
         this._progressWrap.visible = true;
+        if (this._draggingProgress)
+            return;
         const pos = this._currentPositionMs(act);
         const frac = Math.max(0, Math.min(1, pos / dur));
-        const trackW = this._progressTrack.get_width();
-        const totalW = trackW > 20 ? trackW : 340;
-        this._progressFill.set_width(Math.round(totalW * frac));
-        this._timeCurLabel.clutter_text.set_text(formatMs(pos));
-        this._timeDurLabel.clutter_text.set_text(formatMs(dur));
+        this._applyProgressVisuals(frac, pos);
     }
 
     _syncProgressTimer() {
@@ -536,6 +600,69 @@ export class IslandView {
         }
     }
 
+    _acquireModal() {
+        if (this._modalGrab || !this._islandCard)
+            return;
+        try {
+            this._modalGrab = Main.pushModal(this._islandCard, {
+                actionMode: Shell.ActionMode.POPUP,
+            });
+        } catch (_e) {
+            this._modalGrab = null;
+        }
+    }
+
+    _releaseModal() {
+        const grab = this._modalGrab;
+        this._modalGrab = null;
+        if (grab) {
+            try {
+                Main.popModal(grab);
+            } catch (_e) {
+                // ignore
+            }
+        }
+    }
+
+    _connectStageEvents() {
+        if (this._stageEventId)
+            return;
+        this._stageEventId = global.stage.connect('captured-event', (_stage, event) => {
+            if (!this._expanded)
+                return Clutter.EVENT_PROPAGATE;
+
+            const type = event.type();
+            if (type === Clutter.EventType.KEY_PRESS && event.get_key_symbol() === Clutter.KEY_Escape) {
+                this.collapse(false);
+                return Clutter.EVENT_STOP;
+            }
+
+            if (this._draggingProgress) {
+                if (type === Clutter.EventType.MOTION || type === Clutter.EventType.TOUCH_UPDATE) {
+                    const [ex] = event.get_coords();
+                    this._updateScrubFromStageX(ex);
+                    return Clutter.EVENT_STOP;
+                }
+                if (type === Clutter.EventType.BUTTON_RELEASE || type === Clutter.EventType.TOUCH_END) {
+                    this._finishScrub();
+                    return Clutter.EVENT_STOP;
+                }
+                return Clutter.EVENT_PROPAGATE;
+            }
+
+            if (type === Clutter.EventType.BUTTON_PRESS || type === Clutter.EventType.TOUCH_BEGIN) {
+                const [ex, ey] = event.get_coords();
+                const [cx, cy] = this._islandCard.get_transformed_position();
+                const [cw, ch] = this._islandCard.get_transformed_size();
+                if (ex < cx || ex > cx + cw || ey < cy || ey > cy + ch) {
+                    this.collapse(false);
+                    return Clutter.EVENT_STOP;
+                }
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+    }
+
     render({config, effectiveMode, activity, totalCount, currentIndex, isClockRelocated}) {
         this._config = config || {};
         this._effectiveMode = effectiveMode || 'touch-only';
@@ -628,7 +755,7 @@ export class IslandView {
 
         const canControl = Boolean(this._activity.canControl);
         this._controlsBox.visible = canControl;
-        this._openBtn.visible = Boolean(this._activity.canControl || this._activity.busName);
+        this._openBtn.visible = Boolean(this._activity.canControl || this._activity.busName || this._activity.desktopEntry || this._activity.appId);
         if (last.playing !== this._activity.playing) {
             last.playing = this._activity.playing;
             this._playIcon.icon_name = this._activity.playing
@@ -644,6 +771,7 @@ export class IslandView {
         this._container.visible = true;
         if (this._expanded) {
             this._updateProgressUi();
+            this._syncKnobVisibility();
             this._syncProgressTimer();
         }
     }
@@ -657,28 +785,24 @@ export class IslandView {
             this._callbacks.onExpandRefresh?.(this._activity.busName);
 
         const monitor = Main.layoutManager.primaryMonitor ?? Main.layoutManager.currentMonitor;
-        this._overlay.set_position(monitor.x, monitor.y);
-        this._overlay.set_size(monitor.width, monitor.height);
-        this._scrim.set_position(0, 0);
-        this._scrim.set_size(monitor.width, monitor.height);
-
         this._updateProgressUi();
+        this._syncKnobVisibility();
         this._attachExpandEffects();
 
         const [bx] = this._button.get_transformed_position();
         const [bw] = this._button.get_transformed_size();
         const pillCenterX = bw > 0 ? bx + bw / 2 : monitor.x + monitor.width / 2;
         const cardW = this._islandCard.get_width() > 40 ? this._islandCard.get_width() : 372;
-        const cardX = Math.round(Math.max(
+        const localX = Math.round(Math.max(
             12,
             Math.min(monitor.width - cardW - 12, pillCenterX - monitor.x - cardW / 2),
         ));
-        this._islandCard.set_position(cardX, 4);
+        this._islandCard.set_position(monitor.x + localX, monitor.y + 4);
         this._islandCard.set_pivot_point(0.5, 0.0);
         this._islandCard.set_scale(0.44, 0.26);
         this._islandCard.opacity = 0;
 
-        this._overlay.visible = true;
+        this._islandCard.visible = true;
         this._button.ease({
             opacity: 0,
             duration: 140,
@@ -690,40 +814,38 @@ export class IslandView {
             opacity: 255,
             duration: 220,
             mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+            onComplete: () => {
+                if (this._expanded)
+                    this._syncTrackLayout();
+            },
         });
 
-        if (!this._stageKeyId) {
-            this._stageKeyId = global.stage.connect('captured-event', (_stage, event) => {
-                if (this._expanded && event.type() === Clutter.EventType.KEY_PRESS &&
-                    event.get_key_symbol() === Clutter.KEY_Escape) {
-                    this.collapse(false);
-                    return Clutter.EVENT_STOP;
-                }
-                return Clutter.EVENT_PROPAGATE;
-            });
-        }
+        this._acquireModal();
+        this._connectStageEvents();
         this._syncProgressTimer();
     }
 
     collapse(immediate = false) {
         this._expanded = false;
+        this._draggingProgress = false;
         if (this._progressTimerId) {
             GLib.source_remove(this._progressTimerId);
             this._progressTimerId = 0;
         }
-        if (this._stageKeyId) {
-            global.stage.disconnect(this._stageKeyId);
-            this._stageKeyId = 0;
+        if (this._stageEventId) {
+            global.stage.disconnect(this._stageEventId);
+            this._stageEventId = 0;
         }
+        this._releaseModal();
         this._detachExpandEffects();
 
-        if (!this._overlay)
+        if (!this._islandCard)
             return;
 
         if (immediate) {
-            this._islandCard?.remove_all_transitions();
+            this._islandCard.remove_all_transitions();
             this._button?.remove_all_transitions();
-            this._overlay.visible = false;
+            this._islandCard.visible = false;
             if (this._button)
                 this._button.opacity = 255;
             return;
@@ -734,25 +856,25 @@ export class IslandView {
             duration: 150,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
         });
-        this._islandCard?.ease({
+        this._islandCard.ease({
             scale_x: 0.46,
             scale_y: 0.28,
             opacity: 0,
             duration: 150,
             mode: Clutter.AnimationMode.EASE_IN_CUBIC,
             onComplete: () => {
-                if (!this._expanded && this._overlay)
-                    this._overlay.visible = false;
+                if (!this._expanded && this._islandCard)
+                    this._islandCard.visible = false;
             },
         });
     }
 
     destroy() {
         this.collapse(true);
-        if (this._overlay) {
-            Main.layoutManager.removeChrome(this._overlay);
-            this._overlay.destroy();
-            this._overlay = null;
+        if (this._islandCard) {
+            Main.layoutManager.removeChrome(this._islandCard);
+            this._islandCard.destroy();
+            this._islandCard = null;
         }
         if (this._container) {
             this._container.destroy();
@@ -760,8 +882,6 @@ export class IslandView {
         }
         this._button = null;
         this._pillRoot = null;
-        this._islandCard = null;
-        this._scrim = null;
         this._activity = null;
         this._lastRendered = {};
     }

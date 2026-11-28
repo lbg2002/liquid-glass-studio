@@ -1,3 +1,5 @@
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
 import { ClockRelocator } from './clockRelocator.js';
 import {
     mergeActivities,
@@ -25,6 +27,7 @@ export class IslandController {
             onNext: () => this._nextTrack(),
             onPrevious: () => this._prevTrack(),
             onRaiseApp: () => this._raiseApp(),
+            onSeek: targetMs => this._seekTo(targetMs),
             onExpandRefresh: busName => this._mpris.refreshPosition(busName),
             onCycleActivity: delta => this._cycleActivity(delta),
         });
@@ -142,8 +145,53 @@ export class IslandController {
             this._mpris.previous(this._current.busName);
     }
 
-    _raiseApp() {
+    _seekTo(targetMs) {
         if (this._current?.busName)
+            this._mpris.seekTo(this._current.busName, targetMs);
+    }
+
+    _findMatchingWindow(act) {
+        const candidates = [];
+        const push = val => {
+            if (typeof val === 'string' && val.trim())
+                candidates.push(val.trim().toLowerCase().replace(/\.desktop$/, ''));
+        };
+        push(act.desktopEntry);
+        push(act.dbusAppId);
+        push(act.appId);
+        if (act.busName?.startsWith('org.mpris.MediaPlayer2.'))
+            push(act.busName.slice('org.mpris.MediaPlayer2.'.length).split('.')[0]);
+
+        if (candidates.length === 0)
+            return null;
+
+        for (const actor of global.get_window_actors()) {
+            const win = actor.meta_window;
+            if (!win)
+                continue;
+            const fields = [
+                win.get_wm_class?.(),
+                win.get_wm_class_instance?.(),
+                win.get_gtk_application_id?.(),
+            ]
+                .filter(Boolean)
+                .map(s => s.toLowerCase());
+
+            if (candidates.some(c => fields.some(f => f === c || f.includes(c) || c.includes(f))))
+                return win;
+        }
+        return null;
+    }
+
+    _raiseApp() {
+        if (!this._current)
+            return;
+        const win = this._findMatchingWindow(this._current);
+        if (win) {
+            Main.activateWindow(win);
+            return;
+        }
+        if (this._current.busName)
             this._mpris.raise(this._current.busName);
     }
 
