@@ -52,7 +52,10 @@ export class DynamicStyle {
         const durationMs = Math.max(80, Number(config.springDurationMs) || 190);
 
         const rimHighlight = `rgba(255, 255, 255, ${(0.22 + spec * 0.55).toFixed(3)})`;
-        const rimShimmer = `rgba(${sr}, ${sg}, ${sb}, ${shimBorderAlpha.toFixed(3)})`;
+        const shimmerEnabled = config.shimmerStyle !== 'none' && shimmer.intensity > 0.001;
+        const rimShimmer = shimmerEnabled
+            ? `rgba(${sr}, ${sg}, ${sb}, ${shimBorderAlpha.toFixed(3)})`
+            : rimHighlight;
         const rimSide = `rgba(255, 255, 255, ${(0.12 + borderStrength * 0.25).toFixed(3)})`;
         const rimBottom = dark
             ? `rgba(255, 255, 255, ${(0.08 + spec * 0.22).toFixed(3)})`

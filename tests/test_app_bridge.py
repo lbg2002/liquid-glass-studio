@@ -69,5 +69,14 @@ finally:
         assert value == bridge.settings.get_default_value(key).unpack(), key
         assert bridge.settings.get_user_value(key) is None, key
     assert reset['idle-dock-backdrop'] == 'smart-live'
+    assert reset['shimmer-style'] == 'none'
+    assert reset['shimmer-intensity'] == 0.0
+    assert reset['shimmer-sweep-on-touch'] is False
+    assert resolve_shimmer_colors({})['intensity'] == 0.0
+
+    ios27 = next(p for p in bridge.presets if p['id'] == 'ios27-clear')
+    assert ios27['values']['shimmer-style'] == 'none'
+    assert ios27['values']['shimmer-intensity'] == 0.0
+    assert ios27['values']['shimmer-sweep-on-touch'] is False
 
 print('APP_BRIDGE_OK')

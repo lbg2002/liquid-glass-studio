@@ -62,8 +62,8 @@ export function parseRgbaColor(colorStr, fallback = [1, 1, 1, 0.22]) {
  * mode: 0 = crystal/white, 1 = dual-color gradient, 2 = rainbow prism
  */
 export function resolveShimmerColors(config) {
-    const style = config?.shimmerStyle || 'aurora';
-    const intensity = Math.max(0, Math.min(1, Number(config?.shimmerIntensity ?? 0.55)));
+    const style = config?.shimmerStyle || 'none';
+    const intensity = Math.max(0, Math.min(1, Number(config?.shimmerIntensity ?? 0.0)));
     if (style === 'none') {
         return {
             mode: 0,

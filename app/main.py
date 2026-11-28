@@ -169,6 +169,8 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         title: str,
         subtitle: str,
         options: list[tuple[str, str]],
+        mark_custom: bool = False,
+        on_change=None,
     ):
         model = Gtk.StringList.new([label for _, label in options])
         row = Adw.ComboRow(title=title, subtitle=subtitle, model=model)
@@ -178,7 +180,10 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
                 return
             idx = r.get_selected()
             if 0 <= idx < len(options):
-                self.bridge.set_value(key, options[idx][0], mark_custom=False)
+                val = options[idx][0]
+                self.bridge.set_value(key, val, mark_custom=mark_custom)
+                if on_change:
+                    on_change(val)
 
         row.connect('notify::selected', on_selected)
         group.add(row)
@@ -304,22 +309,24 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             g_shim,
             'shimmer-style',
             '流光色系风格',
-            '决定玻璃边缘高光与扫光的色彩渐变配方',
+            '默认关闭流光以保持克制内敛；开启后仅在触碰时绘制，闲置 0 功耗',
             [
+                ('none', '关闭流光（克制内敛 · 默认）'),
+                ('crystal', '纯白水晶（iOS 27 微弱边光）'),
                 ('aurora', '极光双色（冰蓝 ↔ 紫罗兰）'),
-                ('crystal', '纯白水晶（iOS 27 克制高光）'),
                 ('warm-gold', '暖金琥珀（贴合暖调 Dock）'),
                 ('prism', '棱镜彩虹（柔彩分光流光）'),
                 ('custom', '自定义双色渐变'),
-                ('none', '关闭流光染色'),
             ],
+            mark_custom=True,
+            on_change=self._on_shimmer_style_changed,
         )
-        self._add_color_row(g_shim, 'shimmer-primary-color', '自定义流光主色', '在“自定义双色渐变”模式下作为左/上侧流光主色')
-        self._add_color_row(g_shim, 'shimmer-secondary-color', '自定义流光辅色', '在“自定义双色渐变”模式下作为右/下侧流光辅色')
-        self._add_slider_row(g_shim, 'shimmer-intensity', '流光饱和度与亮度', '控制边缘流光和色带的显眼程度', 0.0, 1.0, 0.02)
-        self._add_switch_row(g_shim, 'shimmer-sweep-on-touch', '触碰一次性扫光（Shimmer Sweep）', '鼠标移入或点击瞬间沿边缘扫过一道流光，扫完即停')
-        self._add_slider_row(g_shim, 'shimmer-sweep-duration-ms', '扫光时长 (ms)', '一次性边缘流光划过控件的持续时间', 160, 900, 20, is_int=True)
-        self._add_slider_row(g_shim, 'shimmer-band-width', '流光光带宽度', '扫光高亮波峰的宽窄程度', 0.08, 0.65, 0.02)
+        self._row_shim_primary = self._add_color_row(g_shim, 'shimmer-primary-color', '自定义流光主色', '在“自定义双色渐变”模式下作为左/上侧流光主色')
+        self._row_shim_secondary = self._add_color_row(g_shim, 'shimmer-secondary-color', '自定义流光辅色', '在“自定义双色渐变”模式下作为右/下侧流光辅色')
+        self._row_shim_intensity = self._add_slider_row(g_shim, 'shimmer-intensity', '流光饱和度与亮度', '控制边缘流光和色带的显眼程度', 0.0, 1.0, 0.02)
+        self._row_shim_sweep = self._add_switch_row(g_shim, 'shimmer-sweep-on-touch', '触碰一次性扫光（Shimmer Sweep）', '鼠标移入或点击瞬间沿边缘扫过一道流光，扫完即停')
+        self._row_shim_sweep_dur = self._add_slider_row(g_shim, 'shimmer-sweep-duration-ms', '扫光时长 (ms)', '一次性边缘流光划过控件的持续时间', 160, 900, 20, is_int=True)
+        self._row_shim_band_width = self._add_slider_row(g_shim, 'shimmer-band-width', '流光光带宽度', '扫光高亮波峰的宽窄程度', 0.08, 0.65, 0.02)
         box.append(g_shim)
 
         g2 = Adw.PreferencesGroup(
@@ -586,8 +593,26 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
                     card.add_css_class('lgs-preset-active')
                 else:
                     card.remove_css_class('lgs-preset-active')
+
+            shimmer_style = cfg.get('shimmer-style', 'none')
+            shimmer_enabled = shimmer_style != 'none'
+            is_custom_shimmer = shimmer_style == 'custom'
+            sweep_enabled = shimmer_enabled and bool(cfg.get('shimmer-sweep-on-touch', False))
+            self._row_shim_primary.set_sensitive(is_custom_shimmer)
+            self._row_shim_secondary.set_sensitive(is_custom_shimmer)
+            self._row_shim_intensity.set_sensitive(shimmer_enabled)
+            self._row_shim_sweep.set_sensitive(shimmer_enabled)
+            self._row_shim_sweep_dur.set_sensitive(sweep_enabled)
+            self._row_shim_band_width.set_sensitive(sweep_enabled)
         finally:
             self._syncing_ui = False
+
+    def _on_shimmer_style_changed(self, style: str):
+        if style == 'none':
+            self.bridge.set_value('shimmer-sweep-on-touch', False, mark_custom=True)
+        else:
+            if self.bridge.settings.get_double('shimmer-intensity') <= 0.01:
+                self.bridge.set_value('shimmer-intensity', 0.55, mark_custom=True)
 
     def _refresh_telemetry(self):
         st = self.bridge.get_runtime_status()

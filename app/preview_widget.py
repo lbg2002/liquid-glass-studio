@@ -68,6 +68,8 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
     def update_state(self, config: dict, power_state: dict):
         self._config = dict(config)
         self._power_state = dict(power_state)
+        if self._config.get('shimmer-style', 'none') == 'none' or not self._config.get('shimmer-sweep-on-touch', False):
+            self._sweep_active = False
         self.queue_draw()
 
     def _hit_test(self, x: float, y: float):
@@ -100,9 +102,11 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
         return None, -1, -1
 
     def _trigger_sweep(self):
-        if not self._config.get('shimmer-sweep-on-touch', True):
+        if not self._config.get('shimmer-sweep-on-touch', False):
+            self._sweep_active = False
             return
-        if self._config.get('shimmer-style', 'aurora') == 'none':
+        if self._config.get('shimmer-style', 'none') == 'none':
+            self._sweep_active = False
             return
         self._sweep_pos = -0.35
         self._sweep_active = True

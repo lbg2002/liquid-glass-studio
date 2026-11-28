@@ -358,7 +358,7 @@ export class SurfaceBinder {
                 if (effect) {
                     this._updatePointer(rec, event);
                     effect.setHoverTarget(true);
-                    if (this._config?.shimmerSweepOnTouch)
+                    if (this._config?.shimmerSweepOnTouch && this._config?.shimmerStyle !== 'none')
                         effect.triggerSweep(this._config?.shimmerSweepDurationMs ?? 380);
                     if (this._config?.hoverSpecularFollow && !rec.motionId) {
                         rec.motionId = actor.connect('motion-event', (_act, ev) => {
@@ -417,7 +417,7 @@ export class SurfaceBinder {
                 if (effect) {
                     this._updatePointer(rec, event);
                     effect.setPressTarget(true);
-                    if (this._config?.shimmerSweepOnTouch)
+                    if (this._config?.shimmerSweepOnTouch && this._config?.shimmerStyle !== 'none')
                         effect.triggerSweep(Math.max(160, (this._config?.shimmerSweepDurationMs ?? 380) * 0.78));
                 }
 

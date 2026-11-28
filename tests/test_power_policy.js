@@ -14,6 +14,12 @@ const shimPrism = resolveShimmerColors({ shimmerStyle: 'prism', shimmerIntensity
 assert(shimPrism.mode === 2, 'Prism shimmer resolution failed');
 const shimNone = resolveShimmerColors({ shimmerStyle: 'none', shimmerIntensity: 0.8 });
 assert(shimNone.mode === 0 && shimNone.intensity === 0, 'None shimmer resolution failed');
+const shimDefault = resolveShimmerColors({});
+assert(shimDefault.mode === 0 && shimDefault.intensity === 0, 'Empty config must default shimmer off');
+const ios27Clear = presets.find(p => p.id === 'ios27-clear');
+assert(ios27Clear.values['shimmer-style'] === 'none', 'ios27-clear must disable shimmer by default');
+assert(ios27Clear.values['shimmer-intensity'] === 0.0, 'ios27-clear must default shimmer-intensity to 0');
+assert(ios27Clear.values['shimmer-sweep-on-touch'] === false, 'ios27-clear must default shimmer-sweep-on-touch to false');
 
 const [r, g, b, a] = parseRgbaColor('rgba(205,171,143,0.24)');
 assert(Math.abs(r - 205 / 255) < 0.01 && Math.abs(a - 0.24) < 0.01, 'RGBA parsing failed');

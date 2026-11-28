@@ -69,8 +69,8 @@ def format_rgba(r: float, g: float, b: float, a: float) -> str:
 
 
 def resolve_shimmer_colors(cfg: dict) -> dict:
-    style = cfg.get('shimmer-style', 'aurora')
-    intensity = max(0.0, min(1.0, float(cfg.get('shimmer-intensity', 0.55))))
+    style = cfg.get('shimmer-style', 'none')
+    intensity = max(0.0, min(1.0, float(cfg.get('shimmer-intensity', 0.0))))
     if style == 'none':
         return {'mode': 0, 'primary': (1.0, 1.0, 1.0), 'secondary': (1.0, 1.0, 1.0), 'intensity': 0.0}
     if style == 'crystal':

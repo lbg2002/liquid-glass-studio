@@ -221,7 +221,7 @@
       <summary>Automatically switch between light and dark tint colors</summary>
     </key>
     <key type="s" name="shimmer-style">
-      <default>'aurora'</default>
+      <default>'none'</default>
       <summary>Edge shimmer style: none, crystal, aurora, warm-gold, prism, or custom</summary>
     </key>
     <key type="s" name="shimmer-primary-color">
@@ -233,12 +233,12 @@
       <summary>Secondary shimmer highlight color</summary>
     </key>
     <key type="d" name="shimmer-intensity">
-      <default>0.55</default>
+      <default>0.0</default>
       <range min="0.0" max="1.0"/>
       <summary>Intensity of shimmer gradient and sweep</summary>
     </key>
     <key type="b" name="shimmer-sweep-on-touch">
-      <default>true</default>
+      <default>false</default>
       <summary>Play a one-shot shimmer sweep along glass edge on hover or click</summary>
     </key>
     <key type="i" name="shimmer-sweep-duration-ms">

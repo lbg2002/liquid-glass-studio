@@ -112,7 +112,7 @@ vec4 lgs_liquid_lens() {
     float diag = uv.x * 0.82 + uv.y * 0.18;
     float sw = max(0.06, u_sweep_width);
     float sweep_band = exp(-pow((diag - u_sweep) / sw, 2.0)) * sweep_mask;
-    float sweep_glow = sweep_band * (0.16 + 0.84 * rim_band) * (0.35 + 0.65 * u_shimmer_intensity);
+    float sweep_glow = sweep_band * (0.16 + 0.84 * rim_band) * u_shimmer_intensity;
 
     float intensity = (fresnel_term * 0.30 * u_hover) + sheen * u_hover + outer_bevel + press_ring;
     float fill_alpha = (0.04 * u_hover + 0.06 * u_press) * (0.4 + 0.6 * u_tint_a);
@@ -182,10 +182,10 @@ export const LiquidLensOverlayEffect = GObject.registerClass({
             tint: [1, 1, 1, 0.22],
             edgeGlow: 0.38,
             pressBoost: 0.35,
-            shimmerMode: 1,
+            shimmerMode: 0,
             shimmerPrimary: [0.45, 0.78, 1.0],
             shimmerSecondary: [0.78, 0.53, 1.0],
-            shimmerIntensity: 0.55,
+            shimmerIntensity: 0.0,
             sweepWidth: 0.28,
             ...params,
         };
@@ -193,6 +193,10 @@ export const LiquidLensOverlayEffect = GObject.registerClass({
 
     updateParams(params) {
         Object.assign(this._params, params);
+        if ((this._params.shimmerIntensity ?? 0) <= 0.001) {
+            this._sweepActive = false;
+            this._sweep = -0.4;
+        }
         if (this._hover > 0.002 || this._press > 0.002 || this._sweepActive)
             this.queue_repaint();
     }
@@ -213,6 +217,8 @@ export const LiquidLensOverlayEffect = GObject.registerClass({
     }
 
     triggerSweep(durationMs = 380) {
+        if ((this._params.shimmerIntensity ?? 0) <= 0.001)
+            return;
         this._sweepDurationMs = Math.max(140, Math.min(900, Number(durationMs) || 380));
         this._sweep = -0.35;
         this._sweepActive = true;
