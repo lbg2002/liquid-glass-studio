@@ -1,0 +1,73 @@
+import os
+import sys
+
+# Keep test writes isolated from the desktop settings.
+os.environ["GSETTINGS_BACKEND"] = "memory"
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / 'app'))
+
+from settings_bridge import SettingsBridge, resolve_effective_power_mode, resolve_shimmer_colors
+
+bridge = SettingsBridge()
+assert len(bridge.presets) == 6, f'Expected 6 presets, got {len(bridge.presets)}'
+
+new_values = {
+    'snell-curve': 0.82,
+    'refraction-reach': 31,
+    'fresnel-width': 3.4,
+    'dock-glass-boost': 1.65,
+    'popup-live-backdrop': False,
+    'dock-live-backdrop-when-autohide': False,
+    'apply-panel-menus': False,
+    'apply-overview-glass': False,
+    'idle-dock-backdrop': 'keep-dynamic',
+}
+try:
+    assert bridge.apply_preset('aurora-prism')
+    snap = bridge.get_snapshot()
+    assert snap['preset'] == 'aurora-prism'
+    assert snap['top-bar-style'] == 'floating-pill'
+    assert snap['shimmer-style'] == 'aurora'
+    assert snap['shimmer-sweep-on-touch'] is True
+
+    preset = next(p for p in bridge.presets if p['id'] == 'aurora-prism')
+    for key in new_values:
+        assert snap[key] == preset['values'][key], key
+
+    for key, value in new_values.items():
+        bridge.set_value(key, value, mark_custom=True)
+    round_trip = SettingsBridge().get_snapshot()
+    for key, value in new_values.items():
+        assert round_trip[key] == value, key
+        assert type(round_trip[key]) is type(value), key
+    assert round_trip['preset'] == 'custom'
+
+    for mode in ('smart-live', 'static-glass', 'css-only', 'keep-dynamic'):
+        bridge.set_value('idle-dock-backdrop', mode, mark_custom=False)
+        assert bridge.get_snapshot()['idle-dock-backdrop'] == mode
+
+    shim = resolve_shimmer_colors(snap)
+    assert shim['mode'] == 1
+
+    bridge.set_value('top-bar-opacity', 0.35, mark_custom=False)
+    bridge.set_value('blur-radius', 9, mark_custom=True)
+    snap2 = bridge.get_snapshot()
+    assert abs(snap2['top-bar-opacity'] - 0.35) < 1e-6
+    assert snap2['blur-radius'] == 9
+    assert snap2['preset'] == 'custom'
+
+    power = bridge.query_system_power()
+    assert 'onBattery' in power and 'powerProfile' in power
+    eff = resolve_effective_power_mode(snap2, power)
+    assert eff['mode'] in ('touch-only', 'adaptive', 'eco-css', 'paused')
+finally:
+    bridge.reset_defaults()
+    reset = bridge.get_snapshot()
+    for key, value in reset.items():
+        assert value == bridge.settings.get_default_value(key).unpack(), key
+        assert bridge.settings.get_user_value(key) is None, key
+    assert reset['idle-dock-backdrop'] == 'smart-live'
+
+print('APP_BRIDGE_OK')

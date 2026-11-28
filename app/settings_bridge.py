@@ -1,0 +1,420 @@
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import gi
+gi.require_version('Gio', '2.0')
+gi.require_version('GLib', '2.0')
+from gi.repository import Gio, GLib
+
+SCHEMA_ID = 'org.gnome.shell.extensions.liquid-glass-studio'
+EXT_UUID = 'liquid-glass-studio@lbg2002.github.io'
+DBUS_NAME = 'io.github.lbg2002.LiquidGlassStudio'
+DBUS_PATH = '/io/github/lbg2002/LiquidGlassStudio'
+DBUS_IFACE = 'io.github.lbg2002.LiquidGlassStudio'
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+SCHEMA_DIR = ROOT_DIR / 'extension' / 'schemas'
+PRESETS_FILE = ROOT_DIR / 'shared' / 'presets.json'
+
+MODE_RANK = {
+    'paused': 0,
+    'eco-css': 1,
+    'touch-only': 2,
+    'adaptive': 3,
+}
+
+
+def cap_mode(current_mode: str, cap: str) -> str:
+    cur_rank = MODE_RANK.get(current_mode, MODE_RANK['touch-only'])
+    cap_rank = MODE_RANK.get(cap, MODE_RANK['touch-only'])
+    return current_mode if cur_rank <= cap_rank else cap
+
+
+def parse_rgba(color_str: str, fallback=(1.0, 1.0, 1.0, 0.22)):
+    if not isinstance(color_str, str):
+        return fallback
+    s = color_str.strip()
+    if s.startswith('rgb'):
+        inner = s[s.find('(') + 1:s.rfind(')')]
+        parts = [p.strip() for p in inner.split(',')]
+        if len(parts) >= 3:
+            try:
+                r = max(0.0, min(255.0, float(parts[0]))) / 255.0
+                g = max(0.0, min(255.0, float(parts[1]))) / 255.0
+                b = max(0.0, min(255.0, float(parts[2]))) / 255.0
+                a = max(0.0, min(1.0, float(parts[3]))) if len(parts) >= 4 else 1.0
+                return (r, g, b, a)
+            except ValueError:
+                return fallback
+    if s.startswith('#') and len(s) in (7, 9):
+        try:
+            r = int(s[1:3], 16) / 255.0
+            g = int(s[3:5], 16) / 255.0
+            b = int(s[5:7], 16) / 255.0
+            a = int(s[7:9], 16) / 255.0 if len(s) == 9 else 1.0
+            return (r, g, b, a)
+        except ValueError:
+            return fallback
+    return fallback
+
+
+def format_rgba(r: float, g: float, b: float, a: float) -> str:
+    ri = max(0, min(255, round(r * 255)))
+    gi_ = max(0, min(255, round(g * 255)))
+    bi = max(0, min(255, round(b * 255)))
+    af = max(0.0, min(1.0, float(a)))
+    return f'rgba({ri},{gi_},{bi},{af:.2f})'
+
+
+def resolve_shimmer_colors(cfg: dict) -> dict:
+    style = cfg.get('shimmer-style', 'aurora')
+    intensity = max(0.0, min(1.0, float(cfg.get('shimmer-intensity', 0.55))))
+    if style == 'none':
+        return {'mode': 0, 'primary': (1.0, 1.0, 1.0), 'secondary': (1.0, 1.0, 1.0), 'intensity': 0.0}
+    if style == 'crystal':
+        return {'mode': 0, 'primary': (1.0, 1.0, 1.0), 'secondary': (0.88, 0.96, 1.0), 'intensity': intensity}
+    if style == 'aurora':
+        return {'mode': 1, 'primary': (0.45, 0.78, 1.0), 'secondary': (0.78, 0.53, 1.0), 'intensity': intensity}
+    if style == 'warm-gold':
+        return {'mode': 1, 'primary': (1.0, 0.84, 0.52), 'secondary': (0.95, 0.62, 0.42), 'intensity': intensity}
+    if style == 'prism':
+        return {'mode': 2, 'primary': (0.55, 0.86, 1.0), 'secondary': (1.0, 0.62, 0.86), 'intensity': intensity}
+    p = parse_rgba(cfg.get('shimmer-primary-color', 'rgba(116,199,255,0.95)'))
+    s = parse_rgba(cfg.get('shimmer-secondary-color', 'rgba(198,134,255,0.95)'))
+    return {'mode': 1, 'primary': p[:3], 'secondary': s[:3], 'intensity': intensity}
+
+
+def resolve_effective_power_mode(config: dict, power_state: dict) -> dict:
+    enabled = bool(config.get('enabled', True))
+    render_mode = config.get('render-mode', 'touch-only')
+    if render_mode not in MODE_RANK:
+        render_mode = 'touch-only'
+
+    battery_auto = bool(config.get('battery-auto-downgrade', True))
+    battery_target = config.get('battery-target-mode', 'touch-only')
+    if battery_target not in MODE_RANK:
+        battery_target = 'touch-only'
+    low_threshold = int(config.get('low-battery-threshold', 25))
+    low_mode = 'paused' if config.get('low-battery-mode') == 'paused' else 'eco-css'
+    respect_ppd = bool(config.get('respect-power-saver', True))
+
+    on_battery = bool(power_state.get('onBattery', False))
+    pct = float(power_state.get('batteryPercent', -1))
+    profile = str(power_state.get('powerProfile', 'balanced'))
+
+    if not enabled:
+        return {'mode': 'paused', 'reason': '已手动暂停液态玻璃效果', 'downgraded': True}
+
+    if respect_ppd and profile == 'power-saver':
+        target = 'paused' if (on_battery and low_mode == 'paused') else 'eco-css'
+        effective = cap_mode(render_mode, target)
+        return {
+            'mode': effective,
+            'reason': '系统处于省电模式，已自动暂停液态玻璃渲染'
+            if effective == 'paused'
+            else '系统处于省电模式，已自动降级为纯 CSS 零着色器玻璃',
+            'downgraded': effective != render_mode,
+        }
+
+    if on_battery and pct >= 0 and pct <= low_threshold:
+        effective = cap_mode(render_mode, low_mode)
+        return {
+            'mode': effective,
+            'reason': f'低电量 ({round(pct)}% ≤ {low_threshold}%)，自动降级为'
+            + ('暂停渲染' if effective == 'paused' else '纯 CSS 省电玻璃'),
+            'downgraded': effective != render_mode,
+        }
+
+    if on_battery and battery_auto:
+        effective = cap_mode(render_mode, battery_target)
+        if effective != render_mode:
+            labels = {'touch-only': '触碰即渲模式', 'eco-css': '纯 CSS 省电模式', 'paused': '暂停模式'}
+            return {
+                'mode': effective,
+                'reason': f'电池供电中，自动限制为{labels.get(effective, effective)}',
+                'downgraded': True,
+            }
+
+    labels = {
+        'touch-only': '触碰即渲 · 闲置零渲染（默认低功耗）',
+        'adaptive': '智能动态折射 · 全时液态玻璃',
+        'eco-css': '纯 CSS 省电玻璃 · 零着色器开销',
+        'paused': '已暂停渲染',
+    }
+    prefix = '电池供电' if on_battery else '交流电源'
+    return {
+        'mode': render_mode,
+        'reason': f'{prefix} · {labels.get(render_mode, render_mode)}',
+        'downgraded': False,
+    }
+
+
+class SettingsBridge:
+    def __init__(self):
+        self.schema_source = Gio.SettingsSchemaSource.new_from_directory(
+            str(SCHEMA_DIR),
+            Gio.SettingsSchemaSource.get_default(),
+            False,
+        )
+        schema = self.schema_source.lookup(SCHEMA_ID, False)
+        if schema is None:
+            raise RuntimeError(f'Cannot find compiled GSettings schema {SCHEMA_ID} in {SCHEMA_DIR}')
+        self.settings = Gio.Settings.new_full(schema, None, None)
+        self.presets = self._load_presets()
+        self.suppress_custom_mark = False
+
+    def _load_presets(self) -> list:
+        with open(PRESETS_FILE, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        return data.get('presets', [])
+
+    def get_snapshot(self) -> dict:
+        s = self.settings
+        return {
+            'enabled': s.get_boolean('enabled'),
+            'popup-live-backdrop': s.get_boolean('popup-live-backdrop'),
+            'dock-live-backdrop-when-autohide': s.get_boolean('dock-live-backdrop-when-autohide'),
+            'apply-panel-menus': s.get_boolean('apply-panel-menus'),
+            'apply-overview-glass': s.get_boolean('apply-overview-glass'),
+            'snell-curve': s.get_double('snell-curve'),
+            'refraction-reach': s.get_int('refraction-reach'),
+            'fresnel-width': s.get_double('fresnel-width'),
+            'dock-glass-boost': s.get_double('dock-glass-boost'),
+            'preset': s.get_string('preset'),
+            'render-mode': s.get_string('render-mode'),
+            'idle-cooldown-ms': s.get_int('idle-cooldown-ms'),
+            'idle-dock-backdrop': s.get_string('idle-dock-backdrop'),
+            'touch-upgrade-dock-refraction': s.get_boolean('touch-upgrade-dock-refraction'),
+            'battery-auto-downgrade': s.get_boolean('battery-auto-downgrade'),
+            'battery-target-mode': s.get_string('battery-target-mode'),
+            'low-battery-threshold': s.get_int('low-battery-threshold'),
+            'low-battery-mode': s.get_string('low-battery-mode'),
+            'respect-power-saver': s.get_boolean('respect-power-saver'),
+            'sync-blur-my-shell': s.get_boolean('sync-blur-my-shell'),
+            'apply-dock': s.get_boolean('apply-dock'),
+            'apply-dock-icons': s.get_boolean('apply-dock-icons'),
+            'apply-dock-preview': s.get_boolean('apply-dock-preview'),
+            'apply-notifications': s.get_boolean('apply-notifications'),
+            'apply-notification-center': s.get_boolean('apply-notification-center'),
+            'apply-quick-settings': s.get_boolean('apply-quick-settings'),
+            'apply-top-bar': s.get_boolean('apply-top-bar'),
+            'top-bar-style': s.get_string('top-bar-style'),
+            'top-bar-touch-liquid': s.get_boolean('top-bar-touch-liquid'),
+            'top-bar-tint-color': s.get_string('top-bar-tint-color'),
+            'top-bar-opacity': s.get_double('top-bar-opacity'),
+            'dock-preserve-tint': s.get_boolean('dock-preserve-tint'),
+            'refraction-strength': s.get_double('refraction-strength'),
+            'blur-radius': s.get_int('blur-radius'),
+            'bezel-width': s.get_int('bezel-width'),
+            'glass-thickness': s.get_double('glass-thickness'),
+            'rim-spread': s.get_double('rim-spread'),
+            'rgb-fringing': s.get_double('rgb-fringing'),
+            'fresnel-gloss': s.get_double('fresnel-gloss'),
+            'fresnel-angle': s.get_int('fresnel-angle'),
+            'specular-strength': s.get_double('specular-strength'),
+            'edge-border': s.get_double('edge-border'),
+            'edge-glow': s.get_double('edge-glow'),
+            'tint-strength': s.get_double('tint-strength'),
+            'tint-color': s.get_string('tint-color'),
+            'dark-mode-tint-color': s.get_string('dark-mode-tint-color'),
+            'adaptive-theme-tint': s.get_boolean('adaptive-theme-tint'),
+            'shimmer-style': s.get_string('shimmer-style'),
+            'shimmer-primary-color': s.get_string('shimmer-primary-color'),
+            'shimmer-secondary-color': s.get_string('shimmer-secondary-color'),
+            'shimmer-intensity': s.get_double('shimmer-intensity'),
+            'shimmer-sweep-on-touch': s.get_boolean('shimmer-sweep-on-touch'),
+            'shimmer-sweep-duration-ms': s.get_int('shimmer-sweep-duration-ms'),
+            'shimmer-band-width': s.get_double('shimmer-band-width'),
+            'corner-radius': s.get_int('corner-radius'),
+            'frost-noise': s.get_double('frost-noise'),
+            'hover-specular-follow': s.get_boolean('hover-specular-follow'),
+            'hover-scale': s.get_double('hover-scale'),
+            'press-scale': s.get_double('press-scale'),
+            'press-refraction-boost': s.get_double('press-refraction-boost'),
+            'spring-duration-ms': s.get_int('spring-duration-ms'),
+        }
+
+    def set_value(self, key: str, value, mark_custom: bool = False):
+        if isinstance(value, bool):
+            self.settings.set_boolean(key, value)
+        elif isinstance(value, int):
+            self.settings.set_int(key, value)
+        elif isinstance(value, float):
+            self.settings.set_double(key, value)
+        elif isinstance(value, str):
+            self.settings.set_string(key, value)
+        if mark_custom and not self.suppress_custom_mark:
+            if self.settings.get_string('preset') != 'custom':
+                self.settings.set_string('preset', 'custom')
+
+    def apply_preset(self, preset_id: str) -> bool:
+        target = next((p for p in self.presets if p['id'] == preset_id), None)
+        if not target:
+            return False
+        self.suppress_custom_mark = True
+        try:
+            for k, v in target['values'].items():
+                self.set_value(k, v, mark_custom=False)
+            self.settings.set_string('preset', preset_id)
+        finally:
+            self.suppress_custom_mark = False
+        return True
+
+    def reset_defaults(self):
+        self.suppress_custom_mark = True
+        try:
+            for key in self.schema_source.lookup(SCHEMA_ID, False).list_keys():
+                if key in ('bms-backup-json', 'runtime-status-json'):
+                    continue
+                self.settings.reset(key)
+        finally:
+            self.suppress_custom_mark = False
+
+    def query_system_power(self) -> dict:
+        state = {
+            'onBattery': False,
+            'hasBattery': False,
+            'batteryPercent': -1.0,
+            'powerProfile': 'balanced',
+        }
+        try:
+            bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+            upower = Gio.DBusProxy.new_sync(
+                bus, Gio.DBusProxyFlags.NONE, None,
+                'org.freedesktop.UPower', '/org/freedesktop/UPower',
+                'org.freedesktop.UPower', None
+            )
+            on_bat = upower.get_cached_property('OnBattery')
+            if on_bat is not None:
+                state['onBattery'] = bool(on_bat.unpack())
+
+            dev = Gio.DBusProxy.new_sync(
+                bus, Gio.DBusProxyFlags.NONE, None,
+                'org.freedesktop.UPower', '/org/freedesktop/UPower/devices/DisplayDevice',
+                'org.freedesktop.UPower.Device', None
+            )
+            present = dev.get_cached_property('IsPresent')
+            pct = dev.get_cached_property('Percentage')
+            state['hasBattery'] = bool(present.unpack()) if present is not None else False
+            if state['hasBattery'] and pct is not None:
+                state['batteryPercent'] = float(pct.unpack())
+
+            ppd = Gio.DBusProxy.new_sync(
+                bus, Gio.DBusProxyFlags.NONE, None,
+                'org.freedesktop.UPower.PowerProfiles', '/org/freedesktop/UPower/PowerProfiles',
+                'org.freedesktop.UPower.PowerProfiles', None
+            )
+            prof = ppd.get_cached_property('ActiveProfile')
+            if prof is not None:
+                state['powerProfile'] = str(prof.unpack())
+        except Exception:
+            pass
+        return state
+
+    def call_extension_dbus(self, method: str):
+        try:
+            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            res = bus.call_sync(
+                DBUS_NAME,
+                DBUS_PATH,
+                DBUS_IFACE,
+                method,
+                None,
+                None,
+                Gio.DBusCallFlags.NONE,
+                1000,
+                None,
+            )
+            return res.unpack()[0]
+        except Exception:
+            return None
+
+    def get_extension_infos(self) -> dict:
+        uuids = [
+            EXT_UUID,
+            'dash-to-dock@micxgx.gmail.com',
+            'blur-my-shell@aunetx',
+            'dock-hover-preview@kaleabcodes.dev',
+        ]
+        result = {}
+        for uuid in uuids:
+            info = {'installed': False, 'active': False, 'state': '未安装'}
+            try:
+                proc = subprocess.run(
+                    ['gnome-extensions', 'info', uuid],
+                    capture_output=True, text=True, timeout=2
+                )
+                if proc.returncode == 0:
+                    info['installed'] = True
+                    out = proc.stdout
+                    is_active = ('ACTIVE' in out) or ('状态: ACTIVE' in out)
+                    info['active'] = is_active
+                    info['state'] = '运行中' if is_active else '已安装（未启用）'
+            except Exception:
+                pass
+            result[uuid] = info
+        return result
+
+    def get_runtime_status(self) -> dict:
+        raw = self.call_extension_dbus('GetRuntimeStatus')
+        if isinstance(raw, str):
+            try:
+                data = json.loads(raw)
+                data['dbusConnected'] = True
+                return data
+            except json.JSONDecodeError:
+                pass
+
+        power_state = self.query_system_power()
+        cfg = self.get_snapshot()
+        eff = resolve_effective_power_mode(cfg, power_state)
+        bms_schema_ok = (
+            Path.home() / '.local/share/gnome-shell/extensions/blur-my-shell@aunetx/schemas/gschemas.compiled'
+        ).exists()
+        return {
+            'extensionActive': False,
+            'dbusConnected': False,
+            'effectiveMode': eff['mode'],
+            'reason': eff['reason'],
+            'downgraded': eff['downgraded'],
+            'onBattery': power_state['onBattery'],
+            'hasBattery': power_state['hasBattery'],
+            'batteryPercent': power_state['batteryPercent'],
+            'powerProfile': power_state['powerProfile'],
+            'activeEffects': 0,
+            'boundActors': 0,
+            'dockDetected': False,
+            'previewDetected': False,
+            'bmsAvailable': bms_schema_ok,
+            'bmsSynced': False,
+        }
+
+    def send_test_notification(self) -> bool:
+        res = self.call_extension_dbus('SendTestNotification')
+        if res is True:
+            return True
+        try:
+            subprocess.Popen([
+                'notify-send',
+                '-a', 'Liquid Glass Studio',
+                'Liquid Glass Studio · 效果测试',
+                '将鼠标悬停或点击此通知横幅，即可触发 iOS 27 液态玻璃折射与高光反馈。',
+            ])
+            return True
+        except Exception:
+            return False
+
+    def enable_extension(self) -> tuple[bool, str]:
+        try:
+            proc = subprocess.run(
+                ['gnome-extensions', 'enable', EXT_UUID],
+                capture_output=True, text=True, timeout=3
+            )
+            if proc.returncode == 0:
+                return True, '已启用 GNOME 扩展'
+            err = (proc.stderr or proc.stdout).strip()
+            return False, err or 'GNOME Shell 尚未索引新扩展，请注销并重新登录后生效'
+        except Exception as exc:
+            return False, str(exc)

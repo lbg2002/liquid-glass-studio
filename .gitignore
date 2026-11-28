@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+dist/
+*.shell-extension.zip
+extension/schemas/gschemas.compiled
+.DS_Store

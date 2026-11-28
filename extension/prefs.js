@@ -1,0 +1,106 @@
+import Adw from 'gi://Adw';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import Gtk from 'gi://Gtk';
+import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
+
+function resolveManagerExecutable() {
+    const localBin = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'liquid-glass-studio']);
+    if (GLib.file_test(localBin, GLib.FileTest.IS_EXECUTABLE))
+        return localBin;
+    return GLib.find_program_in_path('liquid-glass-studio');
+}
+
+export default class LiquidGlassStudioPreferences extends ExtensionPreferences {
+    fillPreferencesWindow(window) {
+        const settings = this.getSettings();
+        window.set_title('Liquid Glass Studio · 扩展快捷设置');
+
+        const page = new Adw.PreferencesPage({
+            title: '液态玻璃引擎',
+            icon_name: 'preferences-desktop-appearance-symbolic',
+        });
+
+        const launchGroup = new Adw.PreferencesGroup({
+            title: '桌面管理器',
+            description: '使用独立工作台可实时预览 iOS 27 液态玻璃材质、精细调节折射高光与省电策略',
+        });
+
+        const managerPath = resolveManagerExecutable();
+        const launchRow = new Adw.ActionRow({
+            title: '打开 Liquid Glass Studio 桌面应用',
+            subtitle: managerPath
+                ? '包含实时交互预览画布、预设切换、电池策略与通知测试'
+                : '未检测到本地桌面管理器（若通过扩展商店安装，可在下方直接切换开关，或克隆仓库运行 ./install.sh 获取完整工作台）',
+        });
+        const launchBtn = new Gtk.Button({
+            label: managerPath ? '启动管理器' : '未安装工作台',
+            valign: Gtk.Align.CENTER,
+            css_classes: managerPath ? ['suggested-action', 'pill'] : ['pill'],
+            sensitive: Boolean(managerPath),
+        });
+        launchBtn.connect('clicked', () => {
+            if (!managerPath)
+                return;
+            try {
+                Gio.Subprocess.new([managerPath], Gio.SubprocessFlags.NONE);
+            } catch (_e) {
+                launchRow.set_subtitle('启动桌面管理器失败，请检查 ~/.local/bin/liquid-glass-studio');
+            }
+        });
+        launchRow.add_suffix(launchBtn);
+        if (managerPath)
+            launchRow.set_activatable_widget(launchBtn);
+        launchGroup.add(launchRow);
+        page.add(launchGroup);
+
+        const quickGroup = new Adw.PreferencesGroup({
+            title: '快捷开关',
+        });
+
+        const enabledRow = new Adw.SwitchRow({
+            title: '启用液态玻璃引擎',
+            subtitle: '关闭后立即卸载交互着色器并还原默认外观',
+        });
+        settings.bind('enabled', enabledRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        quickGroup.add(enabledRow);
+
+        const modes = [
+            ['touch-only', '触碰即渲 · 闲置零渲染 (推荐)'],
+            ['adaptive', '智能动态折射 · 全时开启'],
+            ['eco-css', '纯 CSS 省电模式 · 零 GPU 着色器'],
+        ];
+        const model = Gtk.StringList.new(modes.map(m => m[1]));
+        const modeRow = new Adw.ComboRow({
+            title: '渲染策略',
+            subtitle: '触碰即渲仅在鼠标悬停或点击时激活 GLSL 高光与透镜',
+            model,
+        });
+        const current = settings.get_string('render-mode');
+        const idx = Math.max(0, modes.findIndex(m => m[0] === current));
+        modeRow.set_selected(idx);
+        modeRow.connect('notify::selected', () => {
+            const chosen = modes[modeRow.get_selected()];
+            if (chosen)
+                settings.set_string('render-mode', chosen[0]);
+        });
+        quickGroup.add(modeRow);
+
+        const topBarRow = new Adw.SwitchRow({
+            title: '顶栏静态玻璃 + 触碰流光',
+            subtitle: '平时静态玻璃零重绘，鼠标悬停顶栏按钮时激活液态胶囊',
+        });
+        settings.bind('apply-top-bar', topBarRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        quickGroup.add(topBarRow);
+
+        const panelMenusRow = new Adw.SwitchRow({
+            title: '顶栏全部弹窗实时下层折射',
+            subtitle: '适配应用、位置、日历通知、快捷设置与第三方托盘弹窗',
+        });
+        settings.bind('apply-panel-menus', panelMenusRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        quickGroup.add(panelMenusRow);
+
+        page.add(quickGroup);
+        window.add(page);
+    }
+}

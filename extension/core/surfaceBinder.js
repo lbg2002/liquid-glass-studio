@@ -1,0 +1,850 @@
+import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
+import Graphene from 'gi://Graphene';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
+import { LiquidLensOverlayEffect } from '../effects/liquidLensEffect.js';
+import { parseRgbaColor, resolveShimmerColors } from '../shared/presets.js';
+
+const CENTER_PIVOT = new Graphene.Point({ x: 0.5, y: 0.5 });
+const BMS_OPT_IN_CLASS = 'bms-popup-blur-target';
+
+export class SurfaceBinder {
+    constructor({ onDockHoverChanged, onStatsChanged }) {
+        this._onDockHoverChanged = onDockHoverChanged;
+        this._onStatsChanged = onStatsChanged;
+
+        this._config = null;
+        this._effectiveMode = 'touch-only';
+        this._bindings = new Map(); // actor -> record
+        this._globalSignals = [];
+        this._watchedMenus = new WeakSet();
+        this._popupWatches = new Map();
+        this._overviewVisible = false;
+        this._watchedContainers = new Map(); // container -> [ids]
+        this._dockContainer = null;
+        this._dockActor = null;
+        this._dockBg = null;
+        this._previewPopup = null;
+        this._rescanTimerId = 0;
+    }
+
+    getStats() {
+        let activeEffects = 0;
+        for (const rec of this._bindings.values()) {
+            if (rec.effect && rec.actor.get_effects().includes(rec.effect))
+                activeEffects++;
+        }
+        return {
+            activeEffects,
+            boundActors: this._bindings.size,
+            dockDetected: Boolean(this._dockBg),
+            previewDetected: Boolean(this._previewPopup),
+        };
+    }
+
+    _emitStats() {
+        this._onStatsChanged?.(this.getStats());
+    }
+
+    update(config, effectiveMode) {
+        this._config = config;
+        this._effectiveMode = effectiveMode;
+
+        if (effectiveMode === 'paused') {
+            this.clearBindings();
+            return;
+        }
+
+        for (const rec of [...this._bindings.values()]) {
+            if (!this._shouldKeepBinding(rec.kind) || (rec.overview && !config.applyOverviewGlass)) {
+                this._unbindActor(rec.actor);
+                continue;
+            }
+            if (!this._shadersAllowed() || (rec.kind === 'panel' && !config.topBarTouchLiquid))
+                this._resetInteraction(rec);
+            this._applyClasses(rec);
+            if (rec.effect) {
+                rec.effect.updateParams(this._lensParams(rec.kind));
+                rec.effect.setDurationMs(config.springDurationMs);
+            }
+        }
+
+        this._scanAll();
+        this._emitStats();
+    }
+
+    start() {
+        this._globalSignals.push([
+            Main.uiGroup,
+            Main.uiGroup.connect('child-added', (_parent, actor) => {
+                this._handleUiGroupChild(actor);
+            }),
+        ]);
+
+        if (Main.messageTray?._bannerBin) {
+            const bin = Main.messageTray._bannerBin;
+            this._watchContainer(bin, child => this._bindBannerCandidate(child));
+        }
+
+        this._watchPanelMenus();
+        this._overviewVisible = Boolean(Main.overview.visible);
+        this._globalSignals.push([Main.overview, Main.overview.connect('showing', () => {
+            this._overviewVisible = true;
+            this._bindOverview();
+        })]);
+        this._globalSignals.push([Main.overview, Main.overview.connect('hiding', () => {
+            this._overviewVisible = false;
+            for (const rec of [...this._bindings.values()]) {
+                if (rec.overview || rec.kind === 'overview-search' || rec.kind === 'overview-folder')
+                    this._unbindActor(rec.actor);
+                else
+                    this._resetInteraction(rec);
+            }
+            this._emitStats();
+        })]);
+
+        this._scanAll();
+        this._emitStats();
+    }
+
+    _shouldKeepBinding(kind) {
+        const c = this._config;
+        if (!c)
+            return false;
+        switch (kind) {
+        case 'dock-bg':
+            return c.applyDock;
+        case 'dock-icon':
+            return c.applyDockIcons;
+        case 'preview-popup':
+        case 'preview-card':
+            return c.applyDockPreview;
+        case 'notification':
+            return c.applyNotifications;
+        case 'popover':
+            return c.applyNotificationCenter || c.applyQuickSettings || c.applyPanelMenus;
+        case 'notif-center-card':
+            return c.applyNotificationCenter || c.applyPanelMenus;
+        case 'menu-item':
+            return c.applyPanelMenus;
+        case 'overview-search':
+        case 'overview-folder':
+            return c.applyOverviewGlass;
+        case 'qs-toggle':
+            return c.applyQuickSettings || c.applyPanelMenus;
+        case 'panel':
+            return c.applyTopBar;
+        case 'panel-btn':
+            return c.applyTopBar && c.topBarTouchLiquid;
+        default:
+            return false;
+        }
+    }
+
+    _lensParams(kind) {
+        const c = this._config;
+        const baseRadius = Number(c?.cornerRadius) || 22;
+        let radius = baseRadius;
+        if (kind === 'dock-icon' || kind === 'preview-card')
+            radius = Math.max(10, baseRadius - 6);
+        else if (kind === 'panel')
+            radius = c?.topBarStyle === 'floating-pill' ? 16 : 2;
+        else if (kind === 'panel-btn' || kind === 'menu-item' || kind === 'overview-search')
+            radius = 99;
+        else if (kind === 'overview-folder')
+            radius = Math.max(20, baseRadius + 6);
+        else if (kind === 'popover')
+            radius = Math.min(34, baseRadius + 4);
+
+        const shimmer = resolveShimmerColors(c);
+        const dockBoost = kind === 'dock-bg'
+            ? 1 + (Math.max(0.6, Math.min(1.8, Number(c?.dockGlassBoost ?? 1.25))) - 1) * 0.35
+            : 1;
+        return {
+            radius,
+            specular: Math.min(1, (c?.specularStrength ?? 0.26) * dockBoost),
+            fresnel: Math.min(1, (c?.fresnelGloss ?? 0.85) * dockBoost),
+            angle: c?.fresnelAngle ?? 0,
+            fringing: c?.rgbFringing ?? 0.10,
+            tint: parseRgbaColor(c?.tintColor, [1, 1, 1, 0.22]),
+            edgeGlow: c?.edgeGlow ?? 0.38,
+            pressBoost: c?.pressRefractionBoost ?? 0.35,
+            shimmerMode: shimmer.mode,
+            shimmerPrimary: shimmer.primary,
+            shimmerSecondary: shimmer.secondary,
+            shimmerIntensity: shimmer.intensity,
+            sweepWidth: c?.shimmerBandWidth ?? 0.28,
+        };
+    }
+
+    _shadersAllowed() {
+        return this._effectiveMode === 'touch-only' || this._effectiveMode === 'adaptive';
+    }
+
+    _applyClasses(rec) {
+        const { actor, kind } = rec;
+        if (!actor || !actor.add_style_class_name)
+            return;
+        if (kind === 'dock-bg')
+            actor.add_style_class_name('lgs-dock-surface');
+        else if (kind === 'dock-icon')
+            actor.add_style_class_name('lgs-dock-icon');
+        else if (kind === 'preview-popup') {
+            actor.add_style_class_name('lgs-glass-preview');
+            if (this._config?.syncBlurMyShell && this._shadersAllowed())
+                actor.add_style_class_name(BMS_OPT_IN_CLASS);
+            else
+                actor.remove_style_class_name(BMS_OPT_IN_CLASS);
+        } else if (kind === 'preview-card')
+            actor.add_style_class_name('lgs-glass-preview-card');
+        else if (kind === 'notification' || kind === 'notif-center-card')
+            actor.add_style_class_name('lgs-glass-notification');
+        else if (kind === 'popover')
+            actor.add_style_class_name('lgs-glass-popover');
+        else if (kind === 'menu-item' || kind === 'qs-toggle')
+            actor.add_style_class_name('lgs-menu-item');
+        else if (kind === 'overview-search')
+            actor.add_style_class_name('lgs-glass-search');
+        else if (kind === 'overview-folder')
+            actor.add_style_class_name('lgs-glass-folder');
+        else if (kind === 'panel') {
+            const isFloating = this._config?.topBarStyle === 'floating-pill';
+            actor.remove_style_class_name(isFloating ? 'lgs-panel-static' : 'lgs-panel-floating');
+            actor.add_style_class_name(isFloating ? 'lgs-panel-floating' : 'lgs-panel-static');
+        } else if (kind === 'panel-btn') {
+            actor.add_style_class_name('lgs-panel-button');
+        }
+    }
+
+    _removeClasses(rec) {
+        const { actor } = rec;
+        if (!actor || !actor.remove_style_class_name)
+            return;
+        for (const cls of [
+            'lgs-dock-surface',
+            'lgs-dock-icon',
+            'lgs-glass-preview',
+            'lgs-glass-preview-card',
+            'lgs-glass-notification',
+            'lgs-glass-popover',
+            'lgs-menu-item',
+            'lgs-glass-search',
+            'lgs-glass-folder',
+            'lgs-panel-static',
+            'lgs-panel-floating',
+            'lgs-panel-button',
+            'lgs-hovered',
+            'lgs-pressed',
+            BMS_OPT_IN_CLASS,
+        ]) {
+            actor.remove_style_class_name(cls);
+        }
+    }
+
+    _ensureEffect(rec) {
+        if (!this._shadersAllowed())
+            return null;
+        if (rec.kind === 'panel' && !this._config?.topBarTouchLiquid)
+            return null;
+
+        if (!rec.effect) {
+            rec.effect = new LiquidLensOverlayEffect(this._lensParams(rec.kind));
+            rec.effect.setDurationMs(this._config?.springDurationMs ?? 190);
+        }
+        if (!rec.actor.get_effects().includes(rec.effect)) {
+            rec.actor.add_effect(rec.effect);
+            this._emitStats();
+        }
+        return rec.effect;
+    }
+
+    _detachEffect(rec) {
+        if (!rec.effect)
+            return;
+        if (rec.actor.get_effects().includes(rec.effect)) {
+            rec.actor.remove_effect(rec.effect);
+            this._emitStats();
+        }
+        rec.effect.destroy();
+        rec.effect = null;
+    }
+
+    _cancelCooldown(rec) {
+        if (rec.cooldownId) {
+            GLib.source_remove(rec.cooldownId);
+            rec.cooldownId = 0;
+        }
+    }
+
+    _scheduleDetach(rec) {
+        this._cancelCooldown(rec);
+        const cooldown = Math.max(80, Number(this._config?.idleCooldownMs) || 260);
+        rec.cooldownId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, cooldown, () => {
+            rec.cooldownId = 0;
+            if (!rec.hovered && !rec.pressed)
+                this._detachEffect(rec);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _updatePointer(rec, event) {
+        if (!rec.effect || !this._config?.hoverSpecularFollow)
+            return;
+        const [sx, sy] = event.get_coords();
+        const [ok, lx, ly] = rec.actor.transform_stage_point(sx, sy);
+        if (!ok || rec.actor.width <= 0 || rec.actor.height <= 0)
+            return;
+        rec.effect.setPointerNormalized(lx / rec.actor.width, ly / rec.actor.height);
+    }
+
+    _animateScale(rec, targetScale, mode, durationMs) {
+        if (!rec.scalable || !rec.actor)
+            return;
+        if (!rec.savedPivot) {
+            rec.savedPivot = rec.actor.pivot_point.copy();
+            rec.actor.pivot_point = CENTER_PIVOT;
+        }
+        const capped = rec.kind === 'panel-btn'
+            ? Math.min(targetScale, 1.05)
+            : targetScale;
+        rec.actor.ease({
+            scale_x: capped,
+            scale_y: capped,
+            duration: durationMs,
+            mode,
+        });
+    }
+
+    _bindInteractive(actor, kind, options = {}) {
+        if (!actor || this._bindings.has(actor) || this._effectiveMode === 'paused' || !this._shouldKeepBinding(kind))
+            return;
+
+        const interactive = options.interactive ?? true;
+        const scalable = options.scalable ?? false;
+
+        const rec = {
+            actor,
+            kind,
+            interactive,
+            scalable,
+            overview: options.overview ?? false,
+            hovered: false,
+            pressed: false,
+            effect: null,
+            cooldownId: 0,
+            motionId: 0,
+            signals: [],
+            savedPivot: null,
+        };
+
+        this._applyClasses(rec);
+
+        if (interactive) {
+            rec.signals.push(actor.connect('enter-event', (_a, event) => {
+                if (this._effectiveMode === 'paused')
+                    return Clutter.EVENT_PROPAGATE;
+                if ((kind === 'panel' || kind === 'panel-btn') && !this._config?.topBarTouchLiquid)
+                    return Clutter.EVENT_PROPAGATE;
+
+                rec.hovered = true;
+                this._cancelCooldown(rec);
+                actor.add_style_class_name?.('lgs-hovered');
+
+                if (kind === 'dock-bg')
+                    this._onDockHoverChanged?.(true);
+
+                const effect = this._ensureEffect(rec);
+                if (effect) {
+                    this._updatePointer(rec, event);
+                    effect.setHoverTarget(true);
+                    if (this._config?.shimmerSweepOnTouch)
+                        effect.triggerSweep(this._config?.shimmerSweepDurationMs ?? 380);
+                    if (this._config?.hoverSpecularFollow && !rec.motionId) {
+                        rec.motionId = actor.connect('motion-event', (_act, ev) => {
+                            this._updatePointer(rec, ev);
+                            return Clutter.EVENT_PROPAGATE;
+                        });
+                    }
+                }
+
+                if (scalable) {
+                    const scale = Number(this._config?.hoverScale) || 1.06;
+                    const dur = Number(this._config?.springDurationMs) || 190;
+                    this._animateScale(rec, scale, Clutter.AnimationMode.EASE_OUT_CUBIC, dur);
+                }
+                return Clutter.EVENT_PROPAGATE;
+            }));
+
+            rec.signals.push(actor.connect('leave-event', () => {
+                rec.hovered = false;
+                rec.pressed = false;
+                actor.remove_style_class_name?.('lgs-hovered');
+                actor.remove_style_class_name?.('lgs-pressed');
+
+                if (kind === 'dock-bg')
+                    this._onDockHoverChanged?.(false);
+
+                if (rec.motionId) {
+                    actor.disconnect(rec.motionId);
+                    rec.motionId = 0;
+                }
+
+                if (rec.effect) {
+                    rec.effect.setPressTarget(false);
+                    rec.effect.setHoverTarget(false);
+                    this._scheduleDetach(rec);
+                }
+
+                if (scalable) {
+                    const dur = Number(this._config?.springDurationMs) || 190;
+                    this._animateScale(rec, 1.0, Clutter.AnimationMode.EASE_OUT_CUBIC, dur);
+                }
+                return Clutter.EVENT_PROPAGATE;
+            }));
+
+            rec.signals.push(actor.connect('button-press-event', (_a, event) => {
+                if (this._effectiveMode === 'paused')
+                    return Clutter.EVENT_PROPAGATE;
+                if ((kind === 'panel' || kind === 'panel-btn') && !this._config?.topBarTouchLiquid)
+                    return Clutter.EVENT_PROPAGATE;
+
+                rec.pressed = true;
+                this._cancelCooldown(rec);
+                actor.add_style_class_name?.('lgs-pressed');
+
+                const effect = this._ensureEffect(rec);
+                if (effect) {
+                    this._updatePointer(rec, event);
+                    effect.setPressTarget(true);
+                    if (this._config?.shimmerSweepOnTouch)
+                        effect.triggerSweep(Math.max(160, (this._config?.shimmerSweepDurationMs ?? 380) * 0.78));
+                }
+
+                if (scalable) {
+                    const scale = Number(this._config?.pressScale) || 0.94;
+                    this._animateScale(rec, scale, Clutter.AnimationMode.EASE_OUT_QUAD, 90);
+                }
+                return Clutter.EVENT_PROPAGATE;
+            }));
+
+            rec.signals.push(actor.connect('button-release-event', () => {
+                rec.pressed = false;
+                actor.remove_style_class_name?.('lgs-pressed');
+                if (rec.effect) {
+                    rec.effect.setPressTarget(false);
+                    if (!rec.hovered)
+                        this._scheduleDetach(rec);
+                }
+
+                if (scalable) {
+                    const target = rec.hovered ? (Number(this._config?.hoverScale) || 1.06) : 1.0;
+                    const dur = Number(this._config?.springDurationMs) || 190;
+                    this._animateScale(rec, target, Clutter.AnimationMode.EASE_OUT_BACK, dur);
+                }
+                return Clutter.EVENT_PROPAGATE;
+            }));
+        }
+
+        rec.signals.push(actor.connect('notify::mapped', () => {
+            if (!actor.mapped)
+                this._resetInteraction(rec);
+        }));
+
+        rec.signals.push(actor.connect('destroy', () => {
+            this._cleanupRecord(rec, true);
+        }));
+
+        this._bindings.set(actor, rec);
+    }
+
+    _resetInteraction(rec) {
+        this._cancelCooldown(rec);
+        rec.hovered = false;
+        rec.pressed = false;
+        rec.actor.remove_style_class_name?.('lgs-hovered');
+        rec.actor.remove_style_class_name?.('lgs-pressed');
+        if (rec.motionId) {
+            rec.actor.disconnect(rec.motionId);
+            rec.motionId = 0;
+        }
+        if (rec.scalable) {
+            rec.actor.remove_transition('scale-x');
+            rec.actor.remove_transition('scale-y');
+            rec.actor.scale_x = 1;
+            rec.actor.scale_y = 1;
+        }
+        if (rec.kind === 'dock-bg')
+            this._onDockHoverChanged?.(false);
+        this._detachEffect(rec);
+    }
+
+    _cleanupRecord(rec, destroyed = false) {
+        this._cancelCooldown(rec);
+        if (!destroyed) {
+            this._resetInteraction(rec);
+            for (const id of rec.signals) {
+                try {
+                    rec.actor.disconnect(id);
+                } catch (_e) {
+                    // Ignore
+                }
+            }
+            if (rec.motionId) {
+                try {
+                    rec.actor.disconnect(rec.motionId);
+                } catch (_e) {
+                    // Ignore
+                }
+            }
+            this._removeClasses(rec);
+            if (rec.scalable) {
+                rec.actor.scale_x = 1.0;
+                rec.actor.scale_y = 1.0;
+                if (rec.savedPivot)
+                    rec.actor.pivot_point = rec.savedPivot;
+            }
+            this._detachEffect(rec);
+        } else {
+            rec.effect?.destroy();
+        }
+        rec.motionId = 0;
+        rec.signals = [];
+        this._bindings.delete(rec.actor);
+    }
+
+    _unbindActor(actor) {
+        const rec = this._bindings.get(actor);
+        if (rec)
+            this._cleanupRecord(rec, false);
+    }
+
+    _watchContainer(container, onChild) {
+        if (!container)
+            return;
+        for (const child of container.get_children())
+            onChild(child);
+        if (this._watchedContainers.has(container))
+            return;
+
+        const addId = container.connect('child-added', (_c, child) => onChild(child));
+        const destroyId = container.connect('destroy', () => {
+            this._watchedContainers.delete(container);
+        });
+        this._watchedContainers.set(container, [addId, destroyId]);
+    }
+
+    _scanAll() {
+        if (!this._config || this._effectiveMode === 'paused')
+            return;
+
+        this._watchPanelMenus();
+        this._bindOverview();
+
+        for (const child of Main.uiGroup.get_children())
+            this._handleUiGroupChild(child);
+
+        if (Main.messageTray?._bannerBin) {
+            for (const child of Main.messageTray._bannerBin.get_children())
+                this._bindBannerCandidate(child);
+        }
+
+        if (this._config.applyTopBar && Main.panel)
+            this._bindTopBar();
+        else
+            this._unbindTopBar();
+    }
+
+    _bindTopBar() {
+        this._bindInteractive(Main.panel, 'panel', {
+            interactive: true,
+            scalable: false,
+        });
+
+        if (!this._config.topBarTouchLiquid)
+            return;
+
+        const boxes = [Main.panel._leftBox, Main.panel._centerBox, Main.panel._rightBox].filter(Boolean);
+        for (const box of boxes) {
+            this._watchContainer(box, child => this._bindPanelButtonCandidate(child));
+        }
+    }
+
+    _bindPanelButtonCandidate(actor) {
+        if (!actor || !this._config?.applyTopBar || !this._config?.topBarTouchLiquid)
+            return;
+        const stack = [actor];
+        while (stack.length > 0) {
+            const cur = stack.pop();
+            if (cur.has_style_class_name?.('panel-button') && cur.reactive) {
+                this._bindInteractive(cur, 'panel-btn', { interactive: true, scalable: true });
+                continue;
+            }
+            for (const c of cur.get_children?.() ?? [])
+                stack.push(c);
+        }
+    }
+
+    _unbindTopBar() {
+        if (Main.panel)
+            this._unbindActor(Main.panel);
+        for (const rec of [...this._bindings.values()]) {
+            if (rec.kind === 'panel-btn')
+                this._unbindActor(rec.actor);
+        }
+    }
+
+    _handleUiGroupChild(actor) {
+        if (!actor || !this._config || this._effectiveMode === 'paused')
+            return;
+
+        if (['popup-menu', 'popup-menu-boxpointer', 'modal-dialog'].some(cls => actor.has_style_class_name?.(cls)))
+            this._watchPopup(actor);
+
+        if (this._overviewVisible && this._config?.applyOverviewGlass && actor.has_style_class_name?.('app-folder-dialog'))
+            this._bindInteractive(actor, 'overview-folder', { interactive: true, scalable: true, overview: true });
+
+        if (actor.get_name?.() === 'dashtodockContainer') {
+            this._dockContainer = actor;
+            this._tryBindDock(actor);
+        } else if (actor.has_style_class_name?.('dhp-popup')) {
+            this._previewPopup = actor;
+            this._bindPreviewPopup(actor);
+        }
+    }
+
+    _tryBindDock(container) {
+        const slider = container._slider;
+        const contentParent = slider?.get_child?.();
+        const dash = contentParent?.get_children?.().find(c => c.get_name?.() === 'dash');
+        const bg = dash?._background;
+        const box = dash?._box;
+
+        if (!dash || !bg) {
+            if (!this._rescanTimerId) {
+                this._rescanTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250, () => {
+                    this._rescanTimerId = 0;
+                    if (this._dockContainer)
+                        this._tryBindDock(this._dockContainer);
+                    return GLib.SOURCE_REMOVE;
+                });
+            }
+            return;
+        }
+
+        this._dockActor = dash;
+        this._dockBg = bg;
+
+        if (this._config?.applyDock)
+            this._bindInteractive(bg, 'dock-bg', { interactive: true, scalable: false });
+
+        if (box && this._config?.applyDockIcons) {
+            this._watchContainer(box, child => {
+                const iconTarget = child.child ?? child;
+                if (iconTarget?.reactive)
+                    this._bindInteractive(iconTarget, 'dock-icon', { interactive: true, scalable: true });
+            });
+        }
+
+        const showApps = dash._showAppsIcon?.toggleButton ?? dash._showAppsIcon;
+        if (showApps && this._config?.applyDockIcons)
+            this._bindInteractive(showApps, 'dock-icon', { interactive: true, scalable: true });
+
+        this._emitStats();
+    }
+
+    _bindPreviewPopup(popup) {
+        if (!this._config?.applyDockPreview)
+            return;
+        this._bindInteractive(popup, 'preview-popup', { interactive: true, scalable: false });
+
+        const stack = [popup];
+        while (stack.length > 0) {
+            const cur = stack.pop();
+            if (cur.has_style_class_name?.('dhp-cards')) {
+                this._watchContainer(cur, card => {
+                    if (card.has_style_class_name?.('dhp-card'))
+                        this._bindInteractive(card, 'preview-card', { interactive: true, scalable: true });
+                });
+            }
+            for (const child of cur.get_children?.() ?? [])
+                stack.push(child);
+        }
+        this._emitStats();
+    }
+
+    _bindBannerCandidate(actor) {
+        if (!actor || !this._config?.applyNotifications)
+            return;
+        const target = actor._delegate?.box ?? actor;
+        if (target.has_style_class_name?.('notification-banner') || target.has_style_class_name?.('message'))
+            this._bindInteractive(target, 'notification', { interactive: true, scalable: true });
+        else {
+            const stack = [actor];
+            while (stack.length > 0) {
+                const cur = stack.pop();
+                if (cur.has_style_class_name?.('notification-banner') || cur.has_style_class_name?.('message')) {
+                    this._bindInteractive(cur, 'notification', { interactive: true, scalable: true });
+                    break;
+                }
+                for (const c of cur.get_children?.() ?? [])
+                    stack.push(c);
+            }
+        }
+    }
+
+    _watchPanelMenus() {
+        for (const indicator of Object.values(Main.panel.statusArea)) {
+            const menu = indicator?.menu;
+            if (!menu?.connect)
+                continue;
+            if (!this._watchedMenus.has(menu)) {
+                this._watchedMenus.add(menu);
+                const id = menu.connect('open-state-changed', (_menu, isOpen) => {
+                    if (isOpen)
+                        this._bindPopupMenu(menu.box || menu.actor);
+                    else
+                        this._resetTree(menu.box || menu.actor);
+                });
+                this._globalSignals.push([menu, id]);
+            }
+            if (menu.isOpen)
+                this._bindPopupMenu(menu.box || menu.actor);
+        }
+    }
+
+    _walk(root, visit) {
+        if (!root)
+            return;
+        const stack = [root];
+        while (stack.length) {
+            const actor = stack.pop();
+            visit(actor);
+            stack.push(...(actor.get_children?.() ?? []));
+        }
+    }
+
+    _resetTree(root) {
+        this._walk(root, actor => {
+            const rec = this._bindings.get(actor);
+            if (rec)
+                this._resetInteraction(rec);
+        });
+    }
+
+    _watchPopup(actor) {
+        if (!this._popupWatches.has(actor)) {
+            const mapId = actor.connect('notify::mapped', () => {
+                if (actor.mapped) {
+                    this._bindPopupMenu(actor);
+                    this._bindOverview();
+                } else {
+                    this._resetTree(actor);
+                }
+            });
+            const destroyId = actor.connect('destroy', () => this._popupWatches.delete(actor));
+            this._popupWatches.set(actor, [mapId, destroyId]);
+        }
+        if (actor.mapped)
+            this._bindPopupMenu(actor);
+    }
+
+    _bindPopupMenu(root) {
+        if (!this._config || this._effectiveMode === 'paused')
+            return;
+        this._walk(root, actor => {
+            const has = cls => actor.has_style_class_name?.(cls);
+            if (has('popup-menu-content') || has('datemenu-popover') || has('quick-settings'))
+                this._bindInteractive(actor, 'popover');
+            else if (has('message'))
+                this._bindInteractive(actor, 'notif-center-card');
+            else if (has('quick-toggle') || has('quick-menu-toggle') || has('icon-button'))
+                this._bindInteractive(actor, 'qs-toggle', { scalable: true });
+            else if (['popup-menu-item', 'events-button', 'world-clocks-button', 'weather-button'].some(has))
+                this._bindInteractive(actor, 'menu-item');
+        });
+        this._emitStats();
+    }
+
+    _bindOverview() {
+        if (!this._overviewVisible || !this._config?.applyOverviewGlass || this._effectiveMode === 'paused')
+            return;
+        const bind = actor => {
+            if (actor.has_style_class_name?.('search-entry'))
+                this._bindInteractive(actor, 'overview-search', { interactive: true, scalable: false, overview: true });
+            if (actor.has_style_class_name?.('app-folder') || actor.has_style_class_name?.('app-folder-dialog'))
+                this._bindInteractive(actor, 'overview-folder', { interactive: true, scalable: true, overview: true });
+        };
+        this._bindInteractive(Main.overview.searchEntry, 'overview-search', { interactive: true, scalable: false, overview: true });
+        this._walk(Main.overview._overview, bind);
+        const appDisplay = Main.overview._overview?._controls?._appDisplay;
+        if (appDisplay) {
+            this._walk(appDisplay, bind);
+            this._watchContainer(appDisplay, child => {
+                if (this._overviewVisible && this._config?.applyOverviewGlass)
+                    this._walk(child, bind);
+            });
+        }
+        // Folder dialogs may be reparented into uiGroup.
+        this._walk(Main.uiGroup, actor => {
+            if (actor.has_style_class_name?.('app-folder-dialog'))
+                bind(actor);
+        });
+        const dash = Main.overview.dash;
+        if (dash?._background && dash._background !== this._dockBg) {
+            this._bindInteractive(dash._background, 'dock-bg', { overview: true });
+            this._walk(dash._box, actor => {
+                if (actor.reactive && (actor.has_style_class_name?.('app-well-app') || actor.has_style_class_name?.('show-apps')))
+                    this._bindInteractive(actor, 'dock-icon', { scalable: true, overview: true });
+            });
+            this._bindInteractive(dash._showAppsIcon?.toggleButton ?? dash._showAppsIcon,
+                'dock-icon', { scalable: true, overview: true });
+        }
+        this._emitStats();
+    }
+
+    clearBindings() {
+        for (const rec of [...this._bindings.values()])
+            this._cleanupRecord(rec, false);
+        this._bindings.clear();
+        this._emitStats();
+    }
+
+    destroy() {
+        if (this._rescanTimerId) {
+            GLib.source_remove(this._rescanTimerId);
+            this._rescanTimerId = 0;
+        }
+        for (const [obj, id] of this._globalSignals) {
+            try {
+                obj.disconnect(id);
+            } catch (_e) {
+                // Ignore
+            }
+        }
+        this._globalSignals = [];
+
+        for (const [container, ids] of this._watchedContainers.entries()) {
+            for (const id of ids) {
+                try {
+                    container.disconnect(id);
+                } catch (_e) {
+                    // Ignore
+                }
+            }
+        }
+        this._watchedContainers.clear();
+        for (const [actor, ids] of this._popupWatches) {
+            for (const id of ids)
+                actor.disconnect(id);
+        }
+        this._popupWatches.clear();
+        this._watchedMenus = new WeakSet();
+
+        this.clearBindings();
+        this._dockContainer = null;
+        this._dockActor = null;
+        this._dockBg = null;
+        this._previewPopup = null;
+    }
+}

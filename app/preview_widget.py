@@ -1,0 +1,659 @@
+import math
+import time
+
+import cairo
+import gi
+gi.require_version('Gtk', '4.0')
+from gi.repository import Gtk
+
+from settings_bridge import parse_rgba, resolve_effective_power_mode, resolve_shimmer_colors
+
+
+def rounded_rect_path(cr: cairo.Context, x: float, y: float, w: float, h: float, r: float):
+    if r <= 0.5:
+        cr.rectangle(x, y, w, h)
+        return
+    r = max(1.0, min(r, w * 0.5, h * 0.5))
+    cr.new_sub_path()
+    cr.arc(x + w - r, y + r, r, -math.pi / 2.0, 0.0)
+    cr.arc(x + w - r, y + h - r, r, 0.0, math.pi / 2.0)
+    cr.arc(x + r, y + h - r, r, math.pi / 2.0, math.pi)
+    cr.arc(x + r, y + r, r, math.pi, 3.0 * math.pi / 2.0)
+    cr.close_path()
+
+
+class LiquidGlassPreviewWidget(Gtk.DrawingArea):
+    """Interactive miniature Ubuntu/GNOME 50 desktop showing static Top Bar, touch-liquid surfaces & shimmer."""
+
+    def __init__(self):
+        super().__init__()
+        self.set_content_height(345)
+        self.set_hexpand(True)
+        self.set_draw_func(self._on_draw)
+
+        self._config = {}
+        self._power_state = {'onBattery': False, 'batteryPercent': -1, 'powerProfile': 'balanced'}
+
+        self._pointer_x = -1.0
+        self._pointer_y = -1.0
+        self._hover_target = None  # None | 'topbar' | 'dock' | 'notif' | 'popover'
+        self._hovered_icon_idx = -1
+        self._hovered_panel_btn_idx = -1
+        self._pressed_target = None
+
+        self._hover_anim = 0.0
+        self._press_anim = 0.0
+        self._sweep_pos = -0.4
+        self._sweep_active = False
+        self._last_tick = time.monotonic()
+        self._tick_id = 0
+
+        self._topbar_rect = (0.0, 0.0, 0.0, 0.0)
+        self._panel_btn_rects = []
+        self._dock_rect = (0.0, 0.0, 0.0, 0.0)
+        self._notif_rect = (0.0, 0.0, 0.0, 0.0)
+        self._icon_rects = []
+        self._popover_rect = (22.0, 46.0, 175.0, 145.0)
+
+        motion = Gtk.EventControllerMotion.new()
+        motion.connect('motion', self._on_motion)
+        motion.connect('leave', self._on_leave)
+        self.add_controller(motion)
+
+        click = Gtk.GestureClick.new()
+        click.connect('pressed', self._on_pressed)
+        click.connect('released', self._on_released)
+        self.add_controller(click)
+
+    def update_state(self, config: dict, power_state: dict):
+        self._config = dict(config)
+        self._power_state = dict(power_state)
+        self.queue_draw()
+
+    def _hit_test(self, x: float, y: float):
+        tx, ty, tw, th = self._topbar_rect
+        if tx <= x <= tx + tw and ty <= y <= ty + th:
+            pidx = -1
+            for i, (bx, by, bw, bh) in enumerate(self._panel_btn_rects):
+                if bx <= x <= bx + bw and by <= y <= by + bh:
+                    pidx = i
+                    break
+            return 'topbar', -1, pidx
+
+        dx, dy, dw, dh = self._dock_rect
+        if dx <= x <= dx + dw and dy <= y <= dy + dh:
+            idx = -1
+            for i, (ix, iy, iw, ih) in enumerate(self._icon_rects):
+                if ix <= x <= ix + iw and iy <= y <= iy + ih:
+                    idx = i
+                    break
+            return 'dock', idx, -1
+
+        nx, ny, nw, nh = self._notif_rect
+        if nx <= x <= nx + nw and ny <= y <= ny + nh:
+            return 'notif', -1, -1
+
+        px, py, pw, ph = self._popover_rect
+        if px <= x <= px + pw and py <= y <= py + ph:
+            return 'popover', -1, -1
+
+        return None, -1, -1
+
+    def _trigger_sweep(self):
+        if not self._config.get('shimmer-sweep-on-touch', True):
+            return
+        if self._config.get('shimmer-style', 'aurora') == 'none':
+            return
+        self._sweep_pos = -0.35
+        self._sweep_active = True
+        self._ensure_anim()
+
+    def _ensure_anim(self):
+        if self._tick_id:
+            return
+        self._last_tick = time.monotonic()
+        self._tick_id = self.add_tick_callback(self._on_tick)
+
+    def _on_tick(self, _widget, _frame_clock):
+        now = time.monotonic()
+        dt = max(0.001, min(0.05, now - self._last_tick))
+        self._last_tick = now
+
+        target_hover = 1.0 if self._hover_target is not None else 0.0
+        target_press = 1.0 if self._pressed_target is not None else 0.0
+        dur = max(0.08, float(self._config.get('spring-duration-ms', 190)) / 1000.0)
+
+        a_h = 1.0 - math.exp(-dt / (dur * 0.34))
+        a_p = 1.0 - math.exp(-dt / 0.04)
+
+        self._hover_anim += (target_hover - self._hover_anim) * a_h
+        self._press_anim += (target_press - self._press_anim) * a_p
+
+        if abs(target_hover - self._hover_anim) < 0.004:
+            self._hover_anim = target_hover
+        if abs(target_press - self._press_anim) < 0.004:
+            self._press_anim = target_press
+
+        if self._sweep_active:
+            sweep_dur = max(0.14, float(self._config.get('shimmer-sweep-duration-ms', 380)) / 1000.0)
+            self._sweep_pos += (dt / sweep_dur) * 1.77
+            if self._sweep_pos >= 1.42:
+                self._sweep_pos = 1.42
+                self._sweep_active = False
+
+        self.queue_draw()
+
+        if not self._sweep_active and self._hover_anim == target_hover and self._press_anim == target_press:
+            self._tick_id = 0
+            return False
+        return True
+
+    def _on_motion(self, _ctrl, x: float, y: float):
+        self._pointer_x = x
+        self._pointer_y = y
+        prev_target = self._hover_target
+        target, icon_idx, panel_btn_idx = self._hit_test(x, y)
+        self._hover_target = target
+        self._hovered_icon_idx = icon_idx
+        self._hovered_panel_btn_idx = panel_btn_idx
+        if target is not None and target != prev_target:
+            self._trigger_sweep()
+        self._ensure_anim()
+        self.queue_draw()
+
+    def _on_leave(self, _ctrl):
+        self._hover_target = None
+        self._hovered_icon_idx = -1
+        self._hovered_panel_btn_idx = -1
+        self._pressed_target = None
+        self._ensure_anim()
+
+    def _on_pressed(self, _gesture, _n_press, x: float, y: float):
+        self._pointer_x = x
+        self._pointer_y = y
+        target, _, _ = self._hit_test(x, y)
+        self._pressed_target = target
+        if target is not None:
+            self._trigger_sweep()
+        self._ensure_anim()
+
+    def _on_released(self, _gesture, _n_press, _x: float, _y: float):
+        self._pressed_target = None
+        self._ensure_anim()
+
+    def _draw_backdrop(self, cr: cairo.Context, w: int, h: int):
+        pat = cairo.LinearGradient(0, 0, w, h)
+        pat.add_color_stop_rgb(0.0, 0.14, 0.22, 0.18)
+        pat.add_color_stop_rgb(0.45, 0.34, 0.39, 0.16)
+        pat.add_color_stop_rgb(1.0, 0.18, 0.26, 0.38)
+        cr.set_source(pat)
+        cr.paint()
+
+        orbs = [
+            (w * 0.16, h * 0.22, w * 0.20, (0.42, 0.72, 0.98, 0.32)),
+            (w * 0.18, h * 0.78, w * 0.22, (0.92, 0.64, 0.26, 0.36)),
+            (w * 0.56, h * 0.30, w * 0.24, (0.58, 0.52, 0.96, 0.30)),
+            (w * 0.82, h * 0.72, w * 0.20, (0.48, 0.84, 0.52, 0.30)),
+        ]
+        for ox, oy, rad, rgba in orbs:
+            g = cairo.RadialGradient(ox, oy, 2, ox, oy, rad)
+            g.add_color_stop_rgba(0.0, *rgba)
+            g.add_color_stop_rgba(1.0, rgba[0], rgba[1], rgba[2], 0.0)
+            cr.set_source(g)
+            cr.arc(ox, oy, rad, 0, 2 * math.pi)
+            cr.fill()
+
+        win_w = min(450.0, w * 0.64)
+        win_h = 195.0
+        win_x = 58.0
+        win_y = h - 220.0
+        rounded_rect_path(cr, win_x, win_y, win_w, win_h, 14)
+        cr.set_source_rgba(0.97, 0.97, 0.98, 0.94)
+        cr.fill_preserve()
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.10)
+        cr.set_line_width(1.0)
+        cr.stroke()
+
+        cr.set_source_rgba(0.45, 0.48, 0.54, 0.35)
+        for row in range(5):
+            ly = win_y + 24 + row * 28
+            lw = win_w * (0.72 if row % 2 == 0 else 0.55)
+            rounded_rect_path(cr, win_x + 22, ly, lw, 10, 5)
+            cr.fill()
+
+    def _draw_glass_surface(
+        self,
+        cr: cairo.Context,
+        x: float,
+        y: float,
+        w: float,
+        h: float,
+        radius: float,
+        active_factor: float,
+        press_factor: float,
+        base_rgba: tuple,
+        eff_mode: str,
+        allow_shader: bool = True,
+        surface: str = "",
+    ):
+        cfg = self._config
+        curve = float(cfg.get('snell-curve', 0.52))
+        reach = float(cfg.get('refraction-reach', 14))
+        rim_width = float(cfg.get('fresnel-width', 2.1))
+        boost = float(cfg.get('dock-glass-boost', 1.25)) if surface == 'dock' else 1.0
+        refraction = float(cfg.get('refraction-strength', 0.78))
+        specular = float(cfg.get('specular-strength', 0.26))
+        fresnel = float(cfg.get('fresnel-gloss', 0.85))
+        angle = float(cfg.get('fresnel-angle', 0))
+        fringing = float(cfg.get('rgb-fringing', 0.10))
+        edge_border = float(cfg.get('edge-border', 0.45))
+        edge_glow = float(cfg.get('edge-glow', 0.38))
+        tint_strength = float(cfg.get('tint-strength', 0.14))
+        press_boost = float(cfg.get('press-refraction-boost', 0.35))
+        shimmer = resolve_shimmer_colors(cfg)
+        s_int = shimmer['intensity']
+        s1 = shimmer['primary']
+        s2 = shimmer['secondary']
+
+        is_shader_active = allow_shader and (
+            eff_mode == 'adaptive' or (eff_mode == 'touch-only' and active_factor > 0.02)
+        )
+
+        # Drop shadow
+        if radius > 1.0:
+            rounded_rect_path(cr, x, y + 4, w, h, radius)
+            cr.set_source_rgba(0, 0, 0, 0.20 - 0.05 * press_factor)
+            cr.fill()
+
+        cr.save()
+        rounded_rect_path(cr, x, y, w, h, radius)
+        cr.clip()
+
+        # Re-sample the miniature desktop through nested curved lens bands.
+        # Only the backdrop is sampled, so foreground labels remain sharp.
+        if (is_shader_active and refraction > 0.02
+                and (surface != 'popover' or cfg.get('popup-live-backdrop', True))):
+            depth = min(min(w, h) * 0.45, radius + reach)
+            for band in range(12):
+                inset = depth * band / 12
+                inner = depth * (band + 1) / 12
+                cr.save()
+                rounded_rect_path(cr, x + inset, y + inset, w - 2 * inset, h - 2 * inset, max(0, radius - inset))
+                rounded_rect_path(cr, x + inner, y + inner, w - 2 * inner, h - 2 * inner, max(0, radius - inner))
+                cr.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
+                cr.clip()
+                profile = (1 - band / 12) ** (1 + curve * 2)
+                magnify = 1 + 0.16 * refraction * boost * (0.3 + curve) * profile
+                cr.translate(x + w / 2, y + h / 2)
+                cr.scale(magnify, magnify)
+                cr.translate(-x - w / 2, -y - h / 2)
+                cr.set_source_surface(self._backdrop_surface, 0, 0)
+                cr.paint()
+                cr.restore()
+
+        br, bg, bb, ba = base_rgba
+        alpha = max(0.12, min(0.80, ba * 0.60 + tint_strength * 0.55))
+        cr.set_source_rgba(br, bg, bb, alpha)
+        cr.paint()
+
+        # Edge refraction bands when shader active
+        if is_shader_active and refraction > 0.02:
+            lens_strength = refraction * boost * (1.0 + curve * 0.65) * (1.0 if eff_mode == 'adaptive' else active_factor)
+            bezel = min(h * 0.48, float(cfg.get('bezel-width', 26)) * 0.5 + reach * 0.35)
+            top_grad = cairo.LinearGradient(x, y, x, y + bezel)
+            top_grad.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.24 * lens_strength)
+            top_grad.add_color_stop_rgba(0.18 + curve * 0.18, 1.0, 1.0, 1.0, 0.32 * lens_strength)
+            top_grad.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.0)
+            cr.set_source(top_grad)
+            cr.rectangle(x, y, w, bezel)
+            cr.fill()
+
+            bot_grad = cairo.LinearGradient(x, y + h - bezel, x, y + h)
+            bot_grad.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, 0.0)
+            bot_grad.add_color_stop_rgba(1.0, 0.85, 0.94, 1.0, 0.28 * lens_strength)
+            cr.set_source(bot_grad)
+            cr.rectangle(x, y + h - bezel, w, bezel)
+            cr.fill()
+
+            glow_grad = cairo.LinearGradient(x, y, x + w, y)
+            glow_grad.add_color_stop_rgba(0.0, s1[0], s1[1], s1[2], 0.16 * edge_glow * lens_strength)
+            glow_grad.add_color_stop_rgba(0.5, 0.65, 0.82, 1.0, 0.12 * edge_glow * lens_strength)
+            glow_grad.add_color_stop_rgba(1.0, s2[0], s2[1], s2[2], 0.16 * edge_glow * lens_strength)
+            cr.set_source(glow_grad)
+            cr.paint()
+
+        # Pointer-following radial specular lens sheen
+        if allow_shader and active_factor > 0.02 and cfg.get('hover-specular-follow', True) and eff_mode != 'paused':
+            px = max(x, min(x + w, self._pointer_x))
+            py = max(y, min(y + h, self._pointer_y))
+            sheen_r = max(46.0, min(w, h) * 1.15)
+            sg = cairo.RadialGradient(px, py, 2, px, py, sheen_r)
+            boost = specular + press_factor * press_boost
+            sg.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, min(0.58, (0.20 + boost * 0.62) * active_factor))
+            sg.add_color_stop_rgba(0.5, s1[0], s1[1], s1[2], min(0.24, 0.22 * s_int * active_factor))
+            sg.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.0)
+            cr.set_source(sg)
+            cr.paint()
+
+        # One-shot diagonal shimmer sweep when hovered/clicked
+        if allow_shader and self._sweep_active and active_factor > 0.02 and s_int > 0.01 and eff_mode != 'paused':
+            bw = max(0.08, float(cfg.get('shimmer-band-width', 0.28)))
+            cx_pos = x + self._sweep_pos * w
+            span = max(36.0, w * bw)
+            sw_grad = cairo.LinearGradient(cx_pos - span, y, cx_pos + span, y + h * 0.45)
+            sw_grad.add_color_stop_rgba(0.0, s1[0], s1[1], s1[2], 0.0)
+            sw_grad.add_color_stop_rgba(0.5, s2[0], s2[1], s2[2], min(0.65, (0.25 + 0.5 * s_int) * active_factor))
+            sw_grad.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.0)
+            cr.set_source(sw_grad)
+            cr.paint()
+
+        cr.restore()
+
+        # Chromatic dispersion rim
+        if is_shader_active and fringing > 0.01:
+            disp = 0.25 * fringing * (1.0 if eff_mode == 'adaptive' else active_factor)
+            rounded_rect_path(cr, x + 1.0, y + 1.0, w - 2.0, h - 2.0, max(0.0, radius - 1.0))
+            cr.set_source_rgba(s1[0], s1[1], s1[2], disp)
+            cr.set_line_width(1.6)
+            cr.stroke()
+
+        # Structural Fresnel & Shimmer rim
+        if eff_mode != 'paused':
+            rad = math.radians(angle)
+            lx, ly = math.sin(rad), -math.cos(rad)
+            gx0 = w * 0.5 - lx * w * 0.4
+            gy0 = h * 0.5 - ly * h * 0.4
+            gx1 = w * 0.5 + lx * w * 0.4
+            gy1 = h * 0.5 + ly * h * 0.4
+            rim_grad = cairo.LinearGradient(x + gx0, y + gy0, x + gx1, y + gy1)
+            top_alpha = min(0.95, 0.28 + fresnel * 0.34 + specular * 0.42 + press_factor * press_boost)
+            side_alpha = max(0.12, 0.16 + edge_border * 0.28)
+            mix_shim = min(0.85, s_int * active_factor * 0.75)
+            r0 = 1.0 * (1.0 - mix_shim) + s1[0] * mix_shim
+            g0 = 1.0 * (1.0 - mix_shim) + s1[1] * mix_shim
+            b0 = 1.0 * (1.0 - mix_shim) + s1[2] * mix_shim
+            r1 = 1.0 * (1.0 - mix_shim) + s2[0] * mix_shim
+            g1 = 1.0 * (1.0 - mix_shim) + s2[1] * mix_shim
+            b1 = 1.0 * (1.0 - mix_shim) + s2[2] * mix_shim
+
+            rim_grad.add_color_stop_rgba(0.0, r0, g0, b0, top_alpha)
+            rim_grad.add_color_stop_rgba(0.5, 1.0, 1.0, 1.0, side_alpha)
+            rim_grad.add_color_stop_rgba(1.0, r1, g1, b1, top_alpha * 0.74)
+
+            rounded_rect_path(cr, x + 0.5, y + 0.5, w - 1.0, h - 1.0, radius)
+            cr.set_source(rim_grad)
+            cr.set_line_width((0.65 + rim_width * 0.45) * boost + 0.8 * press_factor)
+            cr.stroke()
+
+    def _draw_top_bar(self, cr: cairo.Context, w: int, eff_mode: str):
+        cfg = self._config
+        apply_top = bool(cfg.get('apply-top-bar', True))
+        style = cfg.get('top-bar-style', 'static-glass')
+        touch_liquid = bool(cfg.get('top-bar-touch-liquid', True))
+        tb_rgba = parse_rgba(cfg.get('top-bar-tint-color', 'rgba(24,28,36,0.22)'))
+        tb_op = float(cfg.get('top-bar-opacity', 0.24))
+        base_rgba = (tb_rgba[0], tb_rgba[1], tb_rgba[2], tb_op)
+
+        if apply_top and style == 'floating-pill':
+            tx, ty, tw, th, tr = 14.0, 6.0, w - 28.0, 28.0, 14.0
+        else:
+            tx, ty, tw, th, tr = 0.0, 0.0, float(w), 30.0, 0.0
+
+        self._topbar_rect = (tx, ty, tw, th)
+        tb_active = self._hover_anim if (self._hover_target == 'topbar' and touch_liquid) else 0.0
+        tb_press = self._press_anim if (self._pressed_target == 'topbar' and touch_liquid) else 0.0
+
+        if apply_top and eff_mode != 'paused':
+            allow_shader = (style != 'eco-css') and touch_liquid
+            self._draw_glass_surface(
+                cr, tx, ty, tw, th, tr,
+                tb_active, tb_press,
+                base_rgba,
+                'eco-css' if style == 'eco-css' else eff_mode,
+                allow_shader=allow_shader,
+            )
+        else:
+            rounded_rect_path(cr, tx, ty, tw, th, tr)
+            cr.set_source_rgba(0.08, 0.09, 0.11, 0.85)
+            cr.fill()
+
+        # Miniature Top Bar buttons (Activities, Clock, Quick Settings)
+        btn_specs = [
+            ('工作区', tx + 10, 62.0),
+            ('11月27日 19:50', tx + tw * 0.5 - 56, 112.0),
+            ('Wi-Fi · 96%', tx + tw - 96, 86.0),
+        ]
+        self._panel_btn_rects = []
+        shimmer = resolve_shimmer_colors(cfg)
+        s1 = shimmer['primary']
+
+        for idx, (label, bx, bw) in enumerate(btn_specs):
+            by = ty + 3.0
+            bh = th - 6.0
+            self._panel_btn_rects.append((bx, by, bw, bh))
+            is_h = (self._hover_target == 'topbar' and self._hovered_panel_btn_idx == idx and touch_liquid and apply_top)
+            if is_h and tb_active > 0.02:
+                rounded_rect_path(cr, bx, by, bw, bh, bh * 0.5)
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.18 * tb_active)
+                cr.fill_preserve()
+                cr.set_source_rgba(s1[0], s1[1], s1[2], (0.45 + 0.35 * shimmer['intensity']) * tb_active)
+                cr.set_line_width(1.1)
+                cr.stroke()
+
+            cr.set_source_rgba(0.96, 0.98, 1.0, 0.94)
+            cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD if idx == 1 else cairo.FONT_WEIGHT_NORMAL)
+            cr.set_font_size(11.0)
+            ext = cr.text_extents(label)
+            cr.move_to(bx + (bw - ext.width) * 0.5, by + bh * 0.5 + ext.height * 0.42)
+            cr.show_text(label)
+
+    def _on_draw(self, _area, cr: cairo.Context, w: int, h: int):
+        self._backdrop_surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+        self._draw_backdrop(cairo.Context(self._backdrop_surface), w, h)
+        cr.set_source_surface(self._backdrop_surface, 0, 0)
+        cr.paint()
+
+        eff = resolve_effective_power_mode(self._config, self._power_state)
+        eff_mode = eff['mode']
+        radius = float(self._config.get('corner-radius', 22))
+        tint_rgba = parse_rgba(self._config.get('tint-color', 'rgba(255,255,255,0.22)'))
+        preserve_warm = bool(self._config.get('dock-preserve-tint', True))
+        dock_rgba = (0.36, 0.40, 0.12, 0.62) if preserve_warm else tint_rgba
+
+        # 0. Interactive Miniature Top Bar
+        self._draw_top_bar(cr, w, eff_mode)
+
+        # 1. Floating Notification Banner (top right, below top bar)
+        nw, nh = min(290.0, w * 0.44), 66.0
+        nx, ny = w - nw - 18.0, 44.0
+        self._notif_rect = (nx, ny, nw, nh)
+
+        notif_active = self._hover_anim if self._hover_target == 'notif' else 0.0
+        notif_press = self._press_anim if self._pressed_target == 'notif' else 0.0
+        if self._config.get('apply-notifications', True):
+            self._draw_glass_surface(
+                cr, nx, ny, nw, nh, min(20.0, radius),
+                notif_active, notif_press,
+                (0.95, 0.96, 0.99, 0.45), eff_mode
+            )
+        else:
+            rounded_rect_path(cr, nx, ny, nw, nh, 16)
+            cr.set_source_rgba(0.18, 0.19, 0.22, 0.90)
+            cr.fill()
+
+        rounded_rect_path(cr, nx + 12, ny + 14, 38, 38, 10)
+        cr.set_source_rgba(0.24, 0.55, 0.96, 0.95)
+        cr.fill()
+        cr.set_source_rgba(0.12, 0.13, 0.16, 0.92)
+        cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+        cr.set_font_size(12.2)
+        cr.move_to(nx + 60, ny + 29)
+        cr.show_text('通知横幅 · iOS 27 液态玻璃')
+        cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+        cr.set_font_size(10.8)
+        cr.set_source_rgba(0.20, 0.22, 0.26, 0.85)
+        cr.move_to(nx + 60, ny + 47)
+        cr.show_text('悬停或点击查看流光扫掠与高光反馈')
+
+        # AppsMenu / DateMenu over the bright application window.
+        px, py, pw, ph = self._popover_rect
+        active = self._hover_anim if self._hover_target == 'popover' else 0.0
+        pressed = self._press_anim if self._pressed_target == 'popover' else 0.0
+        enabled = self._config.get('apply-panel-menus', True)
+        self._draw_glass_surface(
+            cr, px, py, pw, ph, min(radius, 20), max(active, pressed), pressed,
+            (0.94, 0.96, 1.0, 0.72), eff_mode if enabled else 'paused',
+            allow_shader=enabled, surface='popover',
+        )
+        cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+        cr.set_font_size(11)
+        cr.set_source_rgb(0.10, 0.14, 0.20)
+        cr.move_to(px + 12, py + 24)
+        cr.show_text('AppsMenu / DateMenu')
+        cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+        for idx, label in enumerate(('应用程序 · 文件', '日历 · 今日安排', '悬停 / 点击体验流光')):
+            ry = py + 38 + idx * 31
+            rounded_rect_path(cr, px + 10, ry, pw - 20, 26, 13)
+            cr.set_source_rgba(1, 1, 1, 0.48 + 0.15 * active)
+            cr.fill()
+            cr.set_source_rgb(0.12, 0.16, 0.22)
+            cr.move_to(px + 18, ry + 17)
+            cr.show_text(label)
+
+        # 2. Floating Dock Pill (bottom center)
+        icon_colors = [
+            (0.84, 0.72, 0.94, None),
+            (0.96, 0.86, 0.42, None),
+            (0.25, 0.82, 0.42, '1'),
+            (0.92, 0.30, 0.28, None),
+            (0.28, 0.58, 0.94, None),
+            (0.18, 0.56, 0.88, '7'),
+        ]
+        icon_size = 42.0
+        gap = 12.0
+        pad_x = 14.0
+        pad_y = 10.0
+        dw = len(icon_colors) * icon_size + (len(icon_colors) - 1) * gap + pad_x * 2
+        dh = icon_size + pad_y * 2
+        dx = (w - dw) * 0.5
+        dy = h - dh - 14.0
+        self._dock_rect = (dx, dy, dw, dh)
+
+        dock_active = self._hover_anim if self._hover_target == 'dock' else 0.0
+        dock_press = self._press_anim if self._pressed_target == 'dock' else 0.0
+        if self._config.get('apply-dock', True):
+            self._draw_glass_surface(
+                cr, dx, dy, dw, dh, radius,
+                dock_active, dock_press,
+                dock_rgba, eff_mode, surface='dock'
+            )
+        else:
+            rounded_rect_path(cr, dx, dy, dw, dh, 18)
+            cr.set_source_rgba(0.32, 0.36, 0.12, 0.88)
+            cr.fill()
+
+        self._icon_rects = []
+        for idx, (ir, ig, ib, badge) in enumerate(icon_colors):
+            ix = dx + pad_x + idx * (icon_size + gap)
+            iy = dy + pad_y
+            self._icon_rects.append((ix, iy, icon_size, icon_size))
+
+            is_hovered_icon = self._hover_target == 'dock' and self._hovered_icon_idx == idx
+            scale = 1.0
+            if is_hovered_icon and self._config.get('apply-dock-icons', True):
+                h_scale = float(self._config.get('hover-scale', 1.06))
+                p_scale = float(self._config.get('press-scale', 0.94))
+                scale = 1.0 + (h_scale - 1.0) * dock_active
+                if self._pressed_target == 'dock':
+                    scale *= p_scale / max(0.5, h_scale)
+
+            cx, cy = ix + icon_size * 0.5, iy + icon_size * 0.5
+            cr.save()
+            cr.translate(cx, cy)
+            cr.scale(scale, scale)
+            cr.translate(-cx, -cy)
+
+            if is_hovered_icon and self._config.get('apply-dock-icons', True):
+                rounded_rect_path(cr, ix - 4, iy - 4, icon_size + 8, icon_size + 8, 13)
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.20 * dock_active)
+                cr.fill_preserve()
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.55 * dock_active)
+                cr.set_line_width(1.1)
+                cr.stroke()
+
+            rounded_rect_path(cr, ix, iy, icon_size, icon_size, 11)
+            cr.set_source_rgba(ir, ig, ib, 0.95)
+            cr.fill()
+
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.92)
+            cr.arc(cx, iy + icon_size + 5.0, 2.0, 0, 2 * math.pi)
+            cr.fill()
+
+            if badge:
+                cr.set_source_rgba(0.93, 0.22, 0.20, 1.0)
+                cr.arc(ix + icon_size - 3, iy + 4, 7.5, 0, 2 * math.pi)
+                cr.fill()
+                cr.set_source_rgba(1, 1, 1, 1)
+                cr.set_font_size(9.5)
+                cr.move_to(ix + icon_size - 6, iy + 7.5)
+                cr.show_text(badge)
+            cr.restore()
+
+        # 3. Miniature Hover Preview Popup when hovering a Dock icon
+        if (
+            self._hover_target == 'dock'
+            and self._hovered_icon_idx >= 0
+            and self._config.get('apply-dock-preview', True)
+            and dock_active > 0.15
+        ):
+            ix, iy, iw, _ = self._icon_rects[self._hovered_icon_idx]
+            pw, ph = 134.0, 82.0
+            px = max(12.0, min(w - pw - 12.0, ix + iw * 0.5 - pw * 0.5))
+            py = dy - ph - 10.0
+            self._draw_glass_surface(
+                cr, px, py, pw, ph, min(18.0, radius),
+                dock_active, 0.0,
+                (0.95, 0.96, 0.99, 0.45), eff_mode
+            )
+            rounded_rect_path(cr, px + 10, py + 24, pw - 20, ph - 34, 8)
+            cr.set_source_rgba(0.18, 0.24, 0.34, 0.65)
+            cr.fill()
+            cr.set_source_rgba(0.12, 0.14, 0.18, 0.90)
+            cr.set_font_size(10.0)
+            cr.move_to(px + 12, py + 17)
+            cr.show_text('悬浮预览窗口')
+
+        # 4. Telemetry below the popover and above the Dock preview.
+        if eff_mode == 'paused':
+            badge_text = '● 已暂停渲染 · 原生桌面外观'
+            dot_rgba = (0.65, 0.65, 0.68, 1.0)
+        elif eff_mode == 'eco-css':
+            badge_text = '● 纯 CSS 省电玻璃 · 0 GPU 着色器'
+            dot_rgba = (0.30, 0.85, 0.55, 1.0)
+        elif eff_mode == 'adaptive':
+            badge_text = '● 智能动态折射 · 全时开启'
+            dot_rgba = (0.35, 0.72, 1.0, 1.0)
+        elif self._hover_target == 'topbar':
+            badge_text = '● 顶栏触碰激活 · 液态流光与胶囊渲染中'
+            dot_rgba = (0.30, 0.85, 1.0, 1.0)
+        elif self._hover_target is not None:
+            badge_text = '● 触碰激活 · 液态折射与流光渲染中'
+            dot_rgba = (0.30, 0.85, 1.0, 1.0)
+        else:
+            badge_text = '● 闲置休眠（静态顶栏）· 0 GPU 渲染开销'
+            dot_rgba = (0.32, 0.88, 0.52, 1.0)
+
+        rounded_rect_path(cr, 16, 202, 300, 28, 14)
+        cr.set_source_rgba(0.08, 0.10, 0.14, 0.68)
+        cr.fill_preserve()
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.20)
+        cr.set_line_width(1.0)
+        cr.stroke()
+
+        cr.set_source_rgba(*dot_rgba)
+        cr.arc(30, 216, 4.2, 0, 2 * math.pi)
+        cr.fill()
+        cr.set_source_rgba(0.95, 0.97, 1.0, 0.95)
+        cr.set_font_size(11.2)
+        cr.move_to(40, 220)
+        cr.show_text(badge_text)

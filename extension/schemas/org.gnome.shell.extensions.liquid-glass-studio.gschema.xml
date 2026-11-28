@@ -1,0 +1,297 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.liquid-glass-studio"
+      path="/org/gnome/shell/extensions/liquid-glass-studio/">
+    <!-- Master & Preset -->
+    <key type="b" name="enabled">
+      <default>true</default>
+      <summary>Enable Liquid Glass Studio</summary>
+    </key>
+    <key type="s" name="preset">
+      <default>'ios27-clear'</default>
+      <summary>Active preset identifier</summary>
+    </key>
+
+    <!-- Render & Power Policy -->
+    <key type="s" name="render-mode">
+      <default>'touch-only'</default>
+      <summary>Render mode: touch-only, adaptive, or eco-css</summary>
+    </key>
+    <key type="i" name="idle-cooldown-ms">
+      <default>260</default>
+      <range min="80" max="2000"/>
+      <summary>Cooldown before detaching active shader effects when idle</summary>
+    </key>
+    <key type="s" name="idle-dock-backdrop">
+      <default>'smart-live'</default>
+      <summary>Idle dock backdrop mode: smart-live, static-glass, css-only, or keep-dynamic</summary>
+    </key>
+    <key type="b" name="touch-upgrade-dock-refraction">
+      <default>false</default>
+      <summary>Upgrade dock Blur my Shell backdrop to live refraction on hover</summary>
+    </key>
+    <key type="b" name="popup-live-backdrop">
+      <default>true</default>
+      <summary>Refract actual underlying windows for popups (0 GPU when closed)</summary>
+    </key>
+    <key type="b" name="dock-live-backdrop-when-autohide">
+      <default>true</default>
+      <summary>Refract actual underlying windows on Dock when Dash to Dock auto-hides</summary>
+    </key>
+    <key type="b" name="battery-auto-downgrade">
+      <default>true</default>
+      <summary>Automatically downgrade render intensity on battery power</summary>
+    </key>
+    <key type="s" name="battery-target-mode">
+      <default>'touch-only'</default>
+      <summary>Maximum render mode allowed on battery: touch-only, eco-css, or paused</summary>
+    </key>
+    <key type="i" name="low-battery-threshold">
+      <default>25</default>
+      <range min="5" max="60"/>
+      <summary>Battery percentage threshold for low-battery downgrade</summary>
+    </key>
+    <key type="s" name="low-battery-mode">
+      <default>'eco-css'</default>
+      <summary>Render mode when battery is below threshold: eco-css or paused</summary>
+    </key>
+    <key type="b" name="respect-power-saver">
+      <default>true</default>
+      <summary>Automatically downgrade when system power-saver profile is active</summary>
+    </key>
+    <key type="b" name="sync-blur-my-shell">
+      <default>true</default>
+      <summary>Synchronize Liquid Glass pipelines and surface toggles with Blur my Shell</summary>
+    </key>
+    <key type="s" name="bms-backup-json">
+      <default>''</default>
+      <summary>Serialized backup of Blur my Shell settings prior to synchronization</summary>
+    </key>
+
+    <!-- Target Surfaces -->
+    <key type="b" name="apply-dock">
+      <default>true</default>
+      <summary>Apply Liquid Glass styling and shader to Dock container</summary>
+    </key>
+    <key type="b" name="apply-dock-icons">
+      <default>true</default>
+      <summary>Apply touch-to-render hover and press physics to Dock icons</summary>
+    </key>
+    <key type="b" name="apply-dock-preview">
+      <default>true</default>
+      <summary>Apply Liquid Glass styling to Dock Hover Preview popup and cards</summary>
+    </key>
+    <key type="b" name="apply-notifications">
+      <default>true</default>
+      <summary>Apply Liquid Glass styling and interaction to notification banners</summary>
+    </key>
+    <key type="b" name="apply-notification-center">
+      <default>true</default>
+      <summary>Apply Liquid Glass styling to notification center and calendar drawer</summary>
+    </key>
+    <key type="b" name="apply-quick-settings">
+      <default>true</default>
+      <summary>Apply Liquid Glass styling to Quick Settings and system popups</summary>
+    </key>
+    <key type="b" name="apply-panel-menus">
+      <default>true</default>
+      <summary>Apply Liquid Glass styling and touch interaction to all top-bar popup menus</summary>
+    </key>
+    <key type="b" name="apply-overview-glass">
+      <default>true</default>
+      <summary>Apply Liquid Glass styling to Overview search bar, app folders, and dash</summary>
+    </key>
+    <key type="b" name="apply-top-bar">
+      <default>true</default>
+      <summary>Apply Liquid Glass styling to top panel and panel buttons</summary>
+    </key>
+    <key type="s" name="top-bar-style">
+      <default>'static-glass'</default>
+      <summary>Top bar style: static-glass, floating-pill, or eco-css</summary>
+    </key>
+    <key type="b" name="top-bar-touch-liquid">
+      <default>true</default>
+      <summary>Activate liquid glass highlight and shimmer on top bar hover/click only</summary>
+    </key>
+    <key type="s" name="top-bar-tint-color">
+      <default>'rgba(24,28,36,0.22)'</default>
+      <summary>Top bar glass base tint RGBA color</summary>
+    </key>
+    <key type="d" name="top-bar-opacity">
+      <default>0.24</default>
+      <range min="0.0" max="0.85"/>
+      <summary>Top bar glass background opacity</summary>
+    </key>
+    <key type="b" name="dock-preserve-tint">
+      <default>true</default>
+      <summary>Preserve Dash to Dock user background tint while adding glass specular rim</summary>
+    </key>
+
+    <!-- Optical Material Parameters -->
+    <key type="d" name="refraction-strength">
+      <default>0.88</default>
+      <range min="0.0" max="1.0"/>
+      <summary>Lens refraction strength</summary>
+    </key>
+    <key type="i" name="blur-radius">
+      <default>4</default>
+      <range min="0" max="48"/>
+      <summary>Internal backdrop blur radius</summary>
+    </key>
+    <key type="i" name="bezel-width">
+      <default>30</default>
+      <range min="4" max="120"/>
+      <summary>Edge lens bezel width</summary>
+    </key>
+    <key type="d" name="glass-thickness">
+      <default>1.35</default>
+      <range min="0.25" max="10.0"/>
+      <summary>Optical glass thickness falloff</summary>
+    </key>
+    <key type="d" name="rim-spread">
+      <default>4.2</default>
+      <range min="1.0" max="6.5"/>
+      <summary>Edge refraction rim spread</summary>
+    </key>
+    <key type="d" name="snell-curve">
+      <default>0.52</default>
+      <range min="0.0" max="1.0"/>
+      <summary>Snell convex-squircle refraction profile blend</summary>
+    </key>
+    <key type="i" name="refraction-reach">
+      <default>14</default>
+      <range min="0" max="48"/>
+      <summary>Inward lens refraction reach past corner radius</summary>
+    </key>
+    <key type="d" name="fresnel-width">
+      <default>2.1</default>
+      <range min="0.5" max="5.0"/>
+      <summary>Fresnel rim glare thickness multiplier</summary>
+    </key>
+    <key type="d" name="dock-glass-boost">
+      <default>1.25</default>
+      <range min="0.6" max="1.8"/>
+      <summary>Refraction and specular intensity multiplier for Dock surface</summary>
+    </key>
+    <key type="d" name="rgb-fringing">
+      <default>0.14</default>
+      <range min="0.0" max="1.0"/>
+      <summary>Chromatic RGB dispersion along rim</summary>
+    </key>
+    <key type="d" name="fresnel-gloss">
+      <default>0.85</default>
+      <range min="0.0" max="1.0"/>
+      <summary>Directional Fresnel rim gloss</summary>
+    </key>
+    <key type="i" name="fresnel-angle">
+      <default>0</default>
+      <range min="-180" max="180"/>
+      <summary>Fresnel highlight light angle in degrees</summary>
+    </key>
+    <key type="d" name="specular-strength">
+      <default>0.46</default>
+      <range min="0.0" max="1.0"/>
+      <summary>Specular highlight intensity</summary>
+    </key>
+    <key type="d" name="edge-border">
+      <default>0.45</default>
+      <range min="0.0" max="1.0"/>
+      <summary>Crisp edge border contrast</summary>
+    </key>
+    <key type="d" name="edge-glow">
+      <default>0.56</default>
+      <range min="0.0" max="1.0"/>
+      <summary>Edge light bleed / glow</summary>
+    </key>
+    <key type="d" name="tint-strength">
+      <default>0.14</default>
+      <range min="0.0" max="1.0"/>
+      <summary>Glass surface tint opacity factor</summary>
+    </key>
+    <key type="s" name="tint-color">
+      <default>'rgba(255,255,255,0.22)'</default>
+      <summary>Glass surface tint RGBA color string</summary>
+    </key>
+    <key type="s" name="dark-mode-tint-color">
+      <default>'rgba(32,38,50,0.34)'</default>
+      <summary>Glass surface tint RGBA color string in dark color scheme</summary>
+    </key>
+    <key type="b" name="adaptive-theme-tint">
+      <default>true</default>
+      <summary>Automatically switch between light and dark tint colors</summary>
+    </key>
+    <key type="s" name="shimmer-style">
+      <default>'aurora'</default>
+      <summary>Edge shimmer style: none, crystal, aurora, warm-gold, prism, or custom</summary>
+    </key>
+    <key type="s" name="shimmer-primary-color">
+      <default>'rgba(116,199,255,0.95)'</default>
+      <summary>Primary shimmer highlight color</summary>
+    </key>
+    <key type="s" name="shimmer-secondary-color">
+      <default>'rgba(198,134,255,0.95)'</default>
+      <summary>Secondary shimmer highlight color</summary>
+    </key>
+    <key type="d" name="shimmer-intensity">
+      <default>0.55</default>
+      <range min="0.0" max="1.0"/>
+      <summary>Intensity of shimmer gradient and sweep</summary>
+    </key>
+    <key type="b" name="shimmer-sweep-on-touch">
+      <default>true</default>
+      <summary>Play a one-shot shimmer sweep along glass edge on hover or click</summary>
+    </key>
+    <key type="i" name="shimmer-sweep-duration-ms">
+      <default>380</default>
+      <range min="160" max="900"/>
+      <summary>Duration of one-shot shimmer sweep in milliseconds</summary>
+    </key>
+    <key type="d" name="shimmer-band-width">
+      <default>0.28</default>
+      <range min="0.08" max="0.65"/>
+      <summary>Normalized width of the touch shimmer sweep band</summary>
+    </key>
+    <key type="i" name="corner-radius">
+      <default>22</default>
+      <range min="4" max="48"/>
+      <summary>Glass container corner radius in logical pixels</summary>
+    </key>
+    <key type="d" name="frost-noise">
+      <default>0.0</default>
+      <range min="0.0" max="0.5"/>
+      <summary>Optional surface micro-frost grain (0 disables extra GPU pass)</summary>
+    </key>
+
+    <!-- Interactive Hover / Click Physics -->
+    <key type="b" name="hover-specular-follow">
+      <default>true</default>
+      <summary>Track pointer position for specular lens highlight on hover</summary>
+    </key>
+    <key type="d" name="hover-scale">
+      <default>1.06</default>
+      <range min="1.0" max="1.2"/>
+      <summary>Scale factor when hovering icons or cards</summary>
+    </key>
+    <key type="d" name="press-scale">
+      <default>0.94</default>
+      <range min="0.82" max="1.0"/>
+      <summary>Scale factor when pressing icons or cards</summary>
+    </key>
+    <key type="d" name="press-refraction-boost">
+      <default>0.35</default>
+      <range min="0.0" max="1.0"/>
+      <summary>Additional rim specular and lens compression on press</summary>
+    </key>
+    <key type="i" name="spring-duration-ms">
+      <default>190</default>
+      <range min="80" max="400"/>
+      <summary>Duration of interactive spring animation in milliseconds</summary>
+    </key>
+
+    <!-- Telemetry Snapshot -->
+    <key type="s" name="runtime-status-json">
+      <default>'{}'</default>
+      <summary>Latest event-driven runtime status JSON snapshot</summary>
+    </key>
+  </schema>
+</schemalist>
