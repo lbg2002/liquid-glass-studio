@@ -513,7 +513,7 @@ ${islandCss}
         const theme = St.ThemeContext.get_for_stage(global.stage).get_theme();
         this._unload(theme);
 
-        if (effectiveMode === 'paused')
+        if (effectiveMode === 'paused' && config.islandEnabled === false)
             return;
 
         GLib.mkdir_with_parents(this._cacheDir, 0o755);

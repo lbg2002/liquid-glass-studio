@@ -27,7 +27,7 @@ export class IslandController {
             onNext: () => this._nextTrack(),
             onPrevious: () => this._prevTrack(),
             onRaiseApp: () => this._raiseApp(),
-            onSeek: targetMs => this._seekTo(targetMs),
+            onSeek: (targetMs, busName) => this._seekTo(targetMs, busName),
             onExpandRefresh: busName => this._mpris.refreshPosition(busName),
             onCycleActivity: delta => this._cycleActivity(delta),
         });
@@ -145,39 +145,63 @@ export class IslandController {
             this._mpris.previous(this._current.busName);
     }
 
-    _seekTo(targetMs) {
-        if (this._current?.busName)
-            this._mpris.seekTo(this._current.busName, targetMs);
+    _seekTo(targetMs, busName = null) {
+        const target = busName || this._current?.busName;
+        if (target)
+            this._mpris.seekTo(target, targetMs);
     }
 
     _findMatchingWindow(act) {
         const candidates = [];
+        const skipSegments = new Set(['org', 'com', 'net', 'io', 'app', 'mediaplayer2']);
         const push = val => {
-            if (typeof val === 'string' && val.trim())
-                candidates.push(val.trim().toLowerCase().replace(/\.desktop$/, ''));
+            if (typeof val !== 'string')
+                return;
+            const norm = val.trim().toLowerCase().replace(/\.desktop$/, '');
+            if (norm.length >= 3 && !skipSegments.has(norm))
+                candidates.push(norm);
         };
         push(act.desktopEntry);
         push(act.dbusAppId);
         push(act.appId);
-        if (act.busName?.startsWith('org.mpris.MediaPlayer2.'))
-            push(act.busName.slice('org.mpris.MediaPlayer2.'.length).split('.')[0]);
+        if (act.busName?.startsWith('org.mpris.MediaPlayer2.')) {
+            const suffix = act.busName.slice('org.mpris.MediaPlayer2.'.length);
+            push(suffix);
+            const parts = suffix.split('.').filter(p => p && !/^instance\d+$/i.test(p));
+            if (parts.length > 0)
+                push(parts[parts.length - 1]);
+        }
 
-        if (candidates.length === 0)
+        const unique = [...new Set(candidates)];
+        if (unique.length === 0)
             return null;
 
-        for (const actor of global.get_window_actors()) {
+        const actors = global.get_window_actors();
+        const getFields = win => [
+            win.get_wm_class?.(),
+            win.get_wm_class_instance?.(),
+            win.get_gtk_application_id?.(),
+        ]
+            .filter(Boolean)
+            .map(s => s.toLowerCase());
+
+        // Pass 1: exact identifier match only
+        for (const actor of actors) {
             const win = actor.meta_window;
             if (!win)
                 continue;
-            const fields = [
-                win.get_wm_class?.(),
-                win.get_wm_class_instance?.(),
-                win.get_gtk_application_id?.(),
-            ]
-                .filter(Boolean)
-                .map(s => s.toLowerCase());
+            const fields = getFields(win);
+            if (unique.some(c => fields.some(f => f === c)))
+                return win;
+        }
 
-            if (candidates.some(c => fields.some(f => f === c || f.includes(c) || c.includes(f))))
+        // Pass 2: segment/dot-boundary suffix match (e.g. "sodam" <-> "org.sodahub.sodam")
+        for (const actor of actors) {
+            const win = actor.meta_window;
+            if (!win)
+                continue;
+            const fields = getFields(win);
+            if (unique.some(c => fields.some(f => f.endsWith(`.${c}`) || c.endsWith(`.${f}`))))
                 return win;
         }
         return null;

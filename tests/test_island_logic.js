@@ -72,6 +72,7 @@ assert(merged[0].canSeek === true, 'Merged entry should preserve canSeek');
 assert(merged[0].trackId === '/org/mpris/MediaPlayer2/sodam/track/1', 'Merged entry should preserve trackId');
 assert(merged[0].desktopEntry === 'sodam', 'Merged entry should preserve desktopEntry');
 assert(merged[1].id === 'dbus:quick-chat', 'Standalone D-Bus activity should appear');
+assert(merged[1].canSeek === false && merged[1].canControl === false, 'Standalone D-Bus activity must disable seek/controls');
 
 const selDefault = selectPrimaryActivity(merged, null);
 assert(selDefault.current.id === 'mpris:org.mpris.MediaPlayer2.sodam', 'Default selects top entry');

@@ -67,7 +67,7 @@ export class DbusActivityProvider {
                 if (!newOwner && name?.startsWith(':')) {
                     let removed = false;
                     for (const [appId, rec] of [...this._activities.entries()]) {
-                        if (rec.sender === name) {
+                        if (rec.sender === name && !rec.ephemeralTtl) {
                             this._cancelTtl(appId);
                             this._activities.delete(appId);
                             removed = true;
@@ -102,9 +102,12 @@ export class DbusActivityProvider {
             return false;
 
         this._cancelTtl(appId);
+        const ttlMs = Number(payload.ttlMs) || 0;
+        const hasTtl = ttlMs > 0 && ttlMs <= 600000;
         const rec = {
             appId,
             sender,
+            ephemeralTtl: hasTtl,
             mprisBusName: typeof payload.mprisBusName === 'string' ? payload.mprisBusName : '',
             title: typeof payload.title === 'string' ? payload.title.trim() : '',
             subtitle: typeof payload.subtitle === 'string' ? payload.subtitle.trim() : '',
@@ -127,8 +130,7 @@ export class DbusActivityProvider {
         };
         this._activities.set(appId, rec);
 
-        const ttlMs = Number(payload.ttlMs) || 0;
-        if (ttlMs > 0 && ttlMs <= 600000) {
+        if (hasTtl) {
             const tid = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ttlMs, () => {
                 this._ttlTimers.delete(appId);
                 if (this._activities.delete(appId))

@@ -26,10 +26,12 @@ export class IslandView {
         this._expanded = false;
         this._draggingProgress = false;
         this._scrubFrac = 0;
+        this._scrubTarget = null;
         this._lastRendered = {};
 
         this._progressTimerId = 0;
         this._stageEventId = 0;
+        this._eventTarget = null;
         this._modalGrab = null;
         this._lensEffect = null;
 
@@ -114,7 +116,7 @@ export class IslandView {
 
     _buildExpandedCard() {
         this._islandCard = new St.BoxLayout({
-            vertical: true,
+            orientation: Clutter.Orientation.VERTICAL,
             reactive: true,
             visible: false,
             style_class: 'ls-island-card',
@@ -140,7 +142,7 @@ export class IslandView {
         });
 
         const meta = new St.BoxLayout({
-            vertical: true,
+            orientation: Clutter.Orientation.VERTICAL,
             x_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
             style_class: 'ls-island-meta',
@@ -221,7 +223,7 @@ export class IslandView {
         header.add_child(openBtn);
 
         this._lyricBox = new St.BoxLayout({
-            vertical: true,
+            orientation: Clutter.Orientation.VERTICAL,
             style_class: 'ls-island-lyric-box',
             visible: false,
         });
@@ -240,7 +242,7 @@ export class IslandView {
 
         // Interactive click & drag progress scrubber
         this._progressWrap = new St.BoxLayout({
-            vertical: true,
+            orientation: Clutter.Orientation.VERTICAL,
             style_class: 'ls-island-progress-wrap',
             visible: false,
         });
@@ -275,6 +277,10 @@ export class IslandView {
             if (!this._activity || !(this._activity.durationMs > 0) || this._activity.canSeek === false)
                 return Clutter.EVENT_PROPAGATE;
             this._draggingProgress = true;
+            this._scrubTarget = {
+                busName: this._activity.busName || '',
+                trackId: this._activity.trackId || '',
+            };
             this._syncKnobVisibility();
             const [ex] = event.get_coords();
             this._updateScrubFromStageX(ex);
@@ -335,7 +341,6 @@ export class IslandView {
         this._islandCard.add_child(this._controlsBox);
 
         Main.layoutManager.addTopChrome(this._islandCard, {
-            affectsInputRegion: true,
             affectsStruts: false,
             trackFullscreen: true,
         });
@@ -366,16 +371,20 @@ export class IslandView {
     _finishScrub() {
         if (!this._draggingProgress)
             return;
+        const target = this._scrubTarget;
         this._draggingProgress = false;
+        this._scrubTarget = null;
         this._syncKnobVisibility();
-        const dur = this._activity?.durationMs || 0;
+        const act = this._activity;
+        const sameTarget = Boolean(
+            act && target && (act.busName || '') === target.busName && (act.trackId || '') === target.trackId,
+        );
+        const dur = sameTarget ? (act.durationMs || 0) : 0;
         if (dur > 0) {
             const targetMs = Math.round(dur * this._scrubFrac);
-            if (this._activity) {
-                this._activity.positionMs = targetMs;
-                this._activity.updatedAtMs = Date.now();
-            }
-            this._callbacks.onSeek?.(targetMs);
+            act.positionMs = targetMs;
+            act.updatedAtMs = Date.now();
+            this._callbacks.onSeek?.(targetMs, target.busName);
         }
     }
 
@@ -627,7 +636,9 @@ export class IslandView {
     _connectStageEvents() {
         if (this._stageEventId)
             return;
-        this._stageEventId = global.stage.connect('captured-event', (_stage, event) => {
+        const target = this._modalGrab ? this._islandCard : global.stage;
+        this._eventTarget = target;
+        this._stageEventId = target.connect('captured-event', (_actor, event) => {
             if (!this._expanded)
                 return Clutter.EVENT_PROPAGATE;
 
@@ -651,10 +662,8 @@ export class IslandView {
             }
 
             if (type === Clutter.EventType.BUTTON_PRESS || type === Clutter.EventType.TOUCH_BEGIN) {
-                const [ex, ey] = event.get_coords();
-                const [cx, cy] = this._islandCard.get_transformed_position();
-                const [cw, ch] = this._islandCard.get_transformed_size();
-                if (ex < cx || ex > cx + cw || ey < cy || ey > cy + ch) {
+                const targetActor = global.stage.get_event_actor(event);
+                if (!this._islandCard.contains(targetActor)) {
                     this.collapse(false);
                     return Clutter.EVENT_STOP;
                 }
@@ -664,6 +673,18 @@ export class IslandView {
     }
 
     render({config, effectiveMode, activity, totalCount, currentIndex, isClockRelocated}) {
+        if (this._draggingProgress && this._scrubTarget) {
+            const sameTarget = Boolean(
+                activity &&
+                (activity.busName || '') === this._scrubTarget.busName &&
+                (activity.trackId || '') === this._scrubTarget.trackId,
+            );
+            if (!sameTarget) {
+                this._draggingProgress = false;
+                this._scrubTarget = null;
+                this._syncKnobVisibility();
+            }
+        }
         this._config = config || {};
         this._effectiveMode = effectiveMode || 'touch-only';
         this._activity = activity || null;
@@ -832,10 +853,11 @@ export class IslandView {
             GLib.source_remove(this._progressTimerId);
             this._progressTimerId = 0;
         }
-        if (this._stageEventId) {
-            global.stage.disconnect(this._stageEventId);
-            this._stageEventId = 0;
+        if (this._stageEventId && this._eventTarget) {
+            this._eventTarget.disconnect(this._stageEventId);
         }
+        this._stageEventId = 0;
+        this._eventTarget = null;
         this._releaseModal();
         this._detachExpandEffects();
 

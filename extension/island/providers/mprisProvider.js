@@ -30,13 +30,13 @@ export class MprisProvider {
             (_conn, _sender, _path, _iface, _signal, params) => {
                 if (!this._running)
                     return;
-                const [name, _oldOwner, newOwner] = params.deepUnpack();
+                const [name, oldOwner, newOwner] = params.deepUnpack();
                 if (!name?.startsWith(MPRIS_PREFIX))
                     return;
+                if (oldOwner)
+                    this._removePlayer(name);
                 if (newOwner)
                     this._addPlayer(name);
-                else
-                    this._removePlayer(name);
             },
         );
 

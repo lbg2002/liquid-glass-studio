@@ -94,6 +94,7 @@ export function mergeActivities(mprisActivities = [], dbusActivities = []) {
                 updatedAtMs: Math.max(0, Number(dbusItem.updatedAtMs) || 0),
                 priority: Number.isFinite(dbusItem.priority) ? dbusItem.priority : 70,
                 canControl: false,
+                canSeek: false,
             });
         }
     }
