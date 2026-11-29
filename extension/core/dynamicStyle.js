@@ -37,7 +37,7 @@ export class DynamicStyle {
             : (dark ? 'rgba(26, 32, 44, 0.84)' : 'rgba(255, 255, 255, 0.90)');
         const cardBg = paused
             ? (dark ? 'rgba(20, 24, 34, 0.96)' : 'rgba(250, 252, 255, 0.98)')
-            : cardSurface;
+            : (dark ? 'rgba(22, 26, 36, 0.82)' : 'rgba(248, 251, 255, 0.88)');
         const fgPrimary = dark ? '#F7F9FC' : '#141923';
         const fgMuted = dark ? 'rgba(244, 247, 250, 0.66)' : 'rgba(20, 25, 35, 0.64)';
         const chipBg = dark ? 'rgba(255, 255, 255, 0.11)' : 'rgba(18, 24, 36, 0.08)';
@@ -47,8 +47,8 @@ export class DynamicStyle {
             ? '0 4px 14px rgba(0, 0, 0, 0.28)'
             : '0 4px 14px rgba(15, 23, 42, 0.12)';
         const shadowCard = dark
-            ? '0 12px 28px rgba(0, 0, 0, 0.42)'
-            : '0 10px 26px rgba(15, 23, 42, 0.18)';
+            ? '0 6px 16px rgba(0, 0, 0, 0.34)'
+            : '0 6px 16px rgba(15, 23, 42, 0.16)';
 
         return `
 .ls-island-btn {
@@ -123,18 +123,22 @@ export class DynamicStyle {
 }
 
 .ls-island-overlay {
-    width: 376px;
-    padding: 2px 4px 6px 4px;
-    spacing: 6px;
+    width: 400px;
+    padding: 0;
+    spacing: 4px;
     background-color: transparent;
 }
 
 .ls-island-scroll {
-    max-height: 360px;
+    max-height: 376px;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
 }
 
 .ls-island-stack {
-    spacing: 6px;
+    padding: 8px 16px 18px 16px;
+    spacing: 8px;
 }
 
 .ls-island-card-item {
@@ -144,7 +148,7 @@ export class DynamicStyle {
     max-height: 58px;
     padding: 8px 11px;
     spacing: 10px;
-    border-radius: 20px;
+    border-radius: 22px;
     background-color: ${cardBg};
     border-top: 1px solid ${rimHighlight};
     border-left: 1px solid ${rimSide};
@@ -316,7 +320,7 @@ export class DynamicStyle {
 }
 
 .ls-island-stack-footer {
-    padding: 2px 0 0 0;
+    padding: 0 16px 10px 16px;
 }
 
 .ls-island-clear-all-btn {

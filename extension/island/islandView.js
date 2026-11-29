@@ -23,6 +23,7 @@ const TOAST_PINNED_MS = 8000;
 const TOAST_LEAVE_MS = 1800;
 const MAX_TOAST_CARDS = 3;
 const MAX_SHADER_CARDS = 4;
+const CARD_CORNER_RADIUS = 22;
 
 export class IslandView {
     constructor(callbacks = {}) {
@@ -918,12 +919,6 @@ export class IslandView {
         } catch (_e) {
             // ignore
         }
-        try {
-            if (rec.root?.get_effect('ls-island-blur'))
-                rec.root.remove_effect_by_name('ls-island-blur');
-        } catch (_e) {
-            // ignore
-        }
     }
 
     _detachAllCardEffects() {
@@ -934,9 +929,8 @@ export class IslandView {
     _lensParamsForCard() {
         const c = this._config || {};
         const shimmer = resolveShimmerColors(c);
-        const radius = Math.min(24, Math.max(16, Number(c.cornerRadius) || 20));
         return {
-            radius,
+            radius: CARD_CORNER_RADIUS,
             specular: c.specularStrength ?? 0.42,
             fresnel: c.fresnelGloss ?? 0.80,
             angle: c.fresnelAngle ?? 0,
@@ -972,18 +966,6 @@ export class IslandView {
                 this._detachCardEffects(rec);
                 idx++;
                 continue;
-            }
-            if (!rec.root.get_effect('ls-island-blur')) {
-                try {
-                    const blur = new Shell.BlurEffect({
-                        mode: Shell.BlurMode.BACKGROUND,
-                        radius: Math.max(12, Math.min(32, (Number(this._config?.blurRadius) || 8) + 16)),
-                        brightness: 0.92,
-                    });
-                    rec.root.add_effect_with_name('ls-island-blur', blur);
-                } catch (_e) {
-                    // CSS-only fallback
-                }
             }
             if (!rec.lensEffect) {
                 try {
@@ -1108,18 +1090,18 @@ export class IslandView {
             return;
         const panelH = Math.max(28, Math.round(Main.panel?.height || 32));
         const footerReserve = this._footerRow?.visible ? 42 : 12;
-        const maxScrollH = Math.max(180, Math.min(356, monitor.height - panelH - footerReserve - 24));
+        const maxScrollH = Math.max(180, Math.min(376, monitor.height - panelH - footerReserve - 20));
         this._scrollView?.set_style(`max-height: ${maxScrollH}px;`);
 
         const [bx] = this._button.get_transformed_position();
         const [bw] = this._button.get_transformed_size();
         const pillCenterX = bw > 0 ? bx + bw / 2 : monitor.x + monitor.width / 2;
-        const overlayW = this._overlay.get_width() > 40 ? this._overlay.get_width() : 376;
+        const overlayW = this._overlay.get_width() > 40 ? this._overlay.get_width() : 400;
         const localX = Math.round(Math.max(
-            12,
-            Math.min(monitor.width - overlayW - 12, pillCenterX - monitor.x - overlayW / 2),
+            8,
+            Math.min(monitor.width - overlayW - 8, pillCenterX - monitor.x - overlayW / 2),
         ));
-        this._overlay.set_position(monitor.x + localX, monitor.y + panelH + 6);
+        this._overlay.set_position(monitor.x + localX, monitor.y + panelH);
     }
 
     _acquireModal() {
