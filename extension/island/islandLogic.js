@@ -50,6 +50,174 @@ export function normalizeAppRuleKey(raw) {
     return raw.trim().toLowerCase().replace(/\.desktop$/, '');
 }
 
+export function extractOtpCode(title, body) {
+    const text = `${title ?? ''}\n${body ?? ''}`;
+    const cue = '验证码|取件码|动态码|校验码|\\b(?:otp|code|passkey|pin|verification|login|auth)\\b';
+    const beforeCue = new RegExp(`(?:${cue})(?:\\s+is\\b|\\s*[为是])?[\\s:：=【\\[]*$`, 'iu');
+    const afterCue = new RegExp(`^[\\s】\\]]*(?:是\\s*|is\\s+)?(?:(?:your|the)\\s+)?(?:(?:verification|pickup|login|auth)\\s+)?(?:${cue})`, 'iu');
+    for (const match of text.matchAll(/[0-9]{4,8}/g)) {
+        const code = match[0];
+        if (Number(code) >= 2020 && Number(code) <= 2035 && code.length === 4)
+            continue;
+        if (/^(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/.test(code))
+            continue;
+        const before = text.slice(Math.max(0, match.index - 64), match.index);
+        const after = text.slice(match.index + code.length, match.index + code.length + 64);
+        if (/[a-z\d]$|[\p{Sc}]\s*$|\d[./,:-]$/iu.test(before) ||
+            /^[a-z\d]|^[./,:-]\d|^\s*(?:[\p{Sc}元年月日]|USD\b|CNY\b|RMB\b|EUR\b)/iu.test(after))
+            continue;
+        if (/\b(?:postal|zip|area|error|status|product|country|promo|discount|coupon|referral|tracking)\s+code(?:\s+is)?[\s:：=]*$/iu.test(before))
+            continue;
+        if (beforeCue.test(before) || afterCue.test(after))
+            return code;
+    }
+    return '';
+}
+
+export function matchesBreakthroughKeyword(title, body, keywords = []) {
+    const text = `${title ?? ''}\n${body ?? ''}`.toLowerCase();
+    return keywords.some(keyword => {
+        const normalized = typeof keyword === 'string' ? keyword.trim().toLowerCase() : '';
+        return normalized !== '' && text.includes(normalized);
+    });
+}
+
+export function groupNotificationsByApp(notifs = [], enabled = true) {
+    if (!enabled)
+        return notifs;
+    const groupKey = notif => notif.isPinned || notif.pinned || notif.isOtp || notif.otpCode || notif.isKeywordBreakthrough
+        ? ''
+        : normalizeAppRuleKey(notif.desktopEntry) || normalizeAppRuleKey(notif.appId) || normalizeAppRuleKey(notif.sourceLabel);
+    const result = [];
+    for (let start = 0; start < notifs.length;) {
+        const key = groupKey(notifs[start]);
+        let end = start + 1;
+        while (key && end < notifs.length && groupKey(notifs[end]) === key)
+            end++;
+        const group = notifs.slice(start, end);
+        const lead = group.reduce((newest, notif) =>
+            (notif.updatedAtMs ?? 0) >= (newest.updatedAtMs ?? 0) ? notif : newest);
+        result.push(group.length === 1 ? lead : {
+            ...lead,
+            groupCount: group.length,
+            groupedIds: group.map(notif => notif.notifId ?? notif.id),
+            title: `${lead.title ?? ''} (共${group.length}条)`,
+        });
+        start = end;
+    }
+    return result;
+}
+
+const CALC_UNITS = {B: 1, KB: 1e3, MB: 1e6, GB: 1e9, TB: 1e12,
+    KIB: 1024, MIB: 1024 ** 2, GIB: 1024 ** 3, TIB: 1024 ** 4};
+const CALC_NUMBER = /^(?:\d+(?:\.\d*)?|\.\d+)/;
+
+function parseArithmetic(text) {
+    let offset = 0;
+    const take = token => {
+        while (/\s/.test(text[offset] ?? ''))
+            offset++;
+        if (!text.startsWith(token, offset))
+            return false;
+        offset += token.length;
+        return true;
+    };
+    const unary = () => {
+        if (take('+'))
+            return unary();
+        if (take('-'))
+            return -unary();
+        let value;
+        if (take('(')) {
+            value = sum();
+            if (!take(')'))
+                throw new Error('Missing closing parenthesis');
+        } else {
+            const number = CALC_NUMBER.exec(text.slice(offset));
+            if (!number)
+                throw new Error('Expected a number');
+            offset += number[0].length;
+            value = Number(number[0]);
+        }
+        return take('**') ? value ** unary() : value;
+    };
+    const product = () => {
+        let value = unary();
+        while (true) {
+            if (take('*'))
+                value *= unary();
+            else if (take('/'))
+                value /= unary();
+            else if (take('%'))
+                value %= unary();
+            else
+                return value;
+            if (!Number.isFinite(value))
+                throw new Error('Non-finite result');
+        }
+    };
+    const sum = () => {
+        let value = product();
+        while (true) {
+            if (take('+'))
+                value += product();
+            else if (take('-'))
+                value -= product();
+            else
+                return value;
+        }
+    };
+    const value = sum();
+    return offset === text.length ? value : NaN;
+}
+
+export function evaluateQuickCalc(expr) {
+    const text = typeof expr === 'string' ? expr.trim() : '';
+    const failure = {ok: false, result: ''};
+    if (!text || text.length > 512)
+        return failure;
+    const success = result => ({ok: true, result: String(result)});
+    try {
+        const units = /^(\d+(?:\.\d+)?|\.\d+)\s*(b|[kmgt]i?b)\s+(?:to|in)\s+(b|[kmgt]i?b)$/i;
+        const conversion = units.exec(text);
+        if (conversion) {
+            const [, amount, from, to] = conversion;
+            const value = Number(amount) * CALC_UNITS[from.toUpperCase()] / CALC_UNITS[to.toUpperCase()];
+            return Number.isFinite(value) ? success(`${Number(value.toPrecision(15))} ${to}`) : failure;
+        }
+        if (/^-?\d{10,}$/.test(text)) {
+            const millis = text.replace(/^-/, '').length === 13;
+            return success(new Date(Number(text) * (millis ? 1 : 1000)).toISOString());
+        }
+        const iso = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?)?$/.exec(text);
+        if (iso) {
+            const [, year, month, day] = iso;
+            const dateOnly = `${year}-${month}-${day}`;
+            if (!new Date(`${dateOnly}T00:00:00Z`).toISOString().startsWith(dateOnly))
+                return failure;
+            const milliseconds = Date.parse(text.replace(' ', 'T'));
+            return Number.isFinite(milliseconds) ? success(milliseconds / 1000) : failure;
+        }
+        const value = parseArithmetic(text);
+        return Number.isFinite(value) ? success(value) : failure;
+    } catch (_error) {
+        return failure;
+    }
+}
+
+export function resolveAutomationOverrides(config = {}, ctx = {}) {
+    const enabled = config.islandEnableAutomation !== false;
+    const fullscreen = enabled && Boolean(ctx.hasFullscreenWindow);
+    const width = config.islandCompactMaxWidth || 280;
+    return {
+        suppressNonCriticalToast: fullscreen,
+        compactMaxWidth: enabled && ctx.monitorWidth >= 2560
+            ? Math.min(480, Math.max(width, Math.round(width * 1.2)))
+            : width,
+        effectiveRefraction: config.islandGlassRefraction !== false && !fullscreen && !(enabled && ctx.onBattery),
+    };
+}
+
 export function classifyNotificationApp(candidates = [], pinnedApps = [], mutedApps = []) {
     const tokens = new Set();
     for (const c of candidates) {
@@ -252,7 +420,7 @@ function matchMprisTarget(dbusItem, mprisList) {
     return null;
 }
 
-export function mergeActivities(mprisActivities = [], dbusActivities = [], notifActivities = []) {
+export function mergeActivities(mprisActivities = [], dbusActivities = [], notifActivities = [], extraActivities = []) {
     const mprisList = mprisActivities.map(item => ({...item}));
     const standalone = [];
 
@@ -322,6 +490,11 @@ export function mergeActivities(mprisActivities = [], dbusActivities = [], notif
                 actions: Array.isArray(dbusItem.actions) ? dbusItem.actions : [],
                 updatedAtMs: Math.max(0, Number(dbusItem.updatedAtMs) || 0),
                 priority: Number.isFinite(dbusItem.priority) ? dbusItem.priority : 70,
+                countdownEndMs: Number(dbusItem.countdownEndMs) || 0,
+                replyPlaceholder: typeof dbusItem.replyPlaceholder === 'string' ? dbusItem.replyPlaceholder : '',
+                category: typeof dbusItem.category === 'string' ? dbusItem.category : '',
+                windowHint: typeof dbusItem.windowHint === 'string' ? dbusItem.windowHint : '',
+                supportsReply: Boolean(dbusItem.replyPlaceholder),
                 canControl: false,
                 canSeek: false,
                 canDismiss: true,
@@ -330,7 +503,8 @@ export function mergeActivities(mprisActivities = [], dbusActivities = [], notif
     }
 
     const notifs = (notifActivities || []).map(item => ({...item}));
-    const combined = [...mprisList, ...standalone, ...notifs]
+    const extras = (extraActivities || []).map(item => ({...item}));
+    const combined = [...mprisList, ...standalone, ...extras, ...notifs]
         .filter(item => item.title || item.lyric || item.body);
 
     const scoreOf = item => {

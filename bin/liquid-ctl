@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+import argparse
+import ast
+import http.server
+import io
+import json
+import math
+import os
+from pathlib import Path
+import re
+import secrets
+import shlex
+import shutil
+import socket
+import stat
+import subprocess
+import sys
+import time
+from urllib.parse import quote
+
+
+ISLAND_BUS = 'io.github.lbg2002.LiquidShell'
+ISLAND_PATH = '/io/github/lbg2002/LiquidShell/Island'
+ISLAND_INTERFACE = f'{ISLAND_BUS}.Island'
+STATUS_BUS = 'io.github.lbg2002.LiquidGlassStudio'
+STATUS_PATH = '/io/github/lbg2002/LiquidGlassStudio'
+DEFAULT_TTL = 12
+MAX_TTL = 600
+HOOK_START = '# >>> liquid-ctl shell-hook >>>'
+HOOK_END = '# <<< liquid-ctl shell-hook <<<'
+HOOK_BLOCK = re.compile(rf'^{re.escape(HOOK_START)}\r?\n.*?^{re.escape(HOOK_END)}(?:\r?\n|$)', re.M | re.S)
+
+
+def bounded_float(low, high):
+    def parse(value):
+        try:
+            number = float(value)
+        except ValueError:
+            number = math.nan
+        if not low <= number <= high:
+            raise argparse.ArgumentTypeError(f'expected a number between {low} and {high}')
+        return number
+    return parse
+
+
+def accent(value):
+    if not re.fullmatch(r'#[0-9a-fA-F]{6}', value):
+        raise argparse.ArgumentTypeError('expected #RRGGBB')
+    return value
+
+
+def port_number(value):
+    try:
+        port = int(value)
+    except ValueError:
+        port = -1
+    if not 0 <= port <= 65535:
+        raise argparse.ArgumentTypeError('expected a port between 0 and 65535')
+    return port
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(description='Send activities to Liquid Glass Studio.')
+    commands = parser.add_subparsers(dest='command', required=True)
+    seconds = bounded_float(0.001, MAX_TTL)
+
+    push = commands.add_parser('push', help='publish an activity')
+    push.add_argument('app_id')
+    push.add_argument('--title', required=True)
+    push.add_argument('--subtitle')
+    push.add_argument('--body')
+    push.add_argument('--kind', choices=('status', 'progress', 'timer', 'alert'), default='status')
+    push.add_argument('--ttl', type=seconds, default=DEFAULT_TTL)
+    push.add_argument('--accent', type=accent)
+    push.add_argument('--progress', type=bounded_float(0, 1))
+    push.add_argument('--icon')
+
+    progress = commands.add_parser('progress', help='publish progress between 0 and 1')
+    progress.add_argument('app_id')
+    progress.add_argument('title')
+    progress.add_argument('progress', type=bounded_float(0, 1))
+    progress.add_argument('--subtitle')
+    progress.add_argument('--ttl', type=seconds, default=DEFAULT_TTL)
+
+    timer = commands.add_parser('timer', help='publish a countdown (up to 600 seconds)')
+    timer.add_argument('app_id')
+    timer.add_argument('title')
+    timer.add_argument('seconds', type=seconds)
+
+    commands.add_parser('clear', help='clear an activity').add_argument('app_id')
+    commands.add_parser('status', help='print extension runtime status')
+    share = commands.add_parser('share', help='serve one file temporarily over unencrypted LAN HTTP')
+    share.add_argument('filepath', type=Path)
+    share.add_argument('--port', type=port_number, default=0)
+    share.add_argument('--timeout', type=bounded_float(0.001, 86400), default=120)
+    commands.add_parser('hook-install', help='install the shell hook in existing startup files')
+    commands.add_parser('hook-uninstall', help='remove the managed shell hook')
+    return parser
+
+
+def build_payload(args, now_ms=None):
+    if args.command == 'timer':
+        duration_ms = math.ceil(args.seconds * 1000)
+        now_ms = time.time_ns() // 1_000_000 if now_ms is None else now_ms
+        return {'kind': 'timer', 'title': args.title, 'ttlMs': duration_ms,
+                'durationMs': duration_ms, 'countdownEndMs': now_ms + duration_ms}
+    payload = {'kind': 'progress' if args.command == 'progress' else args.kind,
+               'title': args.title, 'ttlMs': math.ceil(args.ttl * 1000)}
+    for option, key in (('subtitle', 'subtitle'), ('body', 'body'), ('progress', 'progress'),
+                        ('accent', 'accentHex'), ('icon', 'iconName')):
+        value = getattr(args, option, None)
+        if value is not None:
+            payload[key] = value
+    return payload
+
+
+def dbus_call(bus, path, interface, method, *args):
+    request = ['gdbus', 'call', '--session', '--timeout', '3', '--dest', bus,
+               '--object-path', path, '--method', f'{interface}.{method}', '--']
+    request.extend(json.dumps(arg, ensure_ascii=False) for arg in args)
+    response = subprocess.run(request, capture_output=True, text=True, timeout=5, check=True).stdout.strip()
+    if response in ('(true,)', '(false,)'):
+        return response == '(true,)'
+    result, = ast.literal_eval(response)
+    return result
+
+
+def update_hooks(install, home=None):
+    home = Path.home() if home is None else Path(home)
+    hook = Path(__file__).resolve().parent.parent / 'scripts' / 'shell-hook.sh'
+    path = shlex.quote(str(hook))
+    block = f'{HOOK_START}\nif [ -r {path} ]; then . {path}; fi\n{HOOK_END}\n'
+    for name in ('.bashrc', '.zshrc'):
+        rc = home / name
+        if not rc.is_file():
+            continue
+        original = rc.read_bytes().decode('utf-8', errors='surrogateescape')
+        updated = HOOK_BLOCK.sub('', original)
+        if install:
+            newline = '\r\n' if '\r\n' in original else '\n'
+            if updated and not updated.endswith('\n'):
+                updated += newline
+            updated += block.replace('\n', newline)
+        if updated != original:
+            rc.write_bytes(updated.encode('utf-8', errors='surrogateescape'))
+
+
+def lan_ip():
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.connect(('192.0.2.1', 9))
+        address = probe.getsockname()[0]
+    if address.startswith('127.') or address == '0.0.0.0':
+        raise OSError('no non-loopback IPv4 interface found')
+    return address
+
+
+def share_file(path, port, timeout):
+    if not path.is_file():
+        raise OSError(f'not a regular file: {path}')
+    filename = quote(path.name, safe='')
+    route = f'/{secrets.token_urlsafe(18)}/{filename}'
+    downloaded = False
+
+    class DeadlineReader(io.RawIOBase):
+        def __init__(self, connection):
+            super().__init__()
+            self.connection = connection
+
+        def readable(self):
+            return True
+
+        def readinto(self, buffer):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError('share expired')
+            self.connection.settimeout(min(5, remaining))
+            return self.connection.recv_into(buffer)
+
+    class SingleFileHandler(http.server.BaseHTTPRequestHandler):
+        def setup(self):
+            super().setup()
+            self.rfile.close()
+            self.rfile = io.BufferedReader(DeadlineReader(self.connection))
+
+        def do_GET(self):
+            self.send_file(include_body=True)
+
+        def do_HEAD(self):
+            self.send_file(include_body=False)
+
+        def send_file(self, include_body):
+            nonlocal downloaded
+            if self.path != route or time.monotonic() >= deadline:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/octet-stream')
+            self.send_header('Content-Disposition', f"attachment; filename*=UTF-8''{filename}")
+            self.send_header('Content-Length', str(size))
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            if not include_body:
+                return
+            file.seek(0)
+            remaining = size
+            while remaining:
+                available = deadline - time.monotonic()
+                if available <= 0:
+                    return
+                self.connection.settimeout(min(5, available))
+                chunk = file.read(min(remaining, 64 * 1024))
+                if not chunk:
+                    return
+                self.wfile.write(chunk)
+                remaining -= len(chunk)
+            downloaded = True
+
+        def log_message(self, _format, *_args):
+            pass
+
+    with open(path, 'rb', opener=lambda name, flags: os.open(name, flags | os.O_NONBLOCK)) as file:
+        info = os.fstat(file.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError(f'not a regular file: {path}')
+        size = info.st_size
+        with http.server.HTTPServer((lan_ip(), port), SingleFileHandler) as server:
+            deadline = time.monotonic() + timeout
+            url = f'http://{server.server_address[0]}:{server.server_port}{route}'
+            print(url, flush=True)
+            if shutil.which('qrencode'):
+                try:
+                    subprocess.run(['qrencode', '-t', 'ASCII', url], stderr=subprocess.DEVNULL,
+                                   timeout=min(2, timeout), check=False)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+            while not downloaded:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                server.timeout = remaining
+                server.handle_request()
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    try:
+        if args.command in ('push', 'progress', 'timer'):
+            payload = json.dumps(build_payload(args), ensure_ascii=False)
+            if not dbus_call(ISLAND_BUS, ISLAND_PATH, ISLAND_INTERFACE, 'UpsertActivity', args.app_id, payload):
+                raise ValueError('the extension rejected the activity')
+        elif args.command == 'clear':
+            if not dbus_call(ISLAND_BUS, ISLAND_PATH, ISLAND_INTERFACE, 'ClearActivity', args.app_id):
+                raise ValueError('no activity with that app ID')
+        elif args.command == 'status':
+            status = dbus_call(STATUS_BUS, STATUS_PATH, STATUS_BUS, 'GetRuntimeStatus')
+            print(json.dumps(json.loads(status), indent=2, ensure_ascii=False))
+        elif args.command == 'share':
+            share_file(args.filepath, args.port, args.timeout)
+        else:
+            update_hooks(args.command == 'hook-install')
+    except subprocess.CalledProcessError as error:
+        print(f'liquid-ctl: {error.stderr.strip() or error}', file=sys.stderr)
+        return 1
+    except (OSError, SyntaxError, ValueError, subprocess.TimeoutExpired) as error:
+        print(f'liquid-ctl: {error}', file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

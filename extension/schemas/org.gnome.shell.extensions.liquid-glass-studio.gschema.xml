@@ -343,6 +343,39 @@
       <summary>Application IDs or names whose notifications are hidden from Dynamic Island</summary>
     </key>
 
+    <key type="b" name="island-enable-osd"><default>true</default></key>
+    <key type="b" name="island-enable-bluetooth"><default>true</default></key>
+    <key type="b" name="island-enable-audio-mixer"><default>true</default></key>
+    <key type="b" name="island-enable-power-events"><default>true</default></key>
+    <key type="b" name="island-enable-usb-mount"><default>true</default></key>
+    <key type="b" name="island-enable-network"><default>false</default></key>
+    <key type="b" name="island-enable-privacy"><default>true</default></key>
+    <key type="b" name="island-enable-downloads"><default>true</default></key>
+    <key type="b" name="island-enable-drop-shelf"><default>true</default></key>
+    <key type="b" name="island-enable-screenshot-card"><default>true</default></key>
+    <key type="b" name="island-enable-lan-share"><default>false</default></key>
+    <key type="b" name="island-notif-otp-copy"><default>true</default></key>
+    <key type="b" name="island-notif-group-by-app"><default>true</default></key>
+    <key type="b" name="island-notif-snooze"><default>true</default></key>
+    <key type="b" name="island-notif-history"><default>true</default></key>
+    <key type="as" name="island-notif-keywords"><default>['紧急', '取件码', '验证码', '@所有人']</default></key>
+    <key type="b" name="island-notif-focus-auto"><default>true</default></key>
+    <key type="b" name="island-notif-quick-reply"><default>true</default></key>
+    <key type="b" name="island-enable-quick-tools"><default>true</default></key>
+    <key type="b" name="island-enable-calendar"><default>false</default></key>
+    <key type="b" name="island-enable-weather"><default>false</default></key>
+    <key type="s" name="island-pill-wheel-action"><default>'volume'</default></key>
+    <key type="s" name="panel-double-click-action"><default>'none'</default></key>
+    <key type="b" name="top-bar-smart-adaptive"><default>true</default></key>
+    <key type="b" name="apply-system-osds"><default>true</default></key>
+    <key type="b" name="apply-focus-border"><default>false</default></key>
+    <key type="b" name="wallpaper-adaptive-tint"><default>false</default></key>
+    <key type="b" name="auto-day-night-preset"><default>false</default></key>
+    <key type="b" name="reduce-motion"><default>false</default></key>
+    <key type="b" name="island-enable-gsconnect"><default>true</default></key>
+    <key type="b" name="island-enable-sysmon"><default>false</default></key>
+    <key type="b" name="island-enable-automation"><default>true</default></key>
+
     <!-- Telemetry Snapshot -->
     <key type="s" name="runtime-status-json">
       <default>'{}'</default>

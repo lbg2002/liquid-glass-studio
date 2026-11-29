@@ -6,6 +6,7 @@ import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
+import * as DND from 'resource:///org/gnome/shell/ui/dnd.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import { LiquidLensOverlayEffect } from '../effects/liquidLensEffect.js';
@@ -16,8 +17,10 @@ import {
     pushToastId,
     selectToastActivities,
 } from './islandLogic.js';
+import { IslandToolsPanel } from './islandToolsPanel.js';
 
 const PROGRESS_MS = 1000;
+const OSD_HIDE_MS = 1300;
 const TOAST_NORMAL_MS = 5000;
 const TOAST_PINNED_MS = 8000;
 const TOAST_LEAVE_MS = 1800;
@@ -39,6 +42,9 @@ export class IslandView {
         this._mode = 'closed';
         this._toastIds = [];
         this._pendingPillUpdate = null;
+        this._replyTarget = null;
+        this._lastWheelMs = 0;
+        this._privacyState = {micActive: false, cameraActive: false, screenShareActive: false};
 
         this._draggingCard = null; // { id, busName, trackId, cardRec, button, sequence, frac }
         this._lastRendered = {};
@@ -57,6 +63,7 @@ export class IslandView {
 
         this._progressTimerId = 0;
         this._toastTimerId = 0;
+        this._osdTimerId = 0;
         this._stageEventId = 0;
         this._eventTarget = null;
         this._modalGrab = null;
@@ -65,6 +72,7 @@ export class IslandView {
 
         this._buildCompactPill();
         this._buildOverlay();
+        this._buildOsdOverlay();
         this._connectShellLifecycle();
     }
 
@@ -145,6 +153,12 @@ export class IslandView {
             visible: false,
         });
 
+        this._privacyDot = new St.Widget({
+            style_class: 'ls-island-privacy-dot',
+            y_align: Clutter.ActorAlign.CENTER,
+            visible: false,
+        });
+
         this._statusDot = new St.Widget({
             style_class: 'ls-island-status-dot',
             y_align: Clutter.ActorAlign.CENTER,
@@ -153,6 +167,7 @@ export class IslandView {
         this._pillRoot.add_child(this._smCoverWrap);
         this._pillRoot.add_child(this._pillLabel);
         this._pillRoot.add_child(this._unreadBadge);
+        this._pillRoot.add_child(this._privacyDot);
         this._pillRoot.add_child(this._statusDot);
 
         this._button = new St.Button({
@@ -176,6 +191,51 @@ export class IslandView {
             }
             this.toggleExpanded();
         });
+
+        this._button.connect('scroll-event', (_actor, event) => {
+            if ((this._config?.islandPillWheelAction || 'volume') === 'none')
+                return Clutter.EVENT_PROPAGATE;
+            const now = Date.now();
+            if (now - this._lastWheelMs < 85)
+                return Clutter.EVENT_STOP;
+            const dir = event.get_scroll_direction();
+            let delta = 0;
+            if (dir === Clutter.ScrollDirection.UP)
+                delta = 1;
+            else if (dir === Clutter.ScrollDirection.DOWN)
+                delta = -1;
+            else if (dir === Clutter.ScrollDirection.SMOOTH) {
+                const [, dy] = event.get_scroll_delta();
+                if (Math.abs(dy) >= 0.25)
+                    delta = dy < 0 ? 1 : -1;
+            }
+            if (delta !== 0) {
+                this._lastWheelMs = now;
+                this._callbacks.onPillWheel?.(delta);
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+
+        const dropDelegate = {
+            handleDragOver: (_source, actor) => {
+                if (this._config?.islandEnableDropShelf === false)
+                    return DND.DragMotionResult.CONTINUE;
+                const uris = this._extractUrisFromDrag(actor);
+                return uris.length > 0 ? DND.DragMotionResult.COPY_DROP : DND.DragMotionResult.CONTINUE;
+            },
+            acceptDrop: (_source, actor) => {
+                if (this._config?.islandEnableDropShelf === false)
+                    return false;
+                const uris = this._extractUrisFromDrag(actor);
+                if (uris.length > 0) {
+                    this._callbacks.onDropUris?.(uris);
+                    return true;
+                }
+                return false;
+            },
+        };
+        this._button._delegate = dropDelegate;
 
         // Apply any held pill updates once the user finishes pressing the pill so
         // dynamic text/badge/icon swaps never move pill edges under the pointer mid-click.
@@ -262,13 +322,140 @@ export class IslandView {
         });
         this._footerRow.add_child(this._clearAllBtn);
 
+        // Inline Quick Reply row (toggled by card reply button)
+        this._replyRow = new St.BoxLayout({
+            style_class: 'ls-island-reply-row',
+            y_align: Clutter.ActorAlign.CENTER,
+            visible: false,
+        });
+        this._replyEntry = new St.Entry({
+            style_class: 'ls-island-reply-entry',
+            hint_text: '输入回复内容，回车发送…',
+            can_focus: true,
+            x_expand: true,
+        });
+        const sendReply = () => {
+            const text = this._replyEntry.get_text().trim();
+            const target = this._replyTarget;
+            if (!text || !target)
+                return;
+            this._callbacks.onSubmitReply?.(target, text);
+            this._replyEntry.set_text('');
+            this._replyTarget = null;
+            this._replyRow.visible = false;
+        };
+        this._replyEntry.clutter_text.connect('activate', sendReply);
+        const replySendBtn = new St.Button({
+            label: '发送',
+            style_class: 'ls-island-reply-send',
+            reactive: true,
+            can_focus: true,
+        });
+        replySendBtn.connect('clicked', sendReply);
+        this._replySendBtn = replySendBtn;
+        this._replyRow.add_child(this._replyEntry);
+        this._replyRow.add_child(replySendBtn);
+
+        this._tools = new IslandToolsPanel(this._callbacks.toolHandlers || {}, {
+            onCollapseRequest: () => this.collapse(false),
+            onLayoutChanged: () => this._positionOverlay(),
+        });
+
         this._overlay.add_child(this._scrollView);
         this._overlay.add_child(this._footerRow);
+        this._overlay.add_child(this._replyRow);
+        this._overlay.add_child(this._tools.panelActor);
+        this._overlay.add_child(this._tools.stripActor);
+        if (this._button?._delegate)
+            this._overlay._delegate = this._button._delegate;
 
         Main.layoutManager.addTopChrome(this._overlay, {
             affectsStruts: false,
             trackFullscreen: true,
         });
+    }
+
+    _buildOsdOverlay() {
+        this._osdOverlay = new St.BoxLayout({
+            style_class: 'ls-island-osd-card',
+            y_align: Clutter.ActorAlign.CENTER,
+            reactive: false,
+            visible: false,
+        });
+        this._osdIcon = new St.Icon({
+            icon_name: 'audio-volume-high-symbolic',
+            icon_size: 16,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        const center = new St.BoxLayout({
+            orientation: Clutter.Orientation.VERTICAL,
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        const top = new St.BoxLayout({y_align: Clutter.ActorAlign.CENTER});
+        this._osdLabel = new St.Label({
+            text: '',
+            style_class: 'ls-island-osd-label',
+            x_expand: true,
+        });
+        this._osdLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        this._osdVal = new St.Label({
+            text: '',
+            style_class: 'ls-island-osd-val',
+        });
+        top.add_child(this._osdLabel);
+        top.add_child(this._osdVal);
+
+        this._osdTrack = new St.Widget({
+            style_class: 'ls-island-osd-bar-bg',
+            x_expand: true,
+        });
+        this._osdFill = new St.Widget({
+            style_class: 'ls-island-osd-bar-fg',
+        });
+        this._osdTrack.add_child(this._osdFill);
+
+        center.add_child(top);
+        center.add_child(this._osdTrack);
+        this._osdOverlay.add_child(this._osdIcon);
+        this._osdOverlay.add_child(center);
+
+        Main.layoutManager.addTopChrome(this._osdOverlay, {
+            affectsStruts: false,
+            trackFullscreen: true,
+        });
+    }
+
+    _extractUrisFromDrag(actor) {
+        const out = [];
+        const candidates = [actor?._delegate?.uri, actor?.uri, ...(actor?._delegate?.uris || [])];
+        for (const c of candidates) {
+            if (typeof c === 'string' && (c.startsWith('file:') || c.startsWith('/')))
+                out.push(c);
+        }
+        return out;
+    }
+
+    setPrivacyState(state) {
+        this._privacyState = state || {micActive: false, cameraActive: false, screenShareActive: false};
+        if (this._button?.pressed)
+            return;
+        this._syncPrivacyDot();
+    }
+
+    _syncPrivacyDot() {
+        if (!this._privacyDot)
+            return;
+        const {micActive, cameraActive, screenShareActive} = this._privacyState;
+        const want = Boolean(
+            this._config?.islandEnablePrivacy !== false &&
+            (micActive || cameraActive || screenShareActive),
+        );
+        this._privacyDot.visible = want;
+        if (!want)
+            return;
+        const color = (micActive || screenShareActive) ? '#FF9F0A' : '#30D158';
+        this._privacyDot.set_style(`background-color: ${color};`);
     }
 
     _place(position, isClockRelocated) {
@@ -587,6 +774,20 @@ export class IslandView {
             if (rec.activity?.kind === 'notification')
                 activateCard();
         });
+        root.connect('button-press-event', (_actor, event) => {
+            const target = rec.activity;
+            if (!target || target.kind !== 'notification')
+                return Clutter.EVENT_PROPAGATE;
+            if (event.get_button() === Clutter.BUTTON_SECONDARY) {
+                const shift = (event.get_state() & Clutter.ModifierType.SHIFT_MASK) !== 0;
+                if (shift)
+                    this._callbacks.onQuickMuteApp?.(target);
+                else
+                    this._callbacks.onQuickPinApp?.(target);
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
 
         progressHit.connect('notify::width', () => this._updateCardProgress(rec));
         progressHit.connect('notify::hover', () => this._syncCardKnob(rec));
@@ -653,7 +854,9 @@ export class IslandView {
             rec.titleLabel.clutter_text.set_text(titleText);
         }
 
-        const tagText = act.sourceLabel || '';
+        const tagText = act.groupCount > 1
+            ? `${act.sourceLabel || '通知'} (${act.groupCount})`
+            : (act.sourceLabel || '');
         if (last.tag !== tagText) {
             last.tag = tagText;
             rec.tagLabel.visible = Boolean(tagText);
@@ -700,11 +903,17 @@ export class IslandView {
         }
         const actions = act.kind === 'notification'
             ? (act.notifActions || []).slice(0, 1)
-            : (act.actions || []).slice(0, 2);
+            : (act.actions || []).slice(0, 3);
+        const otpCode = act.otpCode && this._config?.islandNotifOtpCopy !== false ? String(act.otpCode) : '';
+        const showSnooze = act.kind === 'notification' && this._config?.islandNotifSnooze !== false;
+        const showReply = Boolean(act.supportsReply && this._config?.islandNotifQuickReply !== false);
         const canDismiss = act.kind === 'notification' || Boolean(act.canDismiss);
         const sig = JSON.stringify({
             kind: act.kind,
             id: act.id,
+            otpCode,
+            showSnooze,
+            showReply,
             actions: actions.map(a => `${a.id}:${a.label}`),
             canDismiss,
         });
@@ -714,6 +923,71 @@ export class IslandView {
 
         rec.actionsBox.destroy_all_children();
         let count = 0;
+
+        if (otpCode) {
+            const otpBtn = new St.Button({
+                label: `复制 ${otpCode}`,
+                style_class: 'ls-island-otp-btn',
+                reactive: true,
+                can_focus: true,
+            });
+            otpBtn.connect('clicked', () => {
+                this._callbacks.onCopyOtp?.(otpCode);
+                if (this._mode === 'toast') {
+                    this._toastIds = this._toastIds.filter(tid => tid !== act.id);
+                    this.collapse(false);
+                }
+            });
+            rec.actionsBox.add_child(otpBtn);
+            count++;
+        }
+
+        if (showReply) {
+            const replyBtn = new St.Button({
+                style_class: 'ls-island-mini-snooze',
+                child: new St.Icon({icon_name: 'mail-reply-sender-symbolic', icon_size: 12}),
+                reactive: true,
+                can_focus: true,
+            });
+            replyBtn.connect('clicked', () => {
+                const target = rec.activity;
+                if (!target)
+                    return;
+                if (this._replyTarget?.id === target.id && this._replyRow.visible) {
+                    this._replyTarget = null;
+                    this._replyEntry.set_text('');
+                    this._replyRow.visible = false;
+                } else {
+                    if (this._replyTarget?.id !== target.id)
+                        this._replyEntry.set_text('');
+                    this._replyTarget = target;
+                    this._replyEntry.set_hint_text(target.replyPlaceholder || '输入回复内容，回车发送…');
+                    this._replyRow.visible = true;
+                    this._replyEntry.grab_key_focus?.();
+                }
+                this._positionOverlay();
+            });
+            rec.actionsBox.add_child(replyBtn);
+            count++;
+        }
+
+        if (showSnooze) {
+            const snoozeBtn = new St.Button({
+                style_class: 'ls-island-mini-snooze',
+                child: new St.Icon({icon_name: 'alarm-symbolic', icon_size: 12}),
+                reactive: true,
+                can_focus: true,
+            });
+            snoozeBtn.connect('clicked', () => {
+                const target = rec.activity;
+                if (!target)
+                    return;
+                this._toastIds = this._toastIds.filter(tid => tid !== target.id);
+                this._callbacks.onSnoozeNotification?.(target.notifId || target.id, 15);
+            });
+            rec.actionsBox.add_child(snoozeBtn);
+            count++;
+        }
 
         for (const item of actions) {
             const btn = new St.Button({
@@ -731,8 +1005,7 @@ export class IslandView {
                     this._toastIds = this._toastIds.filter(tid => tid !== target.id);
                     this.collapse(false);
                 } else {
-                    const actionAppId = target.dbusAppId || target.appId;
-                    this._callbacks.onInvokeDbusAction?.(actionAppId, item.id);
+                    this._callbacks.onInvokeDbusAction?.(target, item.id);
                 }
             });
             rec.actionsBox.add_child(btn);
@@ -803,6 +1076,16 @@ export class IslandView {
                 rec.progressHit.visible = false;
             if (rec?.timeLabel)
                 rec.timeLabel.visible = false;
+            return;
+        }
+        const countdownEnd = act.countdownEndMs || 0;
+        if (countdownEnd > Date.now()) {
+            const rem = Math.max(0, countdownEnd - Date.now());
+            const total = act.durationMs > 0 ? act.durationMs : Math.max(1000, rem);
+            const frac = Math.max(0, Math.min(1, 1 - rem / total));
+            rec.progressHit.visible = true;
+            this._applyCardProgressVisuals(rec, frac, rem, true);
+            rec.timeLabel.clutter_text.set_text(`剩余 ${formatMs(rem)}`);
             return;
         }
         const dur = act.durationMs || 0;
@@ -883,6 +1166,11 @@ export class IslandView {
             this._clearAllBtn.reactive = enabled;
             this._clearAllBtn.can_focus = enabled;
         }
+        if (this._replyEntry)
+            this._replyEntry.reactive = enabled;
+        if (this._replySendBtn)
+            this._replySendBtn.reactive = enabled;
+        this._tools?.setInteractive(enabled);
         for (const rec of this._cardMap.values()) {
             const isNotif = rec.activity?.kind === 'notification';
             rec.root.reactive = enabled;
@@ -1012,6 +1300,7 @@ export class IslandView {
             this._updateCardRecord(rec, act);
         }
 
+        this._scrollView.visible = cards.length > 0;
         const needScroll = cards.length >= 4;
         this._scrollView.vscrollbar_policy = needScroll
             ? St.PolicyType.AUTOMATIC
@@ -1019,6 +1308,7 @@ export class IslandView {
 
         const showFooter = this._mode === 'expanded' && this._unreadNotifCount > 1;
         this._footerRow.visible = showFooter;
+        this._tools?.sync(this._config, this._mode);
 
         this._syncCardEffects();
     }
@@ -1034,6 +1324,14 @@ export class IslandView {
         return [];
     }
 
+    _hasTickingCards() {
+        const now = Date.now();
+        return [...this._cardMap.values()].some(
+            rec => (rec.activity?.playing && rec.activity?.durationMs > 0) ||
+                ((rec.activity?.countdownEndMs || 0) > now),
+        );
+    }
+
     _syncProgressTimer() {
         if (this._progressTimerId) {
             GLib.source_remove(this._progressTimerId);
@@ -1041,24 +1339,16 @@ export class IslandView {
         }
         if (this._mode === 'closed')
             return;
-        const hasPlaying = [...this._cardMap.values()].some(
-            rec => rec.activity?.playing && rec.activity?.durationMs > 0,
-        );
-        if (!hasPlaying)
+        if (!this._hasTickingCards())
             return;
         this._progressTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, PROGRESS_MS, () => {
-            if (this._mode === 'closed') {
-                this._progressTimerId = 0;
-                return GLib.SOURCE_REMOVE;
-            }
-            const stillPlaying = [...this._cardMap.values()].some(
-                rec => rec.activity?.playing && rec.activity?.durationMs > 0,
-            );
-            if (!stillPlaying) {
+            if (this._mode === 'closed' || !this._hasTickingCards()) {
                 this._progressTimerId = 0;
                 return GLib.SOURCE_REMOVE;
             }
             this._updateAllCardProgress();
+            if (this._tools?.activeTool === 'pomodoro')
+                this._tools.refresh();
             return GLib.SOURCE_CONTINUE;
         });
     }
@@ -1294,11 +1584,104 @@ export class IslandView {
         this._callbacks.onViewModeChanged?.();
     }
 
-    expand() {
-        if (!this._activities.length)
+    showOsd({iconName, gicon, label, level, maxLevel, kind, active} = {}) {
+        if (!this._osdOverlay || !this._config?.islandEnabled || this._config?.islandEnableOsd === false)
+            return;
+        if (this._mode === 'expanded')
+            return;
+        if (gicon) {
+            this._osdIcon.gicon = gicon;
+        } else {
+            this._osdIcon.gicon = null;
+            this._osdIcon.icon_name = iconName || 'audio-volume-high-symbolic';
+        }
+        const titles = {
+            volume: '系统音量',
+            brightness: '屏幕亮度',
+            kbd: '键盘背光',
+            mic: '麦克风',
+            capslock: label || '大写锁定',
+            numlock: label || '数字锁定',
+        };
+        this._osdLabel.clutter_text.set_text(label || titles[kind] || '系统调节');
+
+        const isLock = kind === 'capslock' || kind === 'numlock';
+        if (isLock) {
+            this._osdTrack.visible = false;
+            this._osdVal.clutter_text.set_text(active ? '开启' : '关闭');
+        } else if (Number.isFinite(level)) {
+            const normMax = maxLevel && maxLevel > 0 ? maxLevel : 1;
+            const frac = Math.max(0, Math.min(1, level / normMax));
+            this._osdTrack.visible = true;
+            const barW = Math.max(80, Math.round(this._osdTrack.get_width() || 170));
+            this._osdFill.set_width(Math.round(barW * frac));
+            this._osdVal.clutter_text.set_text(`${Math.round(frac * 100)}%`);
+        } else {
+            this._osdTrack.visible = false;
+            this._osdVal.clutter_text.set_text('');
+        }
+
+        const monitor = Main.layoutManager.primaryMonitor ?? Main.layoutManager.currentMonitor;
+        if (monitor) {
+            const panelH = Math.max(28, Math.round(Main.panel?.height || 32));
+            const w = this._osdOverlay.get_width() > 40 ? this._osdOverlay.get_width() : 280;
+            this._osdOverlay.set_position(
+                Math.round(monitor.x + (monitor.width - w) / 2),
+                monitor.y + panelH + 6,
+            );
+        }
+
+        this._osdOverlay.remove_all_transitions();
+        this._osdOverlay.visible = true;
+        this._osdOverlay.opacity = 255;
+        if (this._osdTimerId)
+            GLib.source_remove(this._osdTimerId);
+        this._osdTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, OSD_HIDE_MS, () => {
+            this._osdTimerId = 0;
+            if (!this._osdOverlay)
+                return GLib.SOURCE_REMOVE;
+            this._osdOverlay.ease({
+                opacity: 0,
+                duration: 160,
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                onComplete: () => {
+                    if (this._osdTimerId === 0 && this._osdOverlay)
+                        this._osdOverlay.visible = false;
+                },
+            });
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    openQuickTool(toolId) {
+        this._tools?.openTool(toolId);
+        if (this._mode !== 'expanded')
+            this.expand(true);
+        else
+            this._positionOverlay();
+    }
+
+    refreshToolPanel() {
+        if (this._mode === 'expanded')
+            this._tools?.sync(this._config, 'expanded');
+    }
+
+    showPinnedScreenshot(filePath) {
+        this._tools?.showPinnedScreenshot(filePath);
+    }
+
+    expand(allowEmpty = false) {
+        if (!this._activities.length && !allowEmpty && !this._tools?.activeTool)
             return;
         if (this._mode === 'expanded' && this._overlay?.visible && this._overlay.opacity > 0)
             return;
+
+        if (this._osdTimerId) {
+            GLib.source_remove(this._osdTimerId);
+            this._osdTimerId = 0;
+        }
+        if (this._osdOverlay)
+            this._osdOverlay.visible = false;
 
         const fromToast = this._mode === 'toast' && this._overlay?.visible;
         this._mode = 'expanded';
@@ -1347,6 +1730,13 @@ export class IslandView {
         this._mode = 'closed';
         this._toastIds = [];
         this._draggingCard = null;
+        this._replyTarget = null;
+        if (this._replyEntry)
+            this._replyEntry.set_text('');
+        if (this._replyRow)
+            this._replyRow.visible = false;
+        this._tools?.closeTool();
+        this._tools?.sync(this._config, 'closed');
         this._cancelToastTimer();
         if (this._progressTimerId) {
             GLib.source_remove(this._progressTimerId);
@@ -1446,6 +1836,7 @@ export class IslandView {
         }
 
         this._updatePillVisuals(activity);
+        this._syncPrivacyDot();
     }
 
     render({config, effectiveMode, activity, activities, unreadNotifCount, isClockRelocated}) {
@@ -1500,7 +1891,7 @@ export class IslandView {
 
         if (this._mode !== 'closed') {
             const cards = this._cardsForCurrentMode();
-            if (cards.length === 0) {
+            if (cards.length === 0 && !(this._mode === 'expanded' && this._tools?.activeTool)) {
                 this.collapse(true);
             } else {
                 this._reconcileCards(cards);
@@ -1512,6 +1903,17 @@ export class IslandView {
 
     destroy() {
         this.collapse(true);
+        if (this._osdTimerId) {
+            GLib.source_remove(this._osdTimerId);
+            this._osdTimerId = 0;
+        }
+        if (this._osdOverlay) {
+            Main.layoutManager.removeChrome(this._osdOverlay);
+            this._osdOverlay.destroy();
+            this._osdOverlay = null;
+        }
+        this._tools?.destroy();
+        this._tools = null;
         if (this._overviewSigId && Main.overview) {
             Main.overview.disconnect(this._overviewSigId);
             this._overviewSigId = 0;

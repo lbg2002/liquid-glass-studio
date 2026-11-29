@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import subprocess
 from pathlib import Path
@@ -262,6 +263,38 @@ class SettingsBridge:
             'island-pill-glow': s.get_boolean('island-pill-glow'),
             'island-notif-pinned-apps': list(s.get_strv('island-notif-pinned-apps')),
             'island-notif-muted-apps': list(s.get_strv('island-notif-muted-apps')),
+            'island-enable-osd': s.get_boolean('island-enable-osd'),
+            'island-enable-bluetooth': s.get_boolean('island-enable-bluetooth'),
+            'island-enable-audio-mixer': s.get_boolean('island-enable-audio-mixer'),
+            'island-enable-power-events': s.get_boolean('island-enable-power-events'),
+            'island-enable-usb-mount': s.get_boolean('island-enable-usb-mount'),
+            'island-enable-network': s.get_boolean('island-enable-network'),
+            'island-enable-privacy': s.get_boolean('island-enable-privacy'),
+            'island-enable-downloads': s.get_boolean('island-enable-downloads'),
+            'island-enable-drop-shelf': s.get_boolean('island-enable-drop-shelf'),
+            'island-enable-screenshot-card': s.get_boolean('island-enable-screenshot-card'),
+            'island-enable-lan-share': s.get_boolean('island-enable-lan-share'),
+            'island-notif-otp-copy': s.get_boolean('island-notif-otp-copy'),
+            'island-notif-group-by-app': s.get_boolean('island-notif-group-by-app'),
+            'island-notif-snooze': s.get_boolean('island-notif-snooze'),
+            'island-notif-history': s.get_boolean('island-notif-history'),
+            'island-notif-keywords': list(s.get_strv('island-notif-keywords')),
+            'island-notif-focus-auto': s.get_boolean('island-notif-focus-auto'),
+            'island-notif-quick-reply': s.get_boolean('island-notif-quick-reply'),
+            'island-enable-quick-tools': s.get_boolean('island-enable-quick-tools'),
+            'island-enable-calendar': s.get_boolean('island-enable-calendar'),
+            'island-enable-weather': s.get_boolean('island-enable-weather'),
+            'island-pill-wheel-action': s.get_string('island-pill-wheel-action'),
+            'panel-double-click-action': s.get_string('panel-double-click-action'),
+            'top-bar-smart-adaptive': s.get_boolean('top-bar-smart-adaptive'),
+            'apply-system-osds': s.get_boolean('apply-system-osds'),
+            'apply-focus-border': s.get_boolean('apply-focus-border'),
+            'wallpaper-adaptive-tint': s.get_boolean('wallpaper-adaptive-tint'),
+            'auto-day-night-preset': s.get_boolean('auto-day-night-preset'),
+            'reduce-motion': s.get_boolean('reduce-motion'),
+            'island-enable-gsconnect': s.get_boolean('island-enable-gsconnect'),
+            'island-enable-sysmon': s.get_boolean('island-enable-sysmon'),
+            'island-enable-automation': s.get_boolean('island-enable-automation'),
         }
 
     def set_value(self, key: str, value, mark_custom: bool = False):
@@ -442,6 +475,83 @@ class SettingsBridge:
         if mark_custom and not self.suppress_custom_mark:
             if self.settings.get_string('preset') != 'custom':
                 self.settings.set_string('preset', 'custom')
+
+    def export_config_json(self) -> str:
+        return json.dumps(self.get_snapshot(), ensure_ascii=False, indent=2)
+
+    def import_config_json(self, raw_json: str) -> bool:
+        try:
+            data = json.loads(raw_json)
+        except Exception:
+            return False
+        if not isinstance(data, dict):
+            return False
+        schema = self.schema_source.lookup(SCHEMA_ID, False)
+        if schema is None:
+            return False
+
+        validated = []
+        for key, val in data.items():
+            if key in ('bms-backup-json', 'runtime-status-json') or not schema.has_key(key):
+                continue
+            schema_key = schema.get_key(key)
+            vtype = schema_key.get_value_type().dup_string()
+            try:
+                if vtype == 'b':
+                    if not isinstance(val, bool):
+                        return False
+                    variant = GLib.Variant.new_boolean(val)
+                elif vtype == 'i':
+                    if not isinstance(val, (int, float)) or isinstance(val, bool) or not math.isfinite(val):
+                        return False
+                    iv = int(round(val))
+                    if iv < -2147483648 or iv > 2147483647:
+                        return False
+                    variant = GLib.Variant.new_int32(iv)
+                elif vtype == 'd':
+                    if not isinstance(val, (int, float)) or isinstance(val, bool) or not math.isfinite(val):
+                        return False
+                    variant = GLib.Variant.new_double(float(val))
+                elif vtype == 's':
+                    if not isinstance(val, str):
+                        return False
+                    variant = GLib.Variant.new_string(val)
+                elif vtype == 'as':
+                    if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
+                        return False
+                    variant = GLib.Variant.new_strv(val)
+                else:
+                    return False
+                if not schema_key.range_check(variant):
+                    return False
+            except Exception:
+                return False
+            validated.append((key, variant))
+
+        self.suppress_custom_mark = True
+        try:
+            for key, variant in validated:
+                self.settings.set_value(key, variant)
+        finally:
+            self.suppress_custom_mark = False
+        return True
+
+    def is_shell_hook_installed(self) -> bool:
+        marker = '# >>> liquid-ctl shell-hook >>>'
+        for name in ('.bashrc', '.zshrc'):
+            rc = Path.home() / name
+            if rc.is_file() and marker in rc.read_text(encoding='utf-8', errors='ignore'):
+                return True
+        return False
+
+    def set_shell_hook_installed(self, enabled: bool) -> bool:
+        ctl = ROOT_DIR / 'bin' / 'liquid-ctl'
+        cmd = 'hook-install' if enabled else 'hook-uninstall'
+        try:
+            proc = subprocess.run([str(ctl), cmd], capture_output=True, text=True, timeout=4)
+            return proc.returncode == 0
+        except Exception:
+            return False
 
     def query_system_power(self) -> dict:
         state = {

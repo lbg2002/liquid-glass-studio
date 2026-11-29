@@ -7,8 +7,10 @@ import { BmsCoordinator } from './core/bmsCoordinator.js';
 import { DynamicStyle } from './core/dynamicStyle.js';
 import { PowerMonitor } from './core/powerMonitor.js';
 import { SurfaceBinder } from './core/surfaceBinder.js';
+import { WallpaperEngine } from './core/wallpaperEngine.js';
 import { IslandController } from './island/islandController.js';
-import { resolveEffectivePowerMode } from './shared/presets.js';
+import { resolveAutomationOverrides } from './island/islandLogic.js';
+import { loadPresets, resolveEffectivePowerMode } from './shared/presets.js';
 
 const DBUS_IFACE_XML = `
 <node>
@@ -28,8 +30,21 @@ const DBUS_IFACE_XML = `
     <method name="ForceSync">
       <arg type="b" direction="out" name="ok"/>
     </method>
+    <method name="TriggerQuickTool">
+      <arg type="s" direction="in" name="toolName"/>
+      <arg type="b" direction="out" name="ok"/>
+    </method>
+    <method name="ExportConfig">
+      <arg type="s" direction="out" name="configJson"/>
+    </method>
+    <method name="ImportConfig">
+      <arg type="s" direction="in" name="configJson"/>
+      <arg type="b" direction="out" name="ok"/>
+    </method>
   </interface>
 </node>`;
+
+const SKIP_CONFIG_KEYS = new Set(['runtime-status-json', 'bms-backup-json']);
 
 export default class LiquidGlassStudioExtension extends Extension {
     enable() {
@@ -60,25 +75,41 @@ export default class LiquidGlassStudioExtension extends Extension {
         this._style = new DynamicStyle();
         this._binder = new SurfaceBinder({
             onDockHoverChanged: hovered => this._bms.setDockHovered(hovered),
+            onPanelDoubleClick: () => this._island?.handlePanelDoubleClick(),
             onStatsChanged: stats => {
                 this._binderStats = stats;
                 this._publishStatusSnapshot();
             },
         });
         this._island = new IslandController({
+            settings: this._settings,
+            extensionPath: this.path,
             onStatsChanged: () => this._publishStatusSnapshot(),
+        });
+        this._wallpaper = new WallpaperEngine({
+            onAdaptiveTheme: theme => this._applyAdaptiveWallpaperTheme(theme),
+            onDayNightSwitch: presetId => this._applyPresetId(presetId),
         });
         this._powerMonitor = new PowerMonitor(state => {
             this._powerState = state;
             this._scheduleApply(30);
         });
         this._powerState = this._powerMonitor.state;
+        this._displaySigs = [];
+        this._suppressApplyCount = 0;
 
         this._settingsSigId = this._settings.connect('changed', (_s, key) => {
-            if (key === 'runtime-status-json' || key === 'bms-backup-json')
+            if (SKIP_CONFIG_KEYS.has(key) || this._suppressApplyCount > 0)
                 return;
             this._scheduleApply(40);
         });
+
+        if (global.display) {
+            this._displaySigs.push(
+                global.display.connect('in-fullscreen-changed', () => this._syncAutomationContext()),
+                global.display.connect('notify::focus-window', () => this._syncAutomationContext()),
+            );
+        }
 
         this._binder.start();
         this._applyAll();
@@ -162,7 +193,120 @@ export default class LiquidGlassStudioExtension extends Extension {
             islandPillGlow: s.get_boolean('island-pill-glow'),
             islandNotifPinnedApps: s.get_strv('island-notif-pinned-apps'),
             islandNotifMutedApps: s.get_strv('island-notif-muted-apps'),
+            // Modular Wave 1-2 feature flags & Desktop aesthetics
+            islandEnableOsd: s.get_boolean('island-enable-osd'),
+            islandEnableBluetooth: s.get_boolean('island-enable-bluetooth'),
+            islandEnableAudioMixer: s.get_boolean('island-enable-audio-mixer'),
+            islandEnablePowerEvents: s.get_boolean('island-enable-power-events'),
+            islandEnableUsbMount: s.get_boolean('island-enable-usb-mount'),
+            islandEnableNetwork: s.get_boolean('island-enable-network'),
+            islandEnablePrivacy: s.get_boolean('island-enable-privacy'),
+            islandEnableDownloads: s.get_boolean('island-enable-downloads'),
+            islandEnableDropShelf: s.get_boolean('island-enable-drop-shelf'),
+            islandEnableScreenshotCard: s.get_boolean('island-enable-screenshot-card'),
+            islandEnableLanShare: s.get_boolean('island-enable-lan-share'),
+            islandNotifOtpCopy: s.get_boolean('island-notif-otp-copy'),
+            islandNotifGroupByApp: s.get_boolean('island-notif-group-by-app'),
+            islandNotifSnooze: s.get_boolean('island-notif-snooze'),
+            islandNotifHistory: s.get_boolean('island-notif-history'),
+            islandNotifKeywords: s.get_strv('island-notif-keywords'),
+            islandNotifFocusAuto: s.get_boolean('island-notif-focus-auto'),
+            islandNotifQuickReply: s.get_boolean('island-notif-quick-reply'),
+            islandEnableQuickTools: s.get_boolean('island-enable-quick-tools'),
+            islandEnableCalendar: s.get_boolean('island-enable-calendar'),
+            islandEnableWeather: s.get_boolean('island-enable-weather'),
+            islandPillWheelAction: s.get_string('island-pill-wheel-action'),
+            panelDoubleClickAction: s.get_string('panel-double-click-action'),
+            topBarSmartAdaptive: s.get_boolean('top-bar-smart-adaptive'),
+            applySystemOsds: s.get_boolean('apply-system-osds'),
+            applyFocusBorder: s.get_boolean('apply-focus-border'),
+            wallpaperAdaptiveTint: s.get_boolean('wallpaper-adaptive-tint'),
+            autoDayNightPreset: s.get_boolean('auto-day-night-preset'),
+            reduceMotion: s.get_boolean('reduce-motion'),
+            islandEnableGsconnect: s.get_boolean('island-enable-gsconnect'),
+            islandEnableSysmon: s.get_boolean('island-enable-sysmon'),
+            islandEnableAutomation: s.get_boolean('island-enable-automation'),
         };
+    }
+
+    _readDesktopContext() {
+        const mon = Main.layoutManager?.primaryMonitor ?? Main.layoutManager?.currentMonitor;
+        const primaryIdx = Main.layoutManager?.primaryIndex ?? 0;
+        const hasFullscreenWindow = Boolean(
+            mon?.inFullscreen ||
+            global.display?.get_monitor_in_fullscreen?.(primaryIdx),
+        );
+        const focusWin = global.display?.get_focus_window?.() ?? null;
+        const activeWm = focusWin
+            ? [focusWin.get_wm_class?.(), focusWin.get_gtk_application_id?.(), focusWin.get_title?.()]
+                .filter(Boolean).join(' ')
+            : '';
+        return {
+            hasFullscreenWindow,
+            onBattery: Boolean(this._powerState?.onBattery),
+            monitorWidth: Number(mon?.width || 1920),
+            workHours: new Date().getHours() >= 9 && new Date().getHours() < 18,
+            activeMeetingApp: activeWm,
+        };
+    }
+
+    _syncAutomationContext() {
+        const raw = this._readConfig();
+        const ctx = this._readDesktopContext();
+        const auto = resolveAutomationOverrides(raw, ctx);
+        this._island?.setFocusContext({
+            hasFullscreen: ctx.hasFullscreenWindow,
+            activeMeetingApp: ctx.activeMeetingApp,
+            suppressNonCriticalToast: auto.suppressNonCriticalToast,
+        });
+    }
+
+    _applyAdaptiveWallpaperTheme(theme) {
+        if (!this._settings || !theme)
+            return;
+        this._suppressApplyCount++;
+        try {
+            if (theme.tintColor)
+                this._settings.set_string('tint-color', theme.tintColor);
+            if (theme.darkTintColor)
+                this._settings.set_string('dark-mode-tint-color', theme.darkTintColor);
+        } finally {
+            this._suppressApplyCount = Math.max(0, this._suppressApplyCount - 1);
+        }
+        this._scheduleApply(40);
+    }
+
+    _applyPresetId(presetId) {
+        if (!this._settings || !presetId)
+            return;
+        const presets = loadPresets();
+        const match = presets.find(p => p.id === presetId) ||
+            (presetId === 'cyber-night' ? presets.find(p => p.id === 'ios27-tinted') : null);
+        if (!match?.values)
+            return;
+        this._suppressApplyCount++;
+        try {
+            const schema = this._settings.settings_schema;
+            this._settings.set_string('preset', match.id);
+            for (const [key, val] of Object.entries(match.values)) {
+                if (!schema?.has_key(key))
+                    continue;
+                if (typeof val === 'boolean')
+                    this._settings.set_boolean(key, val);
+                else if (typeof val === 'number') {
+                    const typeStr = schema.get_key(key).get_value_type().dup_string();
+                    if (typeStr === 'i')
+                        this._settings.set_int(key, Math.round(val));
+                    else
+                        this._settings.set_double(key, Number(val));
+                } else if (typeof val === 'string') {
+                    this._settings.set_string(key, val);
+                }
+            }
+        } finally {
+            this._suppressApplyCount = Math.max(0, this._suppressApplyCount - 1);
+        }
+        this._scheduleApply(40);
     }
 
     _scheduleApply(delayMs = 40) {
@@ -176,11 +320,29 @@ export default class LiquidGlassStudioExtension extends Extension {
     }
 
     _applyAll() {
-        const config = this._readConfig();
+        const baseConfig = this._readConfig();
+        const ctx = this._readDesktopContext();
+        const auto = resolveAutomationOverrides(baseConfig, ctx);
+        const config = {
+            ...baseConfig,
+            islandCompactMaxWidth: auto.compactMaxWidth ?? baseConfig.islandCompactMaxWidth,
+            islandGlassRefraction: baseConfig.islandGlassRefraction && (auto.effectiveRefraction !== false),
+            suppressNonCriticalToast: Boolean(auto.suppressNonCriticalToast),
+            springDurationMs: baseConfig.reduceMotion ? 0 : baseConfig.springDurationMs,
+        };
         this._effective = resolveEffectivePowerMode(config, this._powerState);
+        this._wallpaper?.configure({
+            wallpaperAdaptiveTint: config.wallpaperAdaptiveTint,
+            autoDayNightPreset: config.autoDayNightPreset,
+        });
         this._style.apply(config, this._effective.mode);
         this._bms.sync(config, this._effective.mode);
         this._binder.update(config, this._effective.mode);
+        this._island?.setFocusContext({
+            hasFullscreen: ctx.hasFullscreenWindow,
+            activeMeetingApp: ctx.activeMeetingApp,
+            suppressNonCriticalToast: config.suppressNonCriticalToast,
+        });
         this._island.update(config, this._effective.mode);
         this._binderStats = this._binder.getStats();
         this._publishStatusSnapshot();
@@ -292,6 +454,81 @@ export default class LiquidGlassStudioExtension extends Extension {
         return true;
     }
 
+    TriggerQuickTool(toolName) {
+        return this._island?.triggerQuickTool(toolName) ?? false;
+    }
+
+    ExportConfig() {
+        if (!this._settings)
+            return '{}';
+        const out = {};
+        const schema = this._settings.settings_schema;
+        for (const key of schema.list_keys()) {
+            if (!SKIP_CONFIG_KEYS.has(key))
+                out[key] = this._settings.get_value(key).recursiveUnpack();
+        }
+        return JSON.stringify(out, null, 2);
+    }
+
+    ImportConfig(configJson) {
+        if (!this._settings)
+            return false;
+        try {
+            const parsed = JSON.parse(configJson);
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+                return false;
+            const schema = this._settings.settings_schema;
+            const validated = [];
+            for (const [key, val] of Object.entries(parsed)) {
+                if (SKIP_CONFIG_KEYS.has(key) || !schema.has_key(key))
+                    continue;
+                const schemaKey = schema.get_key(key);
+                const typeStr = schemaKey.get_value_type().dup_string();
+                let variant = null;
+                if (typeStr === 'b') {
+                    if (typeof val !== 'boolean')
+                        return false;
+                    variant = GLib.Variant.new_boolean(val);
+                } else if (typeStr === 'i') {
+                    if (typeof val !== 'number' || !Number.isFinite(val))
+                        return false;
+                    const iv = Math.round(val);
+                    if (iv < -2147483648 || iv > 2147483647)
+                        return false;
+                    variant = GLib.Variant.new_int32(iv);
+                } else if (typeStr === 'd') {
+                    if (typeof val !== 'number' || !Number.isFinite(val))
+                        return false;
+                    variant = GLib.Variant.new_double(Number(val));
+                } else if (typeStr === 's') {
+                    if (typeof val !== 'string')
+                        return false;
+                    variant = GLib.Variant.new_string(val);
+                } else if (typeStr === 'as') {
+                    if (!Array.isArray(val) || !val.every(item => typeof item === 'string'))
+                        return false;
+                    variant = GLib.Variant.new_strv(val);
+                } else {
+                    return false;
+                }
+                if (!schemaKey.range_check(variant))
+                    return false;
+                validated.push([key, variant]);
+            }
+            this._suppressApplyCount++;
+            try {
+                for (const [key, variant] of validated)
+                    this._settings.set_value(key, variant);
+            } finally {
+                this._suppressApplyCount = Math.max(0, this._suppressApplyCount - 1);
+            }
+            this._scheduleApply(20);
+            return true;
+        } catch (_e) {
+            return false;
+        }
+    }
+
     disable() {
         if (this._syncTimerId) {
             GLib.source_remove(this._syncTimerId);
@@ -301,6 +538,17 @@ export default class LiquidGlassStudioExtension extends Extension {
             this._settings.disconnect(this._settingsSigId);
             this._settingsSigId = 0;
         }
+        for (const sid of this._displaySigs || []) {
+            try {
+                global.display?.disconnect(sid);
+            } catch (_e) {
+                // ignore
+            }
+        }
+        this._displaySigs = [];
+
+        this._wallpaper?.destroy();
+        this._wallpaper = null;
 
         if (this._dbusImpl) {
             this._dbusImpl.unexport();

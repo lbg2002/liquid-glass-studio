@@ -3,10 +3,15 @@ import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 
-import {classifyNotificationApp} from '../islandLogic.js';
+import {
+    classifyNotificationApp, extractOtpCode, groupNotificationsByApp, matchesBreakthroughKeyword,
+} from '../islandLogic.js';
 
 const FRESH_MS = 6500;
 const PINNED_FRESH_MS = 12000;
+const MAX_HISTORY = 15;
+const DEFAULT_KEYWORDS = ['紧急', '取件码', '验证码', '@所有人'];
+const MEETING_APP = /(?:^|[^a-z0-9])(?:zoom(?:us)?|tencent(?:meeting)?|voov(?:meeting)?|feishu[-_. ]?meeting|(?:google[-_. ]?)?meet|(?:ms)?teams(?:-for-linux)?|obs(?:-studio)?|wemeet)(?:$|[^a-z0-9])/i;
 
 export class NotificationProvider {
     constructor({onChanged, onIncomingNotification, onActivateWindow} = {}) {
@@ -17,6 +22,13 @@ export class NotificationProvider {
         this._suppressBanner = true;
         this._pinnedApps = [];
         this._mutedApps = [];
+        this._features = {
+            otpCopy: true, groupByApp: true, enableHistory: true,
+            keywords: DEFAULT_KEYWORDS, focusAutoQuiet: true, enableQuickReply: true,
+        };
+        this._focusQuietContext = {};
+        this._history = [];
+        this._snoozed = new Map();
 
         this._traySignals = [];
         this._sourceSignals = new Map(); // Source -> { addId, remId, destroyId, policyId }
@@ -75,6 +87,36 @@ export class NotificationProvider {
         this._emit();
     }
 
+    setFeatureOptions({otpCopy, groupByApp, enableHistory, keywords, focusAutoQuiet, enableQuickReply} = {}) {
+        const next = {...this._features};
+        for (const [key, value] of Object.entries({otpCopy, groupByApp, enableHistory, focusAutoQuiet, enableQuickReply})) {
+            if (typeof value === 'boolean')
+                next[key] = value;
+        }
+        if (Array.isArray(keywords))
+            next.keywords = keywords.filter(keyword => typeof keyword === 'string');
+        if (JSON.stringify(next) === JSON.stringify(this._features))
+            return;
+        this._features = next;
+        if (!next.enableHistory)
+            this._history = [];
+        this._emit();
+    }
+
+    setFocusQuietContext({hasFullscreen = false, activeMeetingApp = ''} = {}) {
+        this._focusQuietContext = {hasFullscreen, activeMeetingApp};
+    }
+
+    isFocusQuietActive() {
+        const {hasFullscreen, activeMeetingApp} = this._focusQuietContext;
+        return this._features.focusAutoQuiet && (Boolean(hasFullscreen) || activeMeetingApp === true ||
+            (typeof activeMeetingApp === 'string' && MEETING_APP.test(activeMeetingApp)));
+    }
+
+    _isKeywordBreakthrough(rec) {
+        return matchesBreakthroughKeyword(rec.title, rec.body, this._features.keywords);
+    }
+
     _ruleForRecord(rec) {
         return classifyNotificationApp(
             [rec.desktopEntry, rec.source?.policy?.id, rec.appName],
@@ -86,17 +128,20 @@ export class NotificationProvider {
     _isBannerEligible(rec, rule) {
         if (rule === 'muted')
             return false;
-        if (rule === 'pinned')
+        if (rule === 'pinned' || this._isKeywordBreakthrough(rec))
             return true;
         const notif = rec.notification;
+        const Urgency = MessageTray.Urgency;
+        const critical = Urgency && notif?.urgency === Urgency.CRITICAL;
+        if (this.isFocusQuietActive() && !critical)
+            return false;
         if (!notif)
             return true;
         const urgency = notif.urgency;
-        const Urgency = MessageTray.Urgency;
         if (Urgency && urgency === Urgency.LOW)
             return false;
         const sourceShowBanners = rec.source?.policy?.showBanners;
-        if (sourceShowBanners === false && (!Urgency || urgency !== Urgency.CRITICAL))
+        if (sourceShowBanners === false && !critical)
             return false;
         return true;
     }
@@ -146,6 +191,10 @@ export class NotificationProvider {
                 changed = true;
             }
         }
+        for (const [id, {rec}] of this._snoozed) {
+            if (rec.source === source)
+                this._takeSnoozed(id);
+        }
         if (changed) {
             this._rescheduleFreshTimer();
             this._emit();
@@ -156,6 +205,10 @@ export class NotificationProvider {
         if (!notification || !this._running)
             return;
         for (const rec of this._items.values()) {
+            if (rec.notification === notification)
+                return;
+        }
+        for (const {rec} of this._snoozed.values()) {
             if (rec.notification === notification)
                 return;
         }
@@ -182,26 +235,27 @@ export class NotificationProvider {
         );
         const now = Date.now();
         const id = `notif:${this._nextId++}`;
-        const freshWindowMs = initialRule === 'muted' ? 0 : (initialRule === 'pinned' ? PINNED_FRESH_MS : FRESH_MS);
-        const freshUntilMs = isExisting || freshWindowMs === 0 ? 0 : now + freshWindowMs;
-
         const rec = {
             id,
             source,
             notification,
             ...initial,
             timestamp: now,
-            freshUntilMs,
+            freshUntilMs: 0,
             bannerShown: false,
             bannerAtMs: 0,
             sigIds: [],
         };
+        const eligible = !isExisting && this._isBannerEligible(rec, initialRule);
+        if (eligible)
+            rec.freshUntilMs = now + (initialRule === 'pinned' ? PINNED_FRESH_MS : FRESH_MS);
 
         const syncFromNotification = () => {
-            if (!this._items.has(id))
+            if (!this._items.has(id) && !this._snoozed.has(id))
                 return;
             Object.assign(rec, readNotif());
-            this._emit();
+            if (this._items.has(id))
+                this._emit();
         };
 
         rec.sigIds.push(
@@ -216,7 +270,7 @@ export class NotificationProvider {
         this._items.set(id, rec);
         this._rescheduleFreshTimer();
         this._emit();
-        if (!isExisting && this._isBannerEligible(rec, initialRule)) {
+        if (eligible) {
             rec.bannerShown = true;
             rec.bannerAtMs = now;
             this._onIncomingNotification?.(id);
@@ -229,6 +283,10 @@ export class NotificationProvider {
         for (const [id, rec] of this._items.entries()) {
             if (rec.notification !== notification)
                 continue;
+            Object.assign(rec, {
+                title: (notification.title || rec.source?.title || '通知').trim(),
+                body: (notification.body || '').replace(/\s+/g, ' ').trim(),
+            });
             const rule = this._ruleForRecord(rec);
             if (!this._isBannerEligible(rec, rule))
                 return;
@@ -236,10 +294,6 @@ export class NotificationProvider {
             const winMs = rule === 'pinned' ? PINNED_FRESH_MS : FRESH_MS;
             rec.freshUntilMs = now + winMs;
             this._rescheduleFreshTimer();
-            Object.assign(rec, {
-                title: (notification.title || rec.source?.title || '通知').trim(),
-                body: (notification.body || '').replace(/\s+/g, ' ').trim(),
-            });
             this._emit();
             if (!rec.bannerShown || (now - (rec.bannerAtMs || 0) > 250 && !notification.acknowledged)) {
                 rec.bannerShown = true;
@@ -265,6 +319,10 @@ export class NotificationProvider {
     }
 
     _removeNotification(notification) {
+        for (const [id, {rec}] of this._snoozed) {
+            if (rec.notification === notification)
+                this._takeSnoozed(id);
+        }
         let removed = false;
         for (const [id, rec] of [...this._items.entries()]) {
             if (rec.notification === notification) {
@@ -338,6 +396,7 @@ export class NotificationProvider {
                 continue;
             const isPinned = rule === 'pinned';
             const isFresh = rec.freshUntilMs > now;
+            const otpCode = extractOtpCode(rec.title, rec.body);
             const baseSource = rec.appName || '系统通知';
             out.push({
                 id: rec.id,
@@ -362,6 +421,11 @@ export class NotificationProvider {
                 accentHex: isPinned ? '#FF453A' : '#FF9F0A',
                 sourceLabel: isPinned ? `置顶 · ${baseSource}` : baseSource,
                 isPinned,
+                otpCode: this._features.otpCopy ? otpCode : '',
+                isOtp: Boolean(otpCode),
+                isRestored: Boolean(rec.dismissedAtMs),
+                isKeywordBreakthrough: this._isKeywordBreakthrough(rec),
+                supportsReply: false,
                 playing: false,
                 isFresh,
                 positionMs: 0,
@@ -371,7 +435,7 @@ export class NotificationProvider {
                 notifActions: rec.actions.map(a => ({id: a.id, label: a.label})),
             });
         }
-        return out;
+        return groupNotificationsByApp(out, this._features.groupByApp);
     }
 
     activate(notifId) {
@@ -411,31 +475,31 @@ export class NotificationProvider {
     }
 
     dismiss(notifId) {
-        const rec = this._items.get(notifId);
-        if (!rec)
-            return;
-        const notif = rec.notification;
-        this._cleanupRecord(rec);
-        this._items.delete(notifId);
-        this._rescheduleFreshTimer();
-        try {
-            notif?.destroy(MessageTray.NotificationDestroyedReason.DISMISSED);
-        } catch (_e) {
-            // ignore
-        }
-        this._emit();
+        this.dismissGroup([notifId]);
     }
 
     clearAll() {
-        const entries = [...this._items.entries()]
-            .filter(([_id, rec]) => this._ruleForRecord(rec) !== 'muted');
-        if (entries.length === 0)
-            return;
-        for (const [id] of entries)
+        this.dismissGroup([...this._items.values()]
+            .filter(rec => this._ruleForRecord(rec) !== 'muted')
+            .map(rec => rec.id));
+    }
+
+    dismissGroup(ids) {
+        const records = [];
+        for (const id of ids) {
+            const rec = this._items.get(id) ?? this._takeSnoozed(id);
+            if (!rec)
+                continue;
             this._items.delete(id);
-        this._rescheduleFreshTimer();
-        for (const [_id, rec] of entries) {
             this._cleanupRecord(rec);
+            if (this._features.enableHistory)
+                this._rememberDismissed(rec);
+            records.push(rec);
+        }
+        if (records.length === 0)
+            return;
+        this._rescheduleFreshTimer();
+        for (const rec of records) {
             try {
                 rec.notification?.destroy(MessageTray.NotificationDestroyedReason.DISMISSED);
             } catch (_e) {
@@ -445,8 +509,89 @@ export class NotificationProvider {
         this._emit();
     }
 
+    _rememberDismissed(rec) {
+        const code = extractOtpCode(rec.title, rec.body);
+        const sanitize = (value, limit) => String(value ?? '')
+            .replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, limit);
+        const message = value => code ? String(value ?? '').replaceAll(code, '••••') : value;
+        this._history.unshift({
+            id: rec.id,
+            title: sanitize(message(rec.title), 256),
+            body: sanitize(message(rec.body), 1024),
+            appName: sanitize(rec.appName, 128),
+            desktopEntry: sanitize(rec.desktopEntry, 256),
+            iconName: sanitize(rec.iconName, 128),
+            dismissedAtMs: Date.now(),
+        });
+        if (this._history.length > MAX_HISTORY)
+            this._history.pop();
+    }
+
+    getRecentDismissed() {
+        return this._history.map(snapshot => ({...snapshot}));
+    }
+
+    restoreDismissed(histId) {
+        const index = this._history.findIndex(snapshot => snapshot.id === histId);
+        if (!this._running || index < 0)
+            return false;
+        const [snapshot] = this._history.splice(index, 1);
+        this._items.set(snapshot.id, {
+            ...snapshot, timestamp: Date.now(), freshUntilMs: 0, actions: [], sigIds: [],
+        });
+        this._emit();
+        return true;
+    }
+
+    _takeSnoozed(id) {
+        const entry = this._snoozed.get(id);
+        if (!entry)
+            return null;
+        this._snoozed.delete(id);
+        GLib.source_remove(entry.timerId);
+        this._cleanupRecord(entry.rec);
+        return entry.rec;
+    }
+
+    snooze(notifId, minutes = 15) {
+        const rec = this._items.get(notifId);
+        const seconds = Math.ceil(minutes * 60);
+        if (!this._running || !rec || !Number.isFinite(seconds) || seconds <= 0 || seconds > 0xffffffff)
+            return false;
+
+        this._items.delete(notifId);
+        const timerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, seconds, () => {
+            this._snoozed.delete(notifId);
+            if (!this._running) {
+                this._cleanupRecord(rec);
+                return GLib.SOURCE_REMOVE;
+            }
+            const now = Date.now();
+            const rule = this._ruleForRecord(rec);
+            const eligible = this._isBannerEligible(rec, rule);
+            rec.timestamp = now;
+            rec.freshUntilMs = eligible ? now + (rule === 'pinned' ? PINNED_FRESH_MS : FRESH_MS) : 0;
+            rec.bannerShown = eligible;
+            rec.bannerAtMs = eligible ? now : 0;
+            this._items.set(notifId, rec);
+            this._rescheduleFreshTimer();
+            this._emit();
+            if (eligible)
+                this._onIncomingNotification?.(notifId);
+            return GLib.SOURCE_REMOVE;
+        });
+        this._snoozed.set(notifId, {rec, timerId});
+        this._rescheduleFreshTimer();
+        this._emit();
+        return true;
+    }
+
     destroy() {
         this._running = false;
+        for (const id of this._snoozed.keys())
+            this._takeSnoozed(id);
+        this._history = [];
+        this._focusQuietContext = {};
         if (this._freshTimerId) {
             GLib.source_remove(this._freshTimerId);
             this._freshTimerId = 0;

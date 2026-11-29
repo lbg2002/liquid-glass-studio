@@ -39,6 +39,14 @@ const ISLAND_IFACE_XML = `
       <arg type="s" name="body"/>
       <arg type="u" name="serial"/>
     </signal>
+    <signal name="ReplySubmitted">
+      <arg type="s" name="appId"/>
+      <arg type="s" name="replyText"/>
+    </signal>
+    <signal name="AlertDismissed">
+      <arg type="s" name="appName"/>
+      <arg type="s" name="title"/>
+    </signal>
   </interface>
 </node>`;
 
@@ -88,10 +96,7 @@ export class DbusActivityProvider {
                     let removed = false;
                     for (const [appId, rec] of [...this._activities.entries()]) {
                         if (rec.sender === name && !rec.ephemeralTtl) {
-                            this._cancelTtl(appId);
-                            this._activities.delete(appId);
-                            this._emitDismissedSignal(appId, 'owner-gone');
-                            removed = true;
+                            removed = this._removeActivity(appId, 'owner-gone') || removed;
                         }
                     }
                     if (removed)
@@ -151,15 +156,50 @@ export class DbusActivityProvider {
         }
     }
 
-    dismissActivity(appId, reason = 'user') {
-        if (!appId)
+    emitReply(appId, replyText) {
+        if (typeof appId !== 'string' || !appId || typeof replyText !== 'string' ||
+            !replyText.trim() || appId.includes('\0') || replyText.includes('\0') || !this._dbusImpl)
+            return false;
+        const rec = this._activities.get(appId);
+        const destination = rec?.sender || '';
+        if (!destination)
+            return false;
+        try {
+            Gio.DBus.session.emit_signal(
+                destination,
+                ISLAND_DBUS_PATH,
+                'io.github.lbg2002.LiquidShell.Island',
+                'ReplySubmitted',
+                new GLib.Variant('(ss)', [appId, replyText]),
+            );
+            return true;
+        } catch (_error) {
+            return false;
+        }
+    }
+
+    _removeActivity(appId, reason) {
+        const rec = this._activities.get(appId);
+        if (!rec)
             return false;
         this._cancelTtl(appId);
-        const ok = this._activities.delete(appId);
-        if (ok) {
-            this._emitDismissedSignal(appId, reason);
-            this._emit();
+        this._activities.delete(appId);
+        this._emitDismissedSignal(appId, reason);
+        if (rec.kind === 'alert') {
+            try {
+                this._dbusImpl?.emit_signal('AlertDismissed',
+                    new GLib.Variant('(ss)', [rec.sourceLabel || appId, rec.title]));
+            } catch (_error) {
+                return true;
+            }
         }
+        return true;
+    }
+
+    dismissActivity(appId, reason = 'user') {
+        const ok = this._removeActivity(appId, reason);
+        if (ok)
+            this._emit();
         return ok;
     }
 
@@ -218,7 +258,7 @@ export class DbusActivityProvider {
             coverUri: typeof payload.coverUri === 'string' ? payload.coverUri.trim() : '',
             coverPath: typeof payload.coverPath === 'string' ? payload.coverPath.trim() : '',
             iconName: typeof payload.iconName === 'string' ? payload.iconName.trim() : '',
-            accentHex: /^#[0-9a-fA-F]{6}$/.test((payload.accentHex || '').trim())
+            accentHex: typeof payload.accentHex === 'string' && /^#[0-9a-fA-F]{6}$/.test(payload.accentHex.trim())
                 ? payload.accentHex.trim()
                 : '',
             sourceLabel: typeof payload.sourceLabel === 'string' ? payload.sourceLabel.trim() : '',
@@ -226,6 +266,11 @@ export class DbusActivityProvider {
             positionMs: typeof payload.positionMs === 'number' ? Math.max(0, payload.positionMs) : undefined,
             durationMs: typeof payload.durationMs === 'number' ? Math.max(0, payload.durationMs) : undefined,
             progress,
+            countdownEndMs: Number.isFinite(payload.countdownEndMs) && payload.countdownEndMs >= 0
+                ? payload.countdownEndMs : undefined,
+            replyPlaceholder: typeof payload.replyPlaceholder === 'string' ? payload.replyPlaceholder.trim() : '',
+            category: typeof payload.category === 'string' ? payload.category.trim() : '',
+            windowHint: typeof payload.windowHint === 'string' ? payload.windowHint.trim() : '',
             actions: this._sanitizeActions(payload.actions),
             updatedAtMs: typeof payload.updatedAtMs === 'number' && payload.updatedAtMs > 0
                 ? payload.updatedAtMs
@@ -237,10 +282,7 @@ export class DbusActivityProvider {
         if (hasTtl) {
             const tid = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ttlMs, () => {
                 this._ttlTimers.delete(appId);
-                if (this._activities.delete(appId)) {
-                    this._emitDismissedSignal(appId, 'expired');
-                    this._emit();
-                }
+                this.dismissActivity(appId, 'expired');
                 return GLib.SOURCE_REMOVE;
             });
             this._ttlTimers.set(appId, tid);
@@ -267,6 +309,9 @@ export class DbusActivityProvider {
                 'actions',
                 'ttl',
                 'multi-activity',
+                'countdown',
+                'reply-signal',
+                'alert-dismissed-signal',
             ],
         });
         invocation.return_value(new GLib.Variant('(s)', [info]));

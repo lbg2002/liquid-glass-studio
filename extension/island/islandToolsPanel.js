@@ -1,0 +1,640 @@
+import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import Pango from 'gi://Pango';
+import St from 'gi://St';
+
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
+import {formatMs} from './islandLogic.js';
+
+const TOOL_SPECS = [
+    {id: 'pomodoro', icon: 'alarm-symbolic', tip: '番茄专注', check: c => c.islandEnableQuickTools !== false},
+    {id: 'calc', icon: 'accessories-calculator-symbolic', tip: '极速计算/换算', check: c => c.islandEnableQuickTools !== false},
+    {id: 'scratch', icon: 'document-edit-symbolic', tip: '悬浮便签', check: c => c.islandEnableQuickTools !== false},
+    {id: 'picker', icon: 'color-select-symbolic', tip: '屏幕取色', check: c => c.islandEnableQuickTools !== false, instant: 'pickColor'},
+    {id: 'caffeine', icon: 'display-brightness-symbolic', tip: '防息屏', check: c => c.islandEnableQuickTools !== false, instant: 'toggleCaffeine'},
+    {id: 'nightlight', icon: 'night-light-symbolic', tip: '夜间护眼色温', check: c => c.islandEnableQuickTools !== false, instant: 'toggleNightLight'},
+    {id: 'mixer', icon: 'audio-speakers-symbolic', tip: '混音与电源', check: c => c.islandEnableAudioMixer !== false || c.islandEnablePowerEvents !== false},
+    {id: 'sysmon', icon: 'utilities-system-monitor-symbolic', tip: '按需性能监控', check: c => Boolean(c.islandEnableSysmon)},
+    {id: 'shelf', icon: 'folder-download-symbolic', tip: '文件暂存篮', check: c => c.islandEnableDropShelf !== false},
+    {id: 'history', icon: 'document-open-recent-symbolic', tip: '最近已关闭通知', check: c => c.islandNotifHistory !== false},
+];
+
+export class IslandToolsPanel {
+    constructor(handlers = {}, {onCollapseRequest, onLayoutChanged} = {}) {
+        this._handlers = handlers;
+        this._onCollapseRequest = onCollapseRequest;
+        this._onLayoutChanged = onLayoutChanged;
+        this._config = {};
+        this._activeTool = null;
+        this._renderedTool = null;
+        this._sysmonTimerId = 0;
+        this._focusIdleId = 0;
+        this._calcExpr = '';
+        this._scratchDraft = null;
+        this._pinnedWins = new Set();
+        this._toolButtons = new Map();
+
+        this._strip = new St.BoxLayout({
+            style_class: 'ls-island-tools-strip',
+            x_align: Clutter.ActorAlign.CENTER,
+            visible: false,
+        });
+        this._panel = new St.BoxLayout({
+            orientation: Clutter.Orientation.VERTICAL,
+            style_class: 'ls-island-tool-panel',
+            visible: false,
+            x_expand: true,
+        });
+    }
+
+    get stripActor() {
+        return this._strip;
+    }
+
+    get panelActor() {
+        return this._panel;
+    }
+
+    get activeTool() {
+        return this._activeTool;
+    }
+
+    stopTimers() {
+        if (this._sysmonTimerId) {
+            GLib.source_remove(this._sysmonTimerId);
+            this._sysmonTimerId = 0;
+        }
+        if (this._focusIdleId) {
+            GLib.source_remove(this._focusIdleId);
+            this._focusIdleId = 0;
+        }
+    }
+
+    closeTool() {
+        if (this._activeTool === 'scratch' && this._scratchDraft !== null)
+            this._handlers.saveScratchpad?.(this._scratchDraft);
+        this._activeTool = null;
+        this._renderedTool = null;
+        this._scratchDraft = null;
+        this.stopTimers();
+        this._panel.destroy_all_children();
+        this._panel.visible = false;
+    }
+
+    openTool(toolId) {
+        if (!toolId)
+            return;
+        if (this._activeTool === toolId && this._panel.visible) {
+            this.closeTool();
+            this._onLayoutChanged?.();
+            return;
+        }
+        this._activeTool = toolId;
+        this.refresh();
+        this._onLayoutChanged?.();
+    }
+
+    setInteractive(enabled) {
+        for (const btn of this._toolButtons.values())
+            btn.reactive = enabled;
+        this._panel.reactive = enabled;
+        for (const child of this._panel.get_children()) {
+            if ('reactive' in child)
+                child.reactive = enabled;
+        }
+    }
+
+    sync(config, mode) {
+        this._config = config || {};
+        if (mode !== 'expanded') {
+            this.stopTimers();
+            this._strip.visible = false;
+            this._panel.visible = false;
+            return;
+        }
+
+        const state = this._handlers.getToolState?.() || {};
+        const visibleSpecs = TOOL_SPECS.filter(spec => spec.check(this._config));
+        this._strip.destroy_all_children();
+        this._toolButtons.clear();
+
+        if (visibleSpecs.length === 0) {
+            this._strip.visible = false;
+            this.closeTool();
+            return;
+        }
+
+        for (const spec of visibleSpecs) {
+            const active = this._activeTool === spec.id ||
+                (spec.id === 'caffeine' && state.caffeineActive) ||
+                (spec.id === 'nightlight' && state.nightLight);
+            const btn = new St.Button({
+                style_class: active
+                    ? 'ls-island-tool-icon-btn ls-island-tool-icon-btn-active'
+                    : 'ls-island-tool-icon-btn',
+                child: new St.Icon({icon_name: spec.icon, icon_size: 14}),
+                reactive: true,
+                can_focus: true,
+            });
+            btn.connect('clicked', () => {
+                if (spec.instant === 'pickColor') {
+                    this._handlers.pickColor?.();
+                    return;
+                }
+                if (spec.instant === 'toggleCaffeine') {
+                    this._handlers.toggleCaffeine?.();
+                    this.sync(this._config, 'expanded');
+                    return;
+                }
+                if (spec.instant === 'toggleNightLight') {
+                    this._handlers.toggleNightLight?.();
+                    this.sync(this._config, 'expanded');
+                    return;
+                }
+                this.openTool(spec.id);
+                this.sync(this._config, 'expanded');
+            });
+            this._toolButtons.set(spec.id, btn);
+            this._strip.add_child(btn);
+        }
+        this._strip.visible = true;
+
+        if (this._activeTool && visibleSpecs.some(s => s.id === this._activeTool)) {
+            const keepMounted = this._panel.visible &&
+                this._renderedTool === this._activeTool &&
+                (this._activeTool === 'scratch' || this._activeTool === 'calc') &&
+                this._panel.get_n_children() > 0;
+            if (!keepMounted)
+                this.refresh();
+        } else {
+            this.closeTool();
+        }
+    }
+
+    refresh() {
+        this.stopTimers();
+        if (!this._activeTool) {
+            this._renderedTool = null;
+            this._panel.visible = false;
+            return;
+        }
+        this._renderedTool = this._activeTool;
+        this._panel.destroy_all_children();
+        this._panel.visible = true;
+
+        if (this._activeTool === 'pomodoro')
+            this._renderPomodoro();
+        else if (this._activeTool === 'calc')
+            this._renderCalc();
+        else if (this._activeTool === 'scratch')
+            this._renderScratch();
+        else if (this._activeTool === 'mixer')
+            this._renderMixerAndPower();
+        else if (this._activeTool === 'sysmon')
+            this._renderSysmon();
+        else if (this._activeTool === 'shelf')
+            this._renderShelf();
+        else if (this._activeTool === 'history')
+            this._renderHistory();
+        else
+            this.closeTool();
+    }
+
+    _addHeader(title, rightWidget = null) {
+        const row = new St.BoxLayout({style_class: 'ls-island-tool-header', y_align: Clutter.ActorAlign.CENTER});
+        const lbl = new St.Label({text: title, style_class: 'ls-island-tool-title', x_expand: true});
+        row.add_child(lbl);
+        if (rightWidget)
+            row.add_child(rightWidget);
+        const closeBtn = new St.Button({
+            style_class: 'ls-island-mini-close',
+            child: new St.Icon({icon_name: 'window-close-symbolic', icon_size: 12}),
+            reactive: true,
+        });
+        closeBtn.connect('clicked', () => {
+            this.closeTool();
+            this._onLayoutChanged?.();
+        });
+        row.add_child(closeBtn);
+        this._panel.add_child(row);
+    }
+
+    _makePill(label, active, handler) {
+        const btn = new St.Button({
+            label,
+            style_class: active ? 'ls-island-tool-pill ls-island-tool-pill-active' : 'ls-island-tool-pill',
+            reactive: true,
+            can_focus: true,
+        });
+        btn.connect('clicked', handler);
+        return btn;
+    }
+
+    _renderPomodoro() {
+        const state = this._handlers.getToolState?.()?.pomodoro;
+        const status = state
+            ? `剩余 ${formatMs(Math.max(0, state.endMs - Date.now()))}`
+            : '空闲 · 一键开始专注';
+        this._addHeader('番茄专注', new St.Label({text: status, style_class: 'ls-island-tool-sub'}));
+        const row = new St.BoxLayout({style_class: 'ls-island-tool-row'});
+        for (const mins of [15, 25, 45]) {
+            row.add_child(this._makePill(`${mins} 分钟`, false, () => {
+                this._handlers.startPomodoro?.(mins);
+                this.refresh();
+            }));
+        }
+        if (state) {
+            row.add_child(this._makePill('停止', true, () => {
+                this._handlers.cancelPomodoro?.();
+                this.refresh();
+            }));
+        }
+        this._panel.add_child(row);
+    }
+
+    _renderCalc() {
+        this._addHeader('极速计算 / 单位换算');
+        const entry = new St.Entry({
+            style_class: 'ls-island-tool-entry',
+            hint_text: '如 (1920*1080)/2 或 64GB to MB 或 Unix 时间戳',
+            text: this._calcExpr,
+            can_focus: true,
+            x_expand: true,
+        });
+        const resRow = new St.BoxLayout({style_class: 'ls-island-tool-row', y_align: Clutter.ActorAlign.CENTER});
+        const resLbl = new St.Label({text: '输入表达式实时计算（回车复制）', style_class: 'ls-island-tool-sub', x_expand: true});
+        resLbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        let lastResult = '';
+        const copyBtn = this._makePill('复制', false, () => {
+            if (lastResult)
+                this._handlers.copyText?.(lastResult);
+        });
+        copyBtn.visible = false;
+        resRow.add_child(resLbl);
+        resRow.add_child(copyBtn);
+
+        const evaluate = () => {
+            this._calcExpr = entry.get_text();
+            const out = this._handlers.evalCalc?.(this._calcExpr);
+            if (out?.ok) {
+                lastResult = out.result;
+                resLbl.set_text(`= ${out.result}`);
+                copyBtn.visible = true;
+            } else {
+                lastResult = '';
+                resLbl.set_text(this._calcExpr.trim() ? '等待有效表达式…' : '输入表达式实时计算（回车复制）');
+                copyBtn.visible = false;
+            }
+        };
+        entry.clutter_text.connect('text-changed', evaluate);
+        entry.clutter_text.connect('activate', () => {
+            evaluate();
+            if (lastResult) {
+                this._handlers.copyText?.(lastResult);
+                resLbl.set_text(`已复制: ${lastResult}`);
+            }
+        });
+        this._panel.add_child(entry);
+        this._panel.add_child(resRow);
+        this._focusIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            this._focusIdleId = 0;
+            if (this._activeTool === 'calc' && this._panel.visible)
+                entry.grab_key_focus?.();
+            return GLib.SOURCE_REMOVE;
+        });
+        if (this._calcExpr)
+            evaluate();
+    }
+
+    _renderScratch() {
+        if (this._scratchDraft === null)
+            this._scratchDraft = this._handlers.readScratchpad?.() || '';
+        const hint = new St.Label({text: '自动保存至本地笔记', style_class: 'ls-island-tool-sub'});
+        this._addHeader('轻量悬浮便签', hint);
+        const entry = new St.Entry({
+            style_class: 'ls-island-tool-entry',
+            hint_text: '随手记一段文字 / 待办，回车保存…',
+            text: this._scratchDraft,
+            can_focus: true,
+            x_expand: true,
+        });
+        entry.clutter_text.connect('text-changed', () => {
+            this._scratchDraft = entry.get_text();
+        });
+        const row = new St.BoxLayout({style_class: 'ls-island-tool-row'});
+        row.add_child(this._makePill('保存', false, () => {
+            this._scratchDraft = entry.get_text();
+            this._handlers.saveScratchpad?.(this._scratchDraft);
+            hint.set_text('已保存');
+        }));
+        row.add_child(this._makePill('清空', false, () => {
+            this._scratchDraft = '';
+            entry.set_text('');
+            this._handlers.saveScratchpad?.('');
+            hint.set_text('已清空');
+        }));
+        entry.clutter_text.connect('activate', () => {
+            this._scratchDraft = entry.get_text();
+            this._handlers.saveScratchpad?.(this._scratchDraft);
+            hint.set_text('已保存');
+        });
+        this._panel.add_child(entry);
+        this._panel.add_child(row);
+    }
+
+    _renderMixerAndPower() {
+        const audio = this._handlers.getAudioState?.() || {};
+        const power = this._handlers.getPowerState?.() || {};
+        const powerSub = power.percentage != null
+            ? `${Math.round(power.percentage)}%${power.energyRateW ? ` · ${power.energyRateW.toFixed(1)}W` : ''}`
+            : '';
+        this._addHeader('音频输出 & 电源档位', powerSub ? new St.Label({text: powerSub, style_class: 'ls-island-tool-sub'}) : null);
+
+        if (power.profile) {
+            const pRow = new St.BoxLayout({style_class: 'ls-island-tool-row'});
+            for (const [id, label] of [['power-saver', '省电'], ['balanced', '平衡'], ['performance', '性能']]) {
+                pRow.add_child(this._makePill(label, power.profile === id, async () => {
+                    await this._handlers.setPowerProfile?.(id);
+                    if (this._activeTool === 'mixer' && this._panel.visible)
+                        this.refresh();
+                }));
+            }
+            if (power.chargeLimitSupported) {
+                pRow.add_child(this._makePill(
+                    power.chargeLimitEnabled ? '80% 护电已开' : '80% 护电',
+                    power.chargeLimitEnabled,
+                    async () => {
+                        await this._handlers.setChargeLimit80?.(!power.chargeLimitEnabled);
+                        if (this._activeTool === 'mixer' && this._panel.visible)
+                            this.refresh();
+                    },
+                ));
+            }
+            this._panel.add_child(pRow);
+        }
+
+        const sinks = audio.sinks || [];
+        if (sinks.length > 0) {
+            const sRow = new St.BoxLayout({style_class: 'ls-island-tool-row'});
+            for (const sink of sinks.slice(0, 3)) {
+                const shortName = (sink.description || sink.name || '音频').slice(0, 14);
+                sRow.add_child(this._makePill(shortName, Boolean(sink.isDefault), () => {
+                    this._handlers.setOutputSink?.(sink.id);
+                    this.refresh();
+                }));
+            }
+            this._panel.add_child(sRow);
+        }
+
+        const streams = (audio.streams || []).slice(0, 3);
+        if (streams.length === 0) {
+            this._panel.add_child(new St.Label({text: '当前无活动应用音轨', style_class: 'ls-island-tool-sub'}));
+            return;
+        }
+        for (const st of streams) {
+            const row = new St.BoxLayout({style_class: 'ls-island-tool-row', y_align: Clutter.ActorAlign.CENTER});
+            const nameLbl = new St.Label({text: st.appName || st.name || '应用', style_class: 'ls-island-tool-sub', x_expand: true});
+            nameLbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            const pctLbl = new St.Label({text: st.muted ? '静音' : `${Math.round(st.volumeFrac * 100)}%`, style_class: 'ls-island-tool-sub'});
+            const minus = this._makePill('-', false, () => {
+                this._handlers.setStreamVolume?.(st.id, Math.max(0, st.volumeFrac - 0.1));
+                this.refresh();
+            });
+            const plus = this._makePill('+', false, () => {
+                this._handlers.setStreamVolume?.(st.id, Math.min(1, st.volumeFrac + 0.1));
+                this.refresh();
+            });
+            const mute = this._makePill(st.muted ? '取消静音' : '静音', Boolean(st.muted), () => {
+                this._handlers.toggleStreamMute?.(st.id);
+                this.refresh();
+            });
+            row.add_child(nameLbl);
+            row.add_child(pctLbl);
+            row.add_child(minus);
+            row.add_child(plus);
+            row.add_child(mute);
+            this._panel.add_child(row);
+        }
+    }
+
+    _renderSysmon() {
+        this._addHeader('按需性能监控（关闭即零采样）');
+        const grid = new St.BoxLayout({style_class: 'ls-island-sysmon-grid'});
+        const makeCell = title => {
+            const box = new St.BoxLayout({
+                orientation: Clutter.Orientation.VERTICAL,
+                style_class: 'ls-island-sysmon-cell',
+                x_expand: true,
+            });
+            const t = new St.Label({text: title, style_class: 'ls-island-tool-sub'});
+            const v = new St.Label({text: '--', style_class: 'ls-island-tool-title'});
+            box.add_child(t);
+            box.add_child(v);
+            grid.add_child(box);
+            return v;
+        };
+        const cpuLbl = makeCell('CPU / 温度');
+        const memLbl = makeCell('内存已用');
+        const netLbl = makeCell('网速 / 功耗');
+        this._panel.add_child(grid);
+
+        const update = () => {
+            const snap = this._handlers.readSysmon?.();
+            if (!snap)
+                return;
+            const cpu = snap.cpuPercent != null ? `${Math.round(snap.cpuPercent)}%` : '--';
+            const temp = snap.temperatureC != null ? `${Math.round(snap.temperatureC)}°C` : '';
+            cpuLbl.set_text([cpu, temp].filter(Boolean).join(' · '));
+            const memGiB = snap.memoryUsedKiB != null ? (snap.memoryUsedKiB / 1048576).toFixed(1) : '--';
+            const totGiB = snap.memoryTotalKiB != null ? Math.round(snap.memoryTotalKiB / 1048576) : '--';
+            memLbl.set_text(`${memGiB} / ${totGiB} GB`);
+            const netStr = snap.rxKBps != null ? `↓${Math.round(snap.rxKBps)} ↑${Math.round(snap.txKBps)} KB/s` : '空闲';
+            const wStr = snap.batteryPowerW != null ? `${snap.batteryPowerW.toFixed(1)}W` : '';
+            netLbl.set_text([netStr, wStr].filter(Boolean).join(' '));
+        };
+        update();
+        this._sysmonTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1200, () => {
+            if (this._activeTool !== 'sysmon' || !this._panel.visible) {
+                this._sysmonTimerId = 0;
+                return GLib.SOURCE_REMOVE;
+            }
+            update();
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    _renderShelf() {
+        const state = this._handlers.getToolState?.() || {};
+        const files = state.dropFiles || [];
+        this._addHeader(`文件暂存篮 (${files.length})`);
+        if (files.length === 0) {
+            this._panel.add_child(new St.Label({
+                text: '拖放文件到顶栏灵动岛，切窗口后再打开/打包/局域网快传',
+                style_class: 'ls-island-tool-sub',
+            }));
+        } else {
+            for (const f of files.slice(0, 4)) {
+                const row = new St.BoxLayout({style_class: 'ls-island-drop-item', y_align: Clutter.ActorAlign.CENTER});
+                const lbl = new St.Label({text: f.name, style_class: 'ls-island-tool-sub', x_expand: true});
+                lbl.clutter_text.ellipsize = Pango.EllipsizeMode.MIDDLE;
+                row.add_child(lbl);
+                row.add_child(this._makePill('打开', false, () => this._handlers.openPath?.(f.path)));
+                if (this._config.islandEnableLanShare) {
+                    row.add_child(this._makePill('快传', false, () => this._handlers.shareDropFile?.(f.path)));
+                }
+                row.add_child(this._makePill('移出', false, () => this._handlers.removeDropFile?.(f.path)));
+                this._panel.add_child(row);
+            }
+            const footer = new St.BoxLayout({style_class: 'ls-island-tool-row'});
+            footer.add_child(this._makePill('打包 ZIP', false, () => this._handlers.zipDropFiles?.()));
+            footer.add_child(this._makePill('清空', false, () => this._handlers.clearDropFiles?.()));
+            this._panel.add_child(footer);
+        }
+        if (state.lanShareUrl) {
+            const urlLbl = new St.Label({
+                text: `局域网链接(已复制): ${state.lanShareUrl}`,
+                style_class: 'ls-island-tool-sub',
+            });
+            urlLbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            this._panel.add_child(urlLbl);
+        }
+    }
+
+    _renderHistory() {
+        const list = this._handlers.getRecentDismissed?.() || [];
+        this._addHeader(`最近已关闭通知 (${list.length})`);
+        if (list.length === 0) {
+            this._panel.add_child(new St.Label({text: '暂无误关记录（仅内存暂存，不写盘）', style_class: 'ls-island-tool-sub'}));
+            return;
+        }
+        for (const item of list.slice(0, 4)) {
+            const row = new St.BoxLayout({style_class: 'ls-island-drop-item', y_align: Clutter.ActorAlign.CENTER});
+            const lbl = new St.Label({
+                text: `${item.appName ? `${item.appName}: ` : ''}${item.title || item.body}`,
+                style_class: 'ls-island-tool-sub',
+                x_expand: true,
+            });
+            lbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            row.add_child(lbl);
+            row.add_child(this._makePill('恢复', false, () => {
+                this._handlers.restoreDismissed?.(item.id);
+                this.refresh();
+            }));
+            this._panel.add_child(row);
+        }
+    }
+
+    showPinnedScreenshot(filePath) {
+        if (!filePath || !GLib.file_test(filePath, GLib.FileTest.EXISTS))
+            return;
+        let uri = '';
+        try {
+            uri = Gio.File.new_for_path(filePath).get_uri();
+        } catch (_e) {
+            return;
+        }
+        let imgW = 280;
+        let imgH = 176;
+        const win = new St.BoxLayout({
+            orientation: Clutter.Orientation.VERTICAL,
+            style_class: 'ls-island-pin-win',
+            reactive: true,
+        });
+        const img = new St.Widget({
+            style: `background-image: url("${uri}"); background-size: contain; background-repeat: no-repeat; width: ${imgW}px; height: ${imgH}px; border-radius: 10px;`,
+            reactive: true,
+        });
+        const closeBtn = new St.Button({
+            style_class: 'ls-island-pin-close',
+            child: new St.Icon({icon_name: 'window-close-symbolic', icon_size: 12}),
+            reactive: true,
+            x_align: Clutter.ActorAlign.END,
+        });
+
+        const monitor = Main.layoutManager.primaryMonitor ?? Main.layoutManager.currentMonitor;
+        win.set_position((monitor?.x || 0) + Math.max(40, (monitor?.width || 1280) - imgW - 40), (monitor?.y || 0) + 72);
+
+        let dragging = false;
+        let dragOffsetX = 0;
+        let dragOffsetY = 0;
+        let stageId = 0;
+
+        const disposePin = () => {
+            if (stageId) {
+                global.stage.disconnect(stageId);
+                stageId = 0;
+            }
+            if (this._pinnedWins.has(disposePin)) {
+                this._pinnedWins.delete(disposePin);
+                Main.layoutManager.removeChrome(win);
+                win.destroy();
+            }
+        };
+
+        let lastPressMs = 0;
+        closeBtn.connect('clicked', disposePin);
+        win.connect('button-press-event', (_a, ev) => {
+            if (ev.get_button() !== Clutter.BUTTON_PRIMARY)
+                return Clutter.EVENT_PROPAGATE;
+            const rawCount = typeof ev.get_click_count === 'function' ? ev.get_click_count() : 0;
+            const nowMs = Number(ev.get_time?.() || 0) || Math.floor(GLib.get_monotonic_time() / 1000);
+            if (rawCount >= 2 || (lastPressMs > 0 && nowMs >= lastPressMs && (nowMs - lastPressMs) <= 380)) {
+                lastPressMs = 0;
+                disposePin();
+                return Clutter.EVENT_STOP;
+            }
+            lastPressMs = nowMs;
+            dragging = true;
+            const [sx, sy] = ev.get_coords();
+            dragOffsetX = sx - win.x;
+            dragOffsetY = sy - win.y;
+            if (!stageId) {
+                stageId = global.stage.connect('captured-event', (_st, sev) => {
+                    if (!dragging)
+                        return Clutter.EVENT_PROPAGATE;
+                    const t = sev.type();
+                    if (t === Clutter.EventType.MOTION) {
+                        const [mx, my] = sev.get_coords();
+                        win.set_position(Math.round(mx - dragOffsetX), Math.round(my - dragOffsetY));
+                        return Clutter.EVENT_STOP;
+                    }
+                    if (t === Clutter.EventType.BUTTON_RELEASE) {
+                        dragging = false;
+                        if (stageId) {
+                            global.stage.disconnect(stageId);
+                            stageId = 0;
+                        }
+                        return Clutter.EVENT_STOP;
+                    }
+                    return Clutter.EVENT_PROPAGATE;
+                });
+            }
+            return Clutter.EVENT_STOP;
+        });
+
+        win.connect('scroll-event', (_a, ev) => {
+            const dir = ev.get_scroll_direction();
+            const scaleDelta = dir === Clutter.ScrollDirection.UP ? 1.1 : (dir === Clutter.ScrollDirection.DOWN ? 0.9 : 1);
+            if (scaleDelta !== 1) {
+                imgW = Math.round(Math.max(160, Math.min(620, imgW * scaleDelta)));
+                imgH = Math.round(Math.max(100, Math.min(400, imgH * scaleDelta)));
+                img.set_style(`background-image: url("${uri}"); background-size: contain; background-repeat: no-repeat; width: ${imgW}px; height: ${imgH}px; border-radius: 10px;`);
+            }
+            return Clutter.EVENT_STOP;
+        });
+
+        win.add_child(closeBtn);
+        win.add_child(img);
+        this._pinnedWins.add(disposePin);
+        Main.layoutManager.addTopChrome(win, {affectsStruts: false, trackFullscreen: true});
+    }
+
+    destroy() {
+        this.closeTool();
+        for (const fn of [...this._pinnedWins])
+            fn();
+        this._pinnedWins.clear();
+    }
+}

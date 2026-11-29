@@ -2,10 +2,15 @@ import {
     classifyNotificationApp,
     computePillGlowCss,
     enrichBrowserMedia,
+    evaluateQuickCalc,
+    extractOtpCode,
     formatMs,
+    groupNotificationsByApp,
+    matchesBreakthroughKeyword,
     mergeActivities,
     normalizeAppRuleKey,
     pushToastId,
+    resolveAutomationOverrides,
     selectPrimaryActivity,
     selectToastActivities,
     shouldRelocateClock,
@@ -189,5 +194,49 @@ assert(
     toastSelection.activeToastIds.join(',') === 'notif:4,notif:3',
     'selectToastActivities preserves toast order and prunes dismissed/expired items',
 );
+
+assert(extractOtpCode('验证码', '您的验证码为 048671，请勿分享') === '048671', 'preserves leading zero');
+assert(extractOtpCode('快递', '取件码：8765') === '8765', 'pickup code');
+assert(extractOtpCode('Login', '765432 is your verification code') === '765432', 'code before cue');
+for (const body of ['123456789', '2020', '2035', '2026-11-29', '11/29', '20261129', '$9999', '¥12800',
+    '4999.00', '1234元', '127.0.0.1:8080', 'v2.1234.7', 'error code is 5000'])
+    assert(extractOtpCode('Code', body) === '', `rejects ${body}`);
+assert(extractOtpCode('Reminder', '123456') === '', 'numeric text alone is not an OTP');
+assert(matchesBreakthroughKeyword('Support', 'An URGENT request', ['', ' urgent ', null]), 'trimmed case-insensitive keyword');
+assert(!matchesBreakthroughKeyword('Support', 'Normal request', ['  ', 'urgent']), 'blank keywords do not match');
+
+const oldest = {id: 'old', desktopEntry: ' CHAT.desktop ', updatedAtMs: 1};
+const newest = {id: 'new', appId: 'chat', title: 'Latest', updatedAtMs: 3};
+const pinned = {id: 'pinned', appId: 'chat', isPinned: true};
+const otp = {id: 'otp', appId: 'chat', otpCode: '1234'};
+const breakthrough = {id: 'urgent', appId: 'chat', isKeywordBreakthrough: true};
+const notifications = [newest, oldest, pinned, otp, breakthrough, {id: 'single', appId: 'chat'}];
+assert(groupNotificationsByApp(notifications, false) === notifications, 'disabled grouping preserves input');
+const grouped = groupNotificationsByApp(notifications);
+assert(grouped.length === 5 && grouped[0].id === 'new' && grouped[0].groupCount === 2, 'newest group lead');
+assert(grouped[0].groupedIds.join(',') === 'new,old' && grouped[0].title.includes('2'), 'group IDs and count hint');
+assert(grouped[1] === pinned && grouped[2] === otp && grouped[3] === breakthrough, 'important cards remain separate');
+assert(newest.title === 'Latest' && !newest.groupCount, 'grouping does not mutate the input');
+
+for (const [expr, expected] of [
+    ['(2 + 3) * 4 - 10 / 2 % 3', '18'], ['2 ** 3 ** 2', '512'], ['-2 ** 2', '-4'], ['2 ** -2', '0.25'],
+    ['64GB to MB', '64000 MB'], ['2GiB in MiB', '2048 MiB'], ['1024KB to MB', '1.024 MB'],
+    ['1700000000', '2023-11-14T22:13:20.000Z'], ['1700000000000', '2023-11-14T22:13:20.000Z'],
+    ['2023-11-14T22:13:20Z', '1700000000'], ['2023-11-14T23:13:20+01:00', '1700000000'],
+]) {
+    const calc = evaluateQuickCalc(expr);
+    assert(calc.ok && calc.result === expected, `calculation: ${expr}`);
+}
+for (const expr of ['1 / 0', '(1 + 2', '2(3)', 'Math.sqrt(4)', '2026-02-30', '9999999999999999999']) {
+    const calc = evaluateQuickCalc(expr);
+    assert(!calc.ok && calc.result === '', `rejects invalid input: ${expr}`);
+}
+
+const fullscreen = resolveAutomationOverrides({islandCompactMaxWidth: 280}, {hasFullscreenWindow: true, monitorWidth: 2560});
+assert(fullscreen.suppressNonCriticalToast && !fullscreen.effectiveRefraction && fullscreen.compactMaxWidth === 336, 'fullscreen and wide-display overrides');
+const disabled = resolveAutomationOverrides({islandEnableAutomation: false}, {hasFullscreenWindow: true, onBattery: true, monitorWidth: 2560});
+assert(!disabled.suppressNonCriticalToast && disabled.effectiveRefraction && disabled.compactMaxWidth === 280, 'automation opt-out');
+assert(!resolveAutomationOverrides({}, {onBattery: true}).effectiveRefraction, 'battery disables refraction');
+assert(resolveAutomationOverrides({islandCompactMaxWidth: 460}, {monitorWidth: 2560}).compactMaxWidth === 480, 'wide display cap');
 
 print('ISLAND_LOGIC_OK');

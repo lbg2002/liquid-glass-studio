@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 
@@ -99,6 +100,60 @@ try:
     assert 'onBattery' in power and 'powerProfile' in power
     eff = resolve_effective_power_mode(snap2, power)
     assert eff['mode'] in ('touch-only', 'adaptive', 'eco-css', 'paused')
+
+    # New Wave 1-2 modular settings + JSON export/import round-trip (zero clipboard keys)
+    modular_updates = {
+        'island-enable-osd': False,
+        'island-enable-bluetooth': False,
+        'island-enable-audio-mixer': False,
+        'island-enable-power-events': False,
+        'island-enable-usb-mount': False,
+        'island-enable-network': True,
+        'island-enable-privacy': False,
+        'island-enable-downloads': False,
+        'island-enable-drop-shelf': False,
+        'island-enable-screenshot-card': False,
+        'island-enable-lan-share': True,
+        'island-notif-otp-copy': False,
+        'island-notif-group-by-app': False,
+        'island-notif-snooze': False,
+        'island-notif-history': False,
+        'island-notif-keywords': ['应急', '生产告警'],
+        'island-notif-focus-auto': False,
+        'island-notif-quick-reply': False,
+        'island-enable-quick-tools': False,
+        'island-enable-calendar': True,
+        'island-enable-weather': True,
+        'island-pill-wheel-action': 'track',
+        'panel-double-click-action': 'lock',
+        'top-bar-smart-adaptive': False,
+        'apply-system-osds': False,
+        'apply-focus-border': True,
+        'wallpaper-adaptive-tint': True,
+        'auto-day-night-preset': True,
+        'reduce-motion': True,
+        'island-enable-gsconnect': False,
+        'island-enable-sysmon': True,
+        'island-enable-automation': False,
+    }
+    for k, v in modular_updates.items():
+        bridge.set_value(k, v, mark_custom=False)
+    exported = bridge.export_config_json()
+    bridge.reset_defaults()
+    assert bridge.import_config_json(exported)
+    imported_snap = bridge.get_snapshot()
+    for k, v in modular_updates.items():
+        assert imported_snap[k] == v, f'Import mismatch for {k}: {imported_snap[k]} != {v}'
+    assert all('clipboard' not in k for k in imported_snap), 'Clipboard keys must not exist'
+
+    # Atomic rejection check: invalid/out-of-range later key must not allow earlier key write
+    bridge.reset_defaults()
+    bad_payload = json.dumps({
+        'island-enable-sysmon': True,
+        'island-compact-max-width': 999999999999,
+    })
+    assert bridge.import_config_json(bad_payload) is False
+    assert bridge.get_snapshot()['island-enable-sysmon'] is False
 finally:
     bridge.reset_defaults()
     reset = bridge.get_snapshot()

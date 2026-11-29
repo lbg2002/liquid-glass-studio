@@ -1,6 +1,8 @@
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import Graphene from 'gi://Graphene';
+import Meta from 'gi://Meta';
+import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import { LiquidLensOverlayEffect } from '../effects/liquidLensEffect.js';
@@ -10,9 +12,10 @@ const CENTER_PIVOT = new Graphene.Point({ x: 0.5, y: 0.5 });
 const BMS_OPT_IN_CLASS = 'bms-popup-blur-target';
 
 export class SurfaceBinder {
-    constructor({ onDockHoverChanged, onStatsChanged }) {
+    constructor({ onDockHoverChanged, onStatsChanged, onPanelDoubleClick }) {
         this._onDockHoverChanged = onDockHoverChanged;
         this._onStatsChanged = onStatsChanged;
+        this._onPanelDoubleClick = onPanelDoubleClick;
 
         this._config = null;
         this._effectiveMode = 'touch-only';
@@ -20,6 +23,7 @@ export class SurfaceBinder {
         this._globalSignals = [];
         this._watchedMenus = new WeakSet();
         this._popupWatches = new Map();
+        this._windowWatches = new Map(); // MetaWindow -> [ids]
         this._overviewVisible = false;
         this._watchedContainers = new Map(); // container -> [ids]
         this._dockContainer = null;
@@ -27,6 +31,11 @@ export class SurfaceBinder {
         this._dockBg = null;
         this._previewPopup = null;
         this._rescanTimerId = 0;
+
+        this._focusRing = null;
+        this._focusWin = null;
+        this._focusWinSignals = [];
+        this._hasMaximizedPrimary = false;
     }
 
     getStats() {
@@ -53,6 +62,7 @@ export class SurfaceBinder {
 
         if (effectiveMode === 'paused') {
             this.clearBindings();
+            this._syncFocusRing();
             return;
         }
 
@@ -66,10 +76,12 @@ export class SurfaceBinder {
             this._applyClasses(rec);
             if (rec.effect) {
                 rec.effect.updateParams(this._lensParams(rec.kind));
-                rec.effect.setDurationMs(config.springDurationMs);
+                rec.effect.setDurationMs(config.reduceMotion ? 0 : config.springDurationMs);
             }
         }
 
+        this._syncWindowWatches();
+        this._syncFocusRing();
         this._scanAll();
         this._emitStats();
     }
@@ -92,6 +104,8 @@ export class SurfaceBinder {
         this._globalSignals.push([Main.overview, Main.overview.connect('showing', () => {
             this._overviewVisible = true;
             this._bindOverview();
+            this._refreshPanelClass();
+            this._syncFocusRing();
         })]);
         this._globalSignals.push([Main.overview, Main.overview.connect('hiding', () => {
             this._overviewVisible = false;
@@ -101,9 +115,38 @@ export class SurfaceBinder {
                 else
                     this._resetInteraction(rec);
             }
+            this._refreshPanelClass();
+            this._syncFocusRing();
             this._emitStats();
         })]);
 
+        if (global.display) {
+            this._globalSignals.push([
+                global.display,
+                global.display.connect('window-created', (_d, win) => {
+                    this._watchMetaWindow(win);
+                    this._recomputeMaximizedState();
+                }),
+            ]);
+            this._globalSignals.push([
+                global.display,
+                global.display.connect('notify::focus-window', () => {
+                    this._syncFocusRing();
+                    this._recomputeMaximizedState();
+                }),
+            ]);
+        }
+        if (global.workspace_manager) {
+            this._globalSignals.push([
+                global.workspace_manager,
+                global.workspace_manager.connect('active-workspace-changed', () => {
+                    this._recomputeMaximizedState();
+                    this._syncFocusRing();
+                }),
+            ]);
+        }
+
+        this._syncWindowWatches();
         this._scanAll();
         this._emitStats();
     }
@@ -137,6 +180,9 @@ export class SurfaceBinder {
             return c.applyTopBar;
         case 'panel-btn':
             return c.applyTopBar && c.topBarTouchLiquid;
+        case 'system-osd':
+        case 'system-switcher':
+            return Boolean(c.applySystemOsds);
         default:
             return false;
         }
@@ -154,7 +200,7 @@ export class SurfaceBinder {
             radius = 99;
         else if (kind === 'overview-folder')
             radius = Math.max(20, baseRadius + 6);
-        else if (kind === 'popover')
+        else if (kind === 'popover' || kind === 'system-osd' || kind === 'system-switcher')
             radius = Math.min(34, baseRadius + 4);
 
         const shimmer = resolveShimmerColors(c);
@@ -209,11 +255,17 @@ export class SurfaceBinder {
         else if (kind === 'overview-folder')
             actor.add_style_class_name('lgs-glass-folder');
         else if (kind === 'panel') {
-            const isFloating = this._config?.topBarStyle === 'floating-pill';
-            actor.remove_style_class_name(isFloating ? 'lgs-panel-static' : 'lgs-panel-floating');
-            actor.add_style_class_name(isFloating ? 'lgs-panel-floating' : 'lgs-panel-static');
+            const wantFloating = this._shouldPanelFloat();
+            actor.remove_style_class_name(wantFloating ? 'lgs-panel-static' : 'lgs-panel-floating');
+            actor.add_style_class_name(wantFloating ? 'lgs-panel-floating' : 'lgs-panel-static');
         } else if (kind === 'panel-btn') {
             actor.add_style_class_name('lgs-panel-button');
+        } else if (kind === 'system-osd' || kind === 'system-switcher') {
+            actor.add_style_class_name('lgs-glass-popover');
+            if (this._config?.syncBlurMyShell && this._shadersAllowed())
+                actor.add_style_class_name(BMS_OPT_IN_CLASS);
+            else
+                actor.remove_style_class_name(BMS_OPT_IN_CLASS);
         }
     }
 
@@ -605,6 +657,31 @@ export class SurfaceBinder {
             scalable: false,
         });
 
+        const panelRec = this._bindings.get(Main.panel);
+        if (panelRec && !panelRec.dblClickHooked) {
+            panelRec.dblClickHooked = true;
+            panelRec.lastClickMs = 0;
+            panelRec.signals.push(Main.panel.connect('button-press-event', (_actor, event) => {
+                if (event.get_button() !== Clutter.BUTTON_PRIMARY)
+                    return Clutter.EVENT_PROPAGATE;
+                const hit = global.stage.get_event_actor(event);
+                if (hit !== Main.panel && hit !== Main.panel._leftBox &&
+                    hit !== Main.panel._centerBox && hit !== Main.panel._rightBox) {
+                    return Clutter.EVENT_PROPAGATE;
+                }
+                const rawCount = typeof event.get_click_count === 'function' ? event.get_click_count() : 0;
+                const nowMs = Number(event.get_time?.() || 0) || Math.floor(GLib.get_monotonic_time() / 1000);
+                if (rawCount >= 2 || (panelRec.lastClickMs > 0 && nowMs >= panelRec.lastClickMs &&
+                        (nowMs - panelRec.lastClickMs) <= 380)) {
+                    panelRec.lastClickMs = 0;
+                    this._onPanelDoubleClick?.();
+                    return Clutter.EVENT_STOP;
+                }
+                panelRec.lastClickMs = nowMs;
+                return Clutter.EVENT_PROPAGATE;
+            }));
+        }
+
         if (!this._config.topBarTouchLiquid)
             return;
 
@@ -644,6 +721,16 @@ export class SurfaceBinder {
 
         if (['popup-menu', 'popup-menu-boxpointer', 'modal-dialog'].some(cls => actor.has_style_class_name?.(cls)))
             this._watchPopup(actor);
+
+        if (this._config?.applySystemOsds) {
+            if (actor.has_style_class_name?.('osd-window'))
+                this._bindInteractive(actor, 'system-osd', { interactive: false, scalable: false });
+            else if (actor.has_style_class_name?.('switcher-popup') ||
+                actor.has_style_class_name?.('workspace-switcher') ||
+                actor.has_style_class_name?.('modal-dialog')) {
+                this._bindInteractive(actor, 'system-switcher', { interactive: true, scalable: false });
+            }
+        }
 
         if (this._overviewVisible && this._config?.applyOverviewGlass && actor.has_style_class_name?.('app-folder-dialog'))
             this._bindInteractive(actor, 'overview-folder', { interactive: true, scalable: true, overview: true });
@@ -847,6 +934,175 @@ export class SurfaceBinder {
         this._emitStats();
     }
 
+    _shouldPanelFloat() {
+        if (!this._config)
+            return false;
+        if (this._config.topBarSmartAdaptive)
+            return !this._hasMaximizedPrimary && !this._overviewVisible;
+        return this._config.topBarStyle === 'floating-pill';
+    }
+
+    _refreshPanelClass() {
+        const panelRec = Main.panel ? this._bindings.get(Main.panel) : null;
+        if (panelRec)
+            this._applyClasses(panelRec);
+    }
+
+    _syncWindowWatches() {
+        const needWindows = Boolean(this._config?.topBarSmartAdaptive);
+        if (!needWindows) {
+            this._clearWindowWatches();
+            if (this._hasMaximizedPrimary) {
+                this._hasMaximizedPrimary = false;
+                this._refreshPanelClass();
+            }
+            return;
+        }
+        for (const actor of global.get_window_actors?.() ?? []) {
+            if (actor.meta_window)
+                this._watchMetaWindow(actor.meta_window);
+        }
+        this._recomputeMaximizedState();
+    }
+
+    _watchMetaWindow(win) {
+        if (!win || this._windowWatches.has(win) || !this._config?.topBarSmartAdaptive)
+            return;
+        const onChange = () => this._recomputeMaximizedState();
+        const ids = [
+            win.connect('notify::maximized-horizontally', onChange),
+            win.connect('notify::maximized-vertically', onChange),
+            win.connect('notify::minimized', onChange),
+            win.connect('notify::fullscreen', onChange),
+            win.connect('workspace-changed', onChange),
+            win.connect('unmanaged', () => {
+                this._unwatchMetaWindow(win);
+                this._recomputeMaximizedState();
+            }),
+        ];
+        this._windowWatches.set(win, ids);
+    }
+
+    _unwatchMetaWindow(win) {
+        const ids = this._windowWatches.get(win);
+        if (!ids)
+            return;
+        this._windowWatches.delete(win);
+        for (const id of ids) {
+            try {
+                win.disconnect(id);
+            } catch (_e) {
+                // ignore
+            }
+        }
+    }
+
+    _clearWindowWatches() {
+        for (const win of [...this._windowWatches.keys()])
+            this._unwatchMetaWindow(win);
+    }
+
+    _recomputeMaximizedState() {
+        if (!this._config?.topBarSmartAdaptive) {
+            if (this._hasMaximizedPrimary) {
+                this._hasMaximizedPrimary = false;
+                this._refreshPanelClass();
+            }
+            return;
+        }
+        const activeWs = global.workspace_manager?.get_active_workspace?.() ?? null;
+        const primaryIdx = Main.layoutManager?.primaryIndex ?? 0;
+        let hasMax = false;
+        for (const win of this._windowWatches.keys()) {
+            if (win.minimized || win.window_type !== Meta.WindowType.NORMAL)
+                continue;
+            if (!win.is_on_all_workspaces?.() && activeWs && win.get_workspace?.() !== activeWs)
+                continue;
+            if (win.get_monitor?.() !== primaryIdx)
+                continue;
+            if (win.maximized_horizontally || win.maximized_vertically || win.is_fullscreen?.()) {
+                hasMax = true;
+                break;
+            }
+        }
+        if (hasMax !== this._hasMaximizedPrimary) {
+            this._hasMaximizedPrimary = hasMax;
+            this._refreshPanelClass();
+        }
+    }
+
+    _clearFocusWinSignals() {
+        if (this._focusWin) {
+            for (const id of this._focusWinSignals) {
+                try {
+                    this._focusWin.disconnect(id);
+                } catch (_e) {
+                    // ignore
+                }
+            }
+        }
+        this._focusWin = null;
+        this._focusWinSignals = [];
+    }
+
+    _syncFocusRing() {
+        const want = Boolean(
+            this._config?.applyFocusBorder &&
+            this._effectiveMode !== 'paused' &&
+            !this._overviewVisible,
+        );
+        if (!want) {
+            this._clearFocusWinSignals();
+            if (this._focusRing)
+                this._focusRing.visible = false;
+            return;
+        }
+        const win = global.display?.get_focus_window?.() ?? null;
+        if (!win || win.minimized || win.is_fullscreen?.() || win.window_type !== Meta.WindowType.NORMAL) {
+            this._clearFocusWinSignals();
+            if (this._focusRing)
+                this._focusRing.visible = false;
+            return;
+        }
+        if (!this._focusRing) {
+            this._focusRing = new St.Widget({
+                style_class: 'lgs-focus-ring',
+                reactive: false,
+                visible: false,
+            });
+            Main.uiGroup.add_child(this._focusRing);
+            const panelBox = Main.layoutManager?.panelBox;
+            if (panelBox?.get_parent?.() === Main.uiGroup)
+                Main.uiGroup.set_child_below_sibling(this._focusRing, panelBox);
+        }
+        if (this._focusWin !== win) {
+            this._clearFocusWinSignals();
+            this._focusWin = win;
+            const onGeom = () => this._positionFocusRing();
+            this._focusWinSignals.push(
+                win.connect('position-changed', onGeom),
+                win.connect('size-changed', onGeom),
+                win.connect('notify::minimized', () => this._syncFocusRing()),
+                win.connect('notify::fullscreen', () => this._syncFocusRing()),
+                win.connect('unmanaged', () => this._syncFocusRing()),
+            );
+        }
+        this._positionFocusRing();
+    }
+
+    _positionFocusRing() {
+        if (!this._focusRing || !this._focusWin)
+            return;
+        const rect = this._focusWin.get_frame_rect?.();
+        if (!rect || rect.width <= 0 || rect.height <= 0) {
+            this._focusRing.visible = false;
+            return;
+        }
+        this._focusRing.set_position(rect.x, rect.y);
+        this._focusRing.set_size(rect.width, rect.height);
+        this._focusRing.visible = true;
+    }
+
     clearBindings() {
         for (const rec of [...this._bindings.values()])
             this._cleanupRecord(rec, false);
@@ -858,6 +1114,12 @@ export class SurfaceBinder {
         if (this._rescanTimerId) {
             GLib.source_remove(this._rescanTimerId);
             this._rescanTimerId = 0;
+        }
+        this._clearWindowWatches();
+        this._clearFocusWinSignals();
+        if (this._focusRing) {
+            this._focusRing.destroy();
+            this._focusRing = null;
         }
         for (const [obj, id] of this._globalSignals) {
             try {

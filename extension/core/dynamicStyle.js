@@ -319,8 +319,220 @@ export class DynamicStyle {
     color: ${fgPrimary};
 }
 
+.ls-island-otp-btn {
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 999px;
+    font-size: 0.74em;
+    font-weight: 700;
+    background-color: rgba(87, 215, 232, 0.24);
+    border: 1px solid rgba(87, 215, 232, 0.45);
+    color: ${fgPrimary};
+    transition-duration: 140ms;
+}
+
+.ls-island-otp-btn:hover {
+    background-color: rgba(87, 215, 232, 0.38);
+}
+
+.ls-island-mini-snooze {
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border-radius: 999px;
+    background-color: ${chipBg};
+    color: ${fgMuted};
+    transition-duration: 140ms;
+}
+
+.ls-island-mini-snooze:hover {
+    background-color: ${chipHoverBg};
+    color: ${fgPrimary};
+}
+
+.ls-island-privacy-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    margin-right: 1px;
+}
+
+.ls-island-osd-card {
+    width: 280px;
+    padding: 8px 14px;
+    spacing: 10px;
+    border-radius: 999px;
+    background-color: ${cardBg};
+    border-top: 1px solid ${rimHighlight};
+    border-left: 1px solid ${rimSide};
+    border-right: 1px solid ${rimSide};
+    border-bottom: 1px solid ${rimBottom};
+    box-shadow: ${shadowCard};
+    color: ${fgPrimary};
+}
+
+.ls-island-osd-label {
+    font-size: 0.84em;
+    font-weight: 600;
+    color: ${fgPrimary};
+}
+
+.ls-island-osd-val {
+    font-size: 0.76em;
+    font-variant-numeric: tabular-nums;
+    color: ${fgMuted};
+}
+
+.ls-island-osd-bar-bg {
+    height: 5px;
+    border-radius: 999px;
+    background-color: ${trackBg};
+}
+
+.ls-island-osd-bar-fg {
+    height: 5px;
+    border-radius: 999px;
+    background-color: #57D7E8;
+}
+
+.ls-island-reply-row,
+.ls-island-tools-strip,
+.ls-island-tool-panel {
+    margin: 0 16px;
+    padding: 7px 10px;
+    spacing: 6px;
+    border-radius: 16px;
+    background-color: ${cardBg};
+    border: 1px solid ${rimSide};
+    box-shadow: ${shadowCard};
+    color: ${fgPrimary};
+}
+
+.ls-island-reply-entry,
+.ls-island-tool-entry {
+    padding: 5px 10px;
+    border-radius: 10px;
+    background-color: ${chipBg};
+    border: 1px solid ${rimSide};
+    color: ${fgPrimary};
+    font-size: 0.86em;
+}
+
+.ls-island-reply-send {
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 999px;
+    font-size: 0.78em;
+    font-weight: 600;
+    background-color: rgba(87, 215, 232, 0.28);
+    color: ${fgPrimary};
+}
+
+.ls-island-tools-strip {
+    padding: 5px 8px;
+    border-radius: 999px;
+    spacing: 4px;
+}
+
+.ls-island-tool-icon-btn {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border-radius: 999px;
+    background-color: transparent;
+    color: ${fgMuted};
+    transition-duration: 120ms;
+}
+
+.ls-island-tool-icon-btn:hover,
+.ls-island-tool-icon-btn-active {
+    background-color: ${chipHoverBg};
+    color: ${fgPrimary};
+}
+
+.ls-island-tool-header {
+    spacing: 6px;
+}
+
+.ls-island-tool-title {
+    font-size: 0.88em;
+    font-weight: 700;
+    color: ${fgPrimary};
+}
+
+.ls-island-tool-sub {
+    font-size: 0.78em;
+    color: ${fgMuted};
+}
+
+.ls-island-tool-row {
+    spacing: 8px;
+    padding: 3px 2px;
+}
+
+.ls-island-tool-pill {
+    height: 24px;
+    padding: 0 9px;
+    border-radius: 999px;
+    font-size: 0.76em;
+    font-weight: 600;
+    background-color: ${chipBg};
+    color: ${fgPrimary};
+}
+
+.ls-island-tool-pill:hover {
+    background-color: ${chipHoverBg};
+}
+
+.ls-island-tool-pill-active {
+    background-color: rgba(87, 215, 232, 0.28);
+    border: 1px solid rgba(87, 215, 232, 0.55);
+}
+
+.ls-island-tool-slider-hit {
+    height: 14px;
+}
+
+.ls-island-sysmon-grid {
+    spacing: 6px;
+}
+
+.ls-island-sysmon-cell {
+    padding: 6px 8px;
+    border-radius: 10px;
+    background-color: ${chipBg};
+}
+
+.ls-island-drop-item {
+    padding: 4px 8px;
+    border-radius: 10px;
+    background-color: ${chipBg};
+    spacing: 6px;
+}
+
+.ls-island-pin-win {
+    padding: 6px;
+    border-radius: 16px;
+    background-color: ${cardBg};
+    border: 1px solid ${rimHighlight};
+    box-shadow: ${shadowCard};
+}
+
+.ls-island-pin-close {
+    width: 24px;
+    height: 24px;
+    border-radius: 999px;
+    background-color: rgba(20, 24, 34, 0.72);
+    color: #FFFFFF;
+}
+
+.ls-island-pin-close:hover {
+    background-color: rgba(255, 69, 58, 0.85);
+}
+
 .ls-island-stack-footer {
     padding: 0 16px 10px 16px;
+    spacing: 6px;
 }
 
 .ls-island-clear-all-btn {
@@ -368,7 +580,7 @@ export class DynamicStyle {
         const spec = Math.max(0.06, Number(config.specularStrength) || 0.26);
         const borderStrength = Math.max(0.1, Number(config.edgeBorder) || 0.45);
         const tintAlpha = Math.max(0.05, Math.min(0.65, Number(config.tintStrength) * 0.85 + ta * 0.35));
-        const durationMs = Math.max(80, Number(config.springDurationMs) || 190);
+        const durationMs = config.reduceMotion ? 0 : Math.max(80, Number(config.springDurationMs) || 190);
 
         const rimHighlight = `rgba(255, 255, 255, ${(0.22 + spec * 0.55).toFixed(3)})`;
         const shimmerEnabled = config.shimmerStyle !== 'none' && shimmer.intensity > 0.001;
@@ -575,6 +787,12 @@ ${islandCss}
 .lgs-panel-button.lgs-pressed {
     background-color: rgba(255, 255, 255, ${(0.22 + spec * 0.28).toFixed(3)});
     box-shadow: inset 0 0 0 1px ${rimShimmer};
+}
+
+.lgs-focus-ring {
+    border-radius: 12px;
+    border: 2px solid ${rimShimmer};
+    background-color: transparent;
 }
 `;
     }

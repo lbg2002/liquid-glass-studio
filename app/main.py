@@ -53,9 +53,9 @@ APP_CSS = """
 PRESET_NOVICE_HINTS = {
     'ios27-clear': '通透自然、接近原生苹果质感，适合大多数壁纸与日常使用',
     'aurora-prism': '悬浮胶囊顶栏 + 触碰冰蓝紫罗兰扫光，喜欢氛围感可以选它',
-    'ios27-tinted': '磨砂与底色遮罩更强，桌面背景很花或浅色窗口多时最清晰',
-    'ios27-warm-dock': '保留温暖琥珀色调与暖金流光，适合暖色系桌面壁纸',
-    'ios26-vivid': '边缘彩虹色散与透镜弯曲感最明显，追求炫彩玻璃视觉可选',
+    'ubuntu-yaru-amber': '贴合 Ubuntu 原生暖橙紫氛围与 Dock，过渡和谐不突兀',
+    'frost-office': '磨砂与底色遮罩更强，白色网页与长期办公看字最清晰',
+    'cyber-night': '夜间微光暗夜模式，边缘彩虹色散与棱镜光泽更明显',
     'ultra-eco': '完全关闭 GPU 玻璃渲染，仅保留轻盈半透明描边，最省电',
 }
 
@@ -171,9 +171,10 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         content_box.append(self._stack)
         toolbar.set_content(content_box)
 
-        # Build 5 pages (QuickStart, Dynamic Island, Appearance, Surfaces, Power)
+        # Build 6 pages (QuickStart, Dynamic Island, Modules Store, Appearance, Surfaces, Power)
         self._build_quickstart_page()
         self._build_island_page()
+        self._build_modules_page()
         self._build_appearance_page()
         self._build_surfaces_page()
         self._build_power_page()
@@ -427,6 +428,33 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         status_group.add(self._row_gpu)
         box.append(status_group)
 
+        smart_group = Adw.PreferencesGroup(
+            title='壁纸联动与配置备份',
+            description='更换桌面壁纸才触发一次轻量取色；平时 0 占用',
+        )
+        self._add_switch_row(
+            smart_group, 'wallpaper-adaptive-tint', '壁纸自动提取主色调',
+            '换壁纸时自动计算适合当前壁纸的浅色/深色玻璃底色',
+        )
+        self._add_switch_row(
+            smart_group, 'auto-day-night-preset', '跟随系统深浅色自动切昼夜预设',
+            '日间浅色主题切「清透冰晶」，夜间深色主题自动切「深空黑曜棱镜」',
+        )
+        cfg_row = Adw.ActionRow(
+            title='配置导入 / 导出（JSON）',
+            subtitle='方便在新装 Ubuntu 或多台电脑之间快速同步整套液态桌面方案',
+        )
+        cfg_box = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER)
+        export_btn = Gtk.Button(label='导出配置')
+        export_btn.connect('clicked', self._on_export_config)
+        import_btn = Gtk.Button(label='导入配置')
+        import_btn.connect('clicked', self._on_import_config)
+        cfg_box.append(export_btn)
+        cfg_box.append(import_btn)
+        cfg_row.add_suffix(cfg_box)
+        smart_group.add(cfg_row)
+        box.append(smart_group)
+
         page = self._stack.add_titled(self._wrap_page(box), 'quickstart', '快速开始')
         page.set_icon_name('starred-symbolic')
 
@@ -477,6 +505,29 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             '避免超长歌名或歌词遮挡顶栏左右图标',
             160, 480, 10, is_int=True, unit='px', mark_custom=False, recommend='260 ~ 300 px',
         )
+        self._row_island_wheel = self._add_combo_row(
+            g_main,
+            'island-pill-wheel-action',
+            '胶囊悬停滚轮盲操手势',
+            '鼠标悬停在顶栏小胶囊上滑动滚轮时的快捷动作',
+            [
+                ('volume', '调节系统主音量（并弹出胶囊进度）'),
+                ('track', '切换上一首 / 下一首媒体曲目'),
+                ('none', '关闭滚轮手势'),
+            ],
+        )
+        self._row_panel_dbl = self._add_combo_row(
+            g_main,
+            'panel-double-click-action',
+            '顶栏空白处双击快捷动作',
+            '双击顶部状态栏空白区域时执行的系统快捷操作',
+            [
+                ('none', '无动作（默认）'),
+                ('toggle-island', '展开 / 收起灵动岛堆叠卡片'),
+                ('toggle-desktop', '显示桌面 / 恢复当前工作区窗口'),
+                ('lock', '立即锁定屏幕'),
+            ],
+        )
         box.append(g_main)
 
         g_sources = Adw.PreferencesGroup(
@@ -519,6 +570,32 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         )
         box.append(g_look)
 
+        g_notif2 = Adw.PreferencesGroup(
+            title='通知中心 2.0 智能化增强',
+            description='自动弹窗、验证码识别、同应用聚合与专注防打扰（不包含任何剪贴板历史监控）',
+        )
+        self._add_switch_row(g_notif2, 'island-notif-otp-copy', '验证码 / 取件码一键复制', '自动识别 4–8 位验证码并在通知卡片生成高亮复制按钮')
+        self._add_switch_row(g_notif2, 'island-notif-group-by-app', '同应用通知自动折叠聚合', '群消息连续到达时合并为单张带角标卡片，保持界面整洁')
+        self._add_switch_row(g_notif2, 'island-notif-snooze', '卡片 15 分钟“稍后提醒”', '专注时点一下闹钟按钮先收起，15 分钟后再次提醒')
+        self._add_switch_row(g_notif2, 'island-notif-history', '误关通知内存找回（不写盘）', '手滑关掉通知后可在快捷工具的“最近已关闭”里一键恢复')
+        self._add_switch_row(g_notif2, 'island-notif-focus-auto', '全屏 / 会议自动静音普通弹窗', '检测到全屏看视频、游戏或飞书/腾讯会议窗口时仅放行置顶与关键词通知')
+        self._add_switch_row(g_notif2, 'island-notif-quick-reply', '支持内联快捷回复输入框', '对带回复能力的通知或 D-Bus 扩展活动可在卡片下方原地打字回复')
+
+        kw_row = Adw.ActionRow(
+            title='强提醒破冰关键词（逗号分隔）',
+            subtitle='命中关键词的消息即使在全屏静音或被折叠时也会独立置顶弹出',
+        )
+        kw_box = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
+        self._keywords_entry = Gtk.Entry(placeholder_text='如 紧急, 取件码, 验证码, @所有人')
+        self._keywords_entry.set_width_chars(24)
+        kw_save_btn = Gtk.Button(label='保存')
+        kw_save_btn.connect('clicked', self._on_save_keywords)
+        kw_box.append(self._keywords_entry)
+        kw_box.append(kw_save_btn)
+        kw_row.add_suffix(kw_box)
+        g_notif2.add(kw_row)
+        box.append(g_notif2)
+
         self._g_island_apps = Adw.PreferencesGroup(
             title='本地应用适配与通知规则',
             description='一次性索引本地 .desktop 图标与名称（0 轮询），可针对单个软件设置“重要置顶（12秒）”或“屏蔽进岛”',
@@ -556,6 +633,65 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
 
         page = self._stack.add_titled(self._wrap_page(box), 'island', '灵动岛')
         page.set_icon_name('media-playback-start-symbolic')
+
+    # ---------------- Page 2.5: Modular Features Store ----------------
+    def _build_modules_page(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+
+        g_hw = Adw.PreferencesGroup(
+            title='硬件与系统接管模块（纯事件驱动 · 关闭即 0 内存/0 电量）',
+            description='可自由决定哪些硬件事件接管到灵动岛；不用的模块不注册任何系统监听',
+        )
+        self._add_switch_row(g_hw, 'island-enable-osd', '音量 / 亮度 / 大小写锁定接管灵动岛 OSD', '替换原生底部黑方框，按音量、屏幕亮度、键盘背光或 CapsLock 时在胶囊下方平滑呈现')
+        self._add_switch_row(g_hw, 'island-enable-bluetooth', '蓝牙设备连接与电量弹窗', '耳机、鼠标、手柄连接瞬间弹出电量和设备图标卡片')
+        self._add_switch_row(g_hw, 'island-enable-audio-mixer', '音频输出切换与分应用混音', '展开后可一键切换蓝牙耳机/扬声器，并单独调节各应用音量或静音')
+        self._add_switch_row(g_hw, 'island-enable-power-events', '电源脉冲 / 低电量 / 高功耗预警与护电开关', '插拔充电器触发轻脉冲提示，展开支持切换性能档与 80% 电池上限（主板支持时）')
+        self._add_switch_row(g_hw, 'island-enable-usb-mount', 'U 盘 / 移动硬盘即插即用与安全弹出卡', '接入外接存储后直接弹出卡片，支持一键打开目录或安全卸载')
+        self._add_switch_row(g_hw, 'island-enable-network', '网络恢复与 VPN 连接状态提醒', '仅在 NetworkManager 状态切换时通知，0 轮询；展示 VPN 状态与局域网 IP')
+        self._add_switch_row(g_hw, 'island-enable-privacy', '隐私占用状态指示点（麦克风 / 摄像头 / 录屏）', '检测到麦/摄像头/共享屏幕正在使用时，顶栏胶囊边缘亮起微光指示点')
+        box.append(g_hw)
+
+        g_wf = Adw.PreferencesGroup(
+            title='文件工作流与顶栏快捷微工具（已彻底剔除剪贴板功能）',
+            description='面向 Ubuntu 办公与日常高频场景：收起时全部休眠，不占后台 CPU',
+        )
+        self._add_switch_row(g_wf, 'island-enable-downloads', '浏览器 / 系统下载实时进度上岛', '基于内核 FileMonitor 监听下载目录（0 轮询），完成后可直接打开文件或目录')
+        self._add_switch_row(g_wf, 'island-enable-drop-shelf', '文件暂存篮（Drop Shelf 跨窗口中转）', '拖放文件到顶栏胶囊暂存，切窗口后再打开、移除或一键打包 ZIP')
+        self._add_switch_row(g_wf, 'island-enable-screenshot-card', '截图即时预览与屏幕悬浮贴图（Pin）', '新截图自动弹卡，支持复制图片、打开目录或把参考图钉在屏幕最上方')
+        self._add_switch_row(g_wf, 'island-enable-lan-share', '暂存篮临时局域网快传（按需启动 HTTP）', '点击“快传”才启动单次本地文件链接并自动复制，传完或超时自动关闭（无常驻服务）')
+        self._add_switch_row(g_wf, 'island-enable-quick-tools', '展开底部微工具条（番茄钟 / 计算换算 / 便签 / 取色 / 防息屏 / 护眼）', '集成全能安全表达式计算器、单位换算、屏幕取色、轻量 Markdown 便签与防锁屏')
+        self._add_switch_row(g_wf, 'island-enable-calendar', '系统日历会议倒计时提醒', '自动读取 GNOME 日历下场日程，会前 5 分钟通过单次定时器在胶囊浮现倒计时')
+        self._add_switch_row(g_wf, 'island-enable-weather', '按需天气与降雨预警（低频触发）', '仅切网或每 2 小时极低频异步拉取一次，仅在降雨/降温预警时轻弹卡')
+        box.append(g_wf)
+
+        g_dev = Adw.PreferencesGroup(
+            title='开发者神器与多设备协同生态',
+            description='打通手机、手表通知助手、终端长任务与场景自动化规则',
+        )
+        self._add_switch_row(g_dev, 'island-enable-gsconnect', 'GSConnect / 手机电量与消息联动', '已开启 GSConnect 时自动呈现手机电量卡片、通知与文件传输提示')
+        self._add_switch_row(g_dev, 'island-enable-sysmon', '按需唤醒的性能监控卡片（CPU / 温度 / 网速 / 功耗）', '默认收起时 0 采样 0 耗电；只有主动点开监控面板期间才按 1.2s 刷新')
+        self._add_switch_row(g_dev, 'island-enable-automation', '场景自动化策略（全屏静音 · 高分屏宽胶囊）', '全屏看视频/游戏自动抑制普通弹窗与着色器；2K/4K 大屏自动放宽胶囊最大宽度')
+
+        self._hook_row = Adw.SwitchRow(
+            title='终端长任务完成自动上岛（Bash / Zsh Hook >=15s）',
+            subtitle='开启后自动安装 ~/.bashrc / ~/.zshrc 轻钩子：编译/下载/运行超过 15 秒完成时通知灵动岛',
+        )
+        self._hook_row.set_active(self.bridge.is_shell_hook_installed())
+        self._hook_row.connect('notify::active', self._on_shell_hook_toggled)
+        g_dev.add(self._hook_row)
+
+        ctl_row = Adw.ActionRow(
+            title='开放命令行工具 liquid-ctl',
+            subtitle='示例：liquid-ctl push build --title "编译完成" --ttl 10  |  liquid-ctl share 文件名',
+        )
+        copy_ctl_btn = Gtk.Button(label='复制命令', valign=Gtk.Align.CENTER)
+        copy_ctl_btn.connect('clicked', self._on_copy_ctl_example)
+        ctl_row.add_suffix(copy_ctl_btn)
+        g_dev.add(ctl_row)
+        box.append(g_dev)
+
+        page = self._stack.add_titled(self._wrap_page(box), 'modules', '功能模块')
+        page.set_icon_name('application-x-addon-symbolic')
 
     # ---------------- Page 3: Appearance ----------------
     def _build_appearance_page(self):
@@ -727,6 +863,10 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             description='平时保持静态省电，鼠标滑过状态栏按钮时亮起胶囊高光',
         )
         self._add_switch_row(g_topbar, 'apply-top-bar', '开启顶部状态栏玻璃', '控制屏幕最上方状态栏是否应用玻璃样式')
+        self._row_topbar_smart = self._add_switch_row(
+            g_topbar, 'top-bar-smart-adaptive', '智能自适应顶栏（桌面悬浮 ↔ 最大化贴边）',
+            '无窗口最大化时顶栏自动呈现悬浮圆角胶囊；有窗口最大化贴顶时平滑变为贴边微透栏',
+        )
         self._row_topbar_style = self._add_combo_row(
             g_topbar,
             'top-bar-style',
@@ -769,6 +909,8 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         self._add_switch_row(g_popups, 'apply-quick-settings', '右上角快捷设置面板', 'Wi-Fi、音量、电源模式所在的快捷控制菜单')
         self._add_switch_row(g_popups, 'apply-panel-menus', '顶栏所有图标弹出菜单', '包括左上角“应用”“位置”以及剪贴板、系统监控等弹出菜单')
         self._add_switch_row(g_popups, 'apply-overview-glass', '概览页面（搜索框与文件夹）', '按下 Super 键进入概览时给搜索栏与应用文件夹加上玻璃感')
+        self._add_switch_row(g_popups, 'apply-system-osds', 'Alt+Tab 切换器、工作区与系统认证弹窗', '为系统 Alt+Tab 缩略图窗、Polkit 输密码弹窗等系统弹出层统一玻璃质感')
+        self._add_switch_row(g_popups, 'apply-focus-border', '当前活动窗口流光焦框提示（轻量事件驱动）', '切焦点时只在窗口切换瞬间重绘一层极细强调边，平铺多窗一目了然')
         box.append(g_popups)
 
         g_phys = Adw.PreferencesGroup(title='鼠标触碰手感（进阶）')
@@ -777,6 +919,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             subtitle='调整鼠标移入跟随高光、悬停放大、按压回弹的速度与幅度',
             expanded=False,
         )
+        self._add_switch_row(phys_exp, 'reduce-motion', '减弱动效（零过渡动画 · 更快更省电）', '开启后跳过弹簧和渐隐动画时长，瞬间响应并降低合成开销')
         self._add_switch_row(phys_exp, 'hover-specular-follow', '高光跟随鼠标指针移动', '鼠标在图标或卡片内移动时，反光焦点跟着光标走')
         self._add_slider_row(
             phys_exp, 'hover-scale', '悬停轻微放大倍率',
@@ -1070,8 +1213,9 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
 
             # Topbar sub-controls sensitivity
             topbar_on = bool(cfg.get('apply-top-bar', True))
-            for r in (self._row_topbar_style, self._row_topbar_touch, self._row_topbar_tint, self._row_topbar_opacity):
+            for r in (self._row_topbar_smart, self._row_topbar_style, self._row_topbar_touch, self._row_topbar_tint, self._row_topbar_opacity):
                 r.set_sensitive(topbar_on)
+            self._row_topbar_style.set_sensitive(topbar_on and not bool(cfg.get('top-bar-smart-adaptive', True)))
 
             # Battery auto-downgrade sensitivity
             bat_auto = bool(cfg.get('battery-auto-downgrade', True))
@@ -1085,6 +1229,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             for r in (
                 self._row_island_pos,
                 self._row_island_width,
+                self._row_island_wheel,
                 self._row_island_mpris,
                 self._row_island_notifs,
                 self._row_island_dbus,
@@ -1095,6 +1240,10 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
                 r.set_sensitive(island_on)
             self._row_island_suppress_banner.set_sensitive(island_on and notif_on)
             self._row_island_clock.set_sensitive(island_on and cfg.get('island-position', 'center') == 'center')
+            if hasattr(self, '_keywords_entry'):
+                kw_text = ', '.join(cfg.get('island-notif-keywords', []))
+                if not self._keywords_entry.has_focus() and self._keywords_entry.get_text() != kw_text:
+                    self._keywords_entry.set_text(kw_text)
             if hasattr(self, '_g_island_apps'):
                 self._g_island_apps.set_sensitive(island_on)
         finally:
@@ -1232,6 +1381,68 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         if response == 'reset':
             self.bridge.reset_defaults()
             self._show_toast('已恢复全部默认推荐设置')
+
+    def _on_save_keywords(self, _btn):
+        raw = self._keywords_entry.get_text()
+        parts = [p.strip() for p in raw.replace('，', ',').split(',') if p.strip()]
+        self.bridge.set_value('island-notif-keywords', parts, mark_custom=False)
+        self._show_toast(f'已更新 {len(parts)} 个强提醒破冰关键词')
+
+    def _on_shell_hook_toggled(self, row, _pspec):
+        if getattr(self, '_syncing_ui', False):
+            return
+        want = bool(row.get_active())
+        ok = self.bridge.set_shell_hook_installed(want)
+        if ok:
+            self._show_toast('已安装终端长任务 Hook（重新打开终端即生效）' if want else '已卸载终端长任务 Hook')
+        else:
+            self._show_toast('操作 Shell 启动脚本失败，请检查 ~/.bashrc / ~/.zshrc 权限')
+
+    def _on_copy_ctl_example(self, _btn):
+        cmd = 'liquid-ctl push build --title "编译完成" --subtitle "耗时 24s" --ttl 10'
+        display = Gdk.Display.get_default()
+        if display:
+            display.get_clipboard().set(cmd)
+        self._show_toast('已复制 liquid-ctl 示例命令')
+
+    def _on_export_config(self, _btn):
+        dialog = Gtk.FileDialog(title='导出 Liquid Shell 配置', initial_name='liquid-shell-config.json')
+        dialog.save(self, None, self._on_export_finish)
+
+    def _on_export_finish(self, dialog, res):
+        try:
+            gfile = dialog.save_finish(res)
+            path = gfile.get_path()
+            if path:
+                Path(path).write_text(self.bridge.export_config_json(), encoding='utf-8')
+                self._show_toast(f'已导出配置：{Path(path).name}')
+        except GLib.Error as err:
+            if not (hasattr(Gtk, 'DialogError') and err.matches(Gtk.DialogError.quark(), Gtk.DialogError.DISMISSED)):
+                self._show_toast('配置导出失败：无法写入所选文件')
+        except Exception:
+            self._show_toast('配置导出失败：发生未知错误')
+
+    def _on_import_config(self, _btn):
+        dialog = Gtk.FileDialog(title='导入 Liquid Shell 配置')
+        dialog.open(self, None, self._on_import_finish)
+
+    def _on_import_finish(self, dialog, res):
+        try:
+            gfile = dialog.open_finish(res)
+            path = gfile.get_path()
+            if not path:
+                self._show_toast('配置导入失败：未获取到有效本地路径')
+                return
+            raw = Path(path).read_text(encoding='utf-8')
+            if self.bridge.import_config_json(raw):
+                self._show_toast(f'已导入配置：{Path(path).name}')
+            else:
+                self._show_toast('配置文件格式或参数范围无效，已原子拒绝导入')
+        except GLib.Error as err:
+            if not (hasattr(Gtk, 'DialogError') and err.matches(Gtk.DialogError.quark(), Gtk.DialogError.DISMISSED)):
+                self._show_toast('配置导入失败：无法读取所选文件')
+        except Exception:
+            self._show_toast('配置导入失败：文件编码或格式无效')
 
 
 class LiquidGlassApp(Adw.Application):
