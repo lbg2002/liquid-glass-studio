@@ -160,6 +160,8 @@ export default class LiquidGlassStudioExtension extends Extension {
             islandEnableNotifications: s.get_boolean('island-enable-notifications'),
             islandSuppressSystemBanner: s.get_boolean('island-suppress-system-banner'),
             islandPillGlow: s.get_boolean('island-pill-glow'),
+            islandNotifPinnedApps: s.get_strv('island-notif-pinned-apps'),
+            islandNotifMutedApps: s.get_strv('island-notif-muted-apps'),
         };
     }
 

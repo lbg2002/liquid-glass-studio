@@ -1,6 +1,8 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
+import {enrichBrowserMedia} from '../islandLogic.js';
+
 const MPRIS_PREFIX = 'org.mpris.MediaPlayer2.';
 const MPRIS_PATH = '/org/mpris/MediaPlayer2';
 const MPRIS_ROOT_IFACE = 'org.mpris.MediaPlayer2';
@@ -70,30 +72,41 @@ export class MprisProvider {
     getActivities() {
         return Array.from(this._players.values())
             .filter(rec => rec.title)
-            .map(rec => ({
-                id: `mpris:${rec.busName}`,
-                kind: 'mpris',
-                busName: rec.busName,
-                appId: rec.busName.slice(MPRIS_PREFIX.length),
-                desktopEntry: rec.desktopEntry,
-                trackId: rec.trackId,
-                canSeek: rec.canSeek,
-                title: rec.title,
-                subtitle: rec.artist,
-                lyric: '',
-                nextLyric: '',
-                coverUri: rec.artUrl,
-                coverPath: '',
-                iconName: 'audio-x-generic-symbolic',
-                accentHex: '',
-                sourceLabel: rec.identity || this._friendlyName(rec.busName),
-                playing: rec.playing,
-                positionMs: rec.positionMs,
-                durationMs: rec.durationMs,
-                updatedAtMs: rec.updatedAtMs,
-                priority: rec.playing ? 50 : 10,
-                canControl: true,
-            }));
+            .map(rec => {
+                const web = enrichBrowserMedia({
+                    busName: rec.busName,
+                    identity: rec.identity,
+                    title: rec.title,
+                    subtitle: rec.artist,
+                    url: rec.url,
+                });
+                const fallbackSource = rec.identity || this._friendlyName(rec.busName);
+                return {
+                    id: `mpris:${rec.busName}`,
+                    kind: 'mpris',
+                    busName: rec.busName,
+                    appId: rec.busName.slice(MPRIS_PREFIX.length),
+                    desktopEntry: rec.desktopEntry,
+                    trackId: rec.trackId,
+                    canSeek: rec.canSeek,
+                    title: web.matched ? (web.title || rec.title) : rec.title,
+                    subtitle: web.matched ? (web.subtitle || rec.artist) : rec.artist,
+                    lyric: '',
+                    nextLyric: '',
+                    coverUri: rec.artUrl,
+                    coverPath: '',
+                    iconName: 'audio-x-generic-symbolic',
+                    accentHex: web.matched ? (web.accentHex || '') : '',
+                    sourceLabel: web.matched ? (web.sourceLabel || fallbackSource) : fallbackSource,
+                    webMediaSite: web.matched ? (web.siteName || '') : '',
+                    playing: rec.playing,
+                    positionMs: rec.positionMs,
+                    durationMs: rec.durationMs,
+                    updatedAtMs: rec.updatedAtMs,
+                    priority: rec.playing ? 50 : 10,
+                    canControl: true,
+                };
+            });
     }
 
     _friendlyName(busName) {
@@ -123,6 +136,7 @@ export class MprisProvider {
             title: '',
             artist: '',
             artUrl: '',
+            url: '',
             playing: false,
             positionMs: 0,
             durationMs: 0,
@@ -296,12 +310,14 @@ export class MprisProvider {
                 ? artistRaw.filter(Boolean).join(' / ')
                 : (typeof artistRaw === 'string' ? artistRaw : '');
             const artUrl = typeof md['mpris:artUrl'] === 'string' ? md['mpris:artUrl'].trim() : '';
+            const url = typeof md['xesam:url'] === 'string' ? md['xesam:url'].trim() : '';
             const lenUsec = Number(md['mpris:length'] || 0);
             const trackIdRaw = md['mpris:trackid'];
             const trackId = typeof trackIdRaw === 'string' ? trackIdRaw.trim() : '';
             rec.title = title;
             rec.artist = artist;
             rec.artUrl = artUrl;
+            rec.url = url;
             rec.trackId = trackId;
             rec.durationMs = lenUsec > 0 ? Math.round(lenUsec / 1000) : 0;
         }

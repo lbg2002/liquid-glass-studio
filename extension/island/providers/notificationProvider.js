@@ -3,7 +3,10 @@ import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 
+import {classifyNotificationApp} from '../islandLogic.js';
+
 const FRESH_MS = 6500;
+const PINNED_FRESH_MS = 12000;
 
 export class NotificationProvider {
     constructor({onChanged, onActivateWindow} = {}) {
@@ -11,6 +14,8 @@ export class NotificationProvider {
         this._onActivateWindow = onActivateWindow;
         this._running = false;
         this._suppressBanner = true;
+        this._pinnedApps = [];
+        this._mutedApps = [];
 
         this._traySignals = [];
         this._sourceSignals = new Map(); // Source -> { addId, remId, destroyId, policyId }
@@ -68,6 +73,27 @@ export class NotificationProvider {
         }
     }
 
+    setAppRules({pinnedApps = [], mutedApps = []} = {}) {
+        const nextPinned = Array.isArray(pinnedApps) ? pinnedApps.map(String) : [];
+        const nextMuted = Array.isArray(mutedApps) ? mutedApps.map(String) : [];
+        const samePinned = JSON.stringify(this._pinnedApps) === JSON.stringify(nextPinned);
+        const sameMuted = JSON.stringify(this._mutedApps) === JSON.stringify(nextMuted);
+        if (samePinned && sameMuted)
+            return;
+        this._pinnedApps = nextPinned;
+        this._mutedApps = nextMuted;
+        this._rescheduleFreshTimer();
+        this._emit();
+    }
+
+    _ruleForRecord(rec) {
+        return classifyNotificationApp(
+            [rec.desktopEntry, rec.source?.policy?.id, rec.appName],
+            this._pinnedApps,
+            this._mutedApps,
+        );
+    }
+
     _attachSource(source, existing = false) {
         if (!source || this._sourceSignals.has(source))
             return;
@@ -122,13 +148,6 @@ export class NotificationProvider {
                 return;
         }
 
-        const now = Date.now();
-        const id = `notif:${this._nextId++}`;
-        const freshUntilMs = isExisting ? 0 : now + FRESH_MS;
-
-        if (!isExisting && this._suppressBanner && !notification.acknowledged)
-            notification.acknowledged = true;
-
         const readNotif = () => ({
             title: (notification.title || source.title || '通知').trim(),
             body: (notification.body || '').replace(/\s+/g, ' ').trim(),
@@ -144,6 +163,19 @@ export class NotificationProvider {
         });
 
         const initial = readNotif();
+        const initialRule = classifyNotificationApp(
+            [initial.desktopEntry, source.policy?.id, initial.appName],
+            this._pinnedApps,
+            this._mutedApps,
+        );
+        const now = Date.now();
+        const id = `notif:${this._nextId++}`;
+        const freshWindowMs = initialRule === 'muted' ? 0 : (initialRule === 'pinned' ? PINNED_FRESH_MS : FRESH_MS);
+        const freshUntilMs = isExisting || freshWindowMs === 0 ? 0 : now + freshWindowMs;
+
+        if (!isExisting && this._suppressBanner && !notification.acknowledged)
+            notification.acknowledged = true;
+
         const rec = {
             id,
             source,
@@ -167,9 +199,11 @@ export class NotificationProvider {
             notification.connect('notify::acknowledged', () => {
                 if (!this._items.has(id) || rec.suppressingAck || notification.acknowledged)
                     return;
-                rec.freshUntilMs = Date.now() + FRESH_MS;
-                this._rescheduleFreshTimer();
                 Object.assign(rec, readNotif());
+                const curRule = this._ruleForRecord(rec);
+                const winMs = curRule === 'muted' ? 0 : (curRule === 'pinned' ? PINNED_FRESH_MS : FRESH_MS);
+                rec.freshUntilMs = winMs > 0 ? Date.now() + winMs : 0;
+                this._rescheduleFreshTimer();
                 if (this._suppressBanner) {
                     rec.suppressingAck = true;
                     try {
@@ -263,14 +297,25 @@ export class NotificationProvider {
     }
 
     getUnreadCount() {
-        return this._items.size;
+        let count = 0;
+        for (const rec of this._items.values()) {
+            if (this._ruleForRecord(rec) !== 'muted')
+                count++;
+        }
+        return count;
     }
 
     getActivities() {
         const now = Date.now();
-        return Array.from(this._items.values()).map(rec => {
+        const out = [];
+        for (const rec of this._items.values()) {
+            const rule = this._ruleForRecord(rec);
+            if (rule === 'muted')
+                continue;
+            const isPinned = rule === 'pinned';
             const isFresh = rec.freshUntilMs > now;
-            return {
+            const baseSource = rec.appName || '系统通知';
+            out.push({
                 id: rec.id,
                 kind: 'notification',
                 notifId: rec.id,
@@ -290,17 +335,19 @@ export class NotificationProvider {
                 coverPath: '',
                 gicon: rec.gicon,
                 iconName: rec.iconName,
-                accentHex: '#FF9F0A',
-                sourceLabel: rec.appName || '系统通知',
+                accentHex: isPinned ? '#FF453A' : '#FF9F0A',
+                sourceLabel: isPinned ? `置顶 · ${baseSource}` : baseSource,
+                isPinned,
                 playing: false,
                 isFresh,
                 positionMs: 0,
                 durationMs: 0,
                 updatedAtMs: rec.timestamp,
-                priority: isFresh ? 90 : 30,
+                priority: isPinned ? (isFresh ? 95 : 45) : (isFresh ? 90 : 30),
                 notifActions: rec.actions.map(a => ({id: a.id, label: a.label})),
-            };
-        });
+            });
+        }
+        return out;
     }
 
     activate(notifId) {
@@ -356,10 +403,12 @@ export class NotificationProvider {
     }
 
     clearAll() {
-        const entries = [...this._items.entries()];
+        const entries = [...this._items.entries()]
+            .filter(([_id, rec]) => this._ruleForRecord(rec) !== 'muted');
         if (entries.length === 0)
             return;
-        this._items.clear();
+        for (const [id] of entries)
+            this._items.delete(id);
         this._rescheduleFreshTimer();
         for (const [_id, rec] of entries) {
             this._cleanupRecord(rec);

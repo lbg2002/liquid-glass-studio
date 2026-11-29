@@ -70,12 +70,30 @@ try:
         'island-enable-notifications': False,
         'island-suppress-system-banner': False,
         'island-pill-glow': False,
+        'island-notif-pinned-apps': ['wechat', 'bytedance-feishu'],
+        'island-notif-muted-apps': ['notify-send'],
     }
     for k, v in island_updates.items():
         bridge.set_value(k, v, mark_custom=False)
     snap3 = SettingsBridge().get_snapshot()
     for k, v in island_updates.items():
         assert snap3[k] == v, k
+
+    bridge.set_notification_app_rule('QQ.desktop', 'pinned')
+    assert 'qq' in bridge.get_snapshot()['island-notif-pinned-apps']
+    bridge.set_notification_app_rule('qq', 'muted')
+    snap_rules = bridge.get_snapshot()
+    assert 'qq' not in snap_rules['island-notif-pinned-apps']
+    assert 'qq' in snap_rules['island-notif-muted-apps']
+    discovered = bridge.discover_local_apps()
+    assert isinstance(discovered, list) and any(item['key'] == 'qq' and item['rule'] == 'muted' for item in discovered)
+
+    # Muted short key must take precedence over pinned dotted key in discover_local_apps too
+    bridge.set_value('island-notif-pinned-apps', ['com.qq.im'], mark_custom=False)
+    bridge.set_value('island-notif-muted-apps', ['qq'], mark_custom=False)
+    if any(item['desktopId'].lower().startswith('qq') for item in bridge.discover_local_apps()):
+        qq_item = next(item for item in bridge.discover_local_apps() if item['desktopId'].lower().startswith('qq'))
+        assert qq_item['rule'] == 'muted', qq_item
 
     power = bridge.query_system_power()
     assert 'onBattery' in power and 'powerProfile' in power
@@ -95,6 +113,8 @@ finally:
     assert reset['island-enable-notifications'] is True
     assert reset['island-suppress-system-banner'] is True
     assert reset['island-pill-glow'] is True
+    assert reset['island-notif-pinned-apps'] == []
+    assert reset['island-notif-muted-apps'] == []
     assert reset['shimmer-style'] == 'none'
     assert reset['shimmer-intensity'] == 0.0
     assert reset['shimmer-sweep-on-touch'] is False

@@ -44,6 +44,198 @@ export function computePillGlowCss(accentHex, isDark = true) {
     );
 }
 
+export function normalizeAppRuleKey(raw) {
+    if (typeof raw !== 'string')
+        return '';
+    return raw.trim().toLowerCase().replace(/\.desktop$/, '');
+}
+
+export function classifyNotificationApp(candidates = [], pinnedApps = [], mutedApps = []) {
+    const tokens = new Set();
+    for (const c of candidates) {
+        const norm = normalizeAppRuleKey(c);
+        if (!norm)
+            continue;
+        tokens.add(norm);
+        if (norm.includes('.')) {
+            const last = norm.split('.').pop();
+            if (last && last.length >= 2)
+                tokens.add(last);
+        }
+    }
+    if (tokens.size === 0)
+        return 'default';
+
+    const matchesList = list => {
+        for (const entry of list || []) {
+            const key = normalizeAppRuleKey(entry);
+            if (!key)
+                continue;
+            if (tokens.has(key))
+                return true;
+            if (key.includes('.')) {
+                const last = key.split('.').pop();
+                if (last && tokens.has(last))
+                    return true;
+            }
+        }
+        return false;
+    };
+
+    if (matchesList(mutedApps))
+        return 'muted';
+    if (matchesList(pinnedApps))
+        return 'pinned';
+    return 'default';
+}
+
+const BROWSER_LABELS = [
+    ['msedge', 'Edge'],
+    ['edge', 'Edge'],
+    ['firefox', 'Firefox'],
+    ['zen', 'Zen'],
+    ['brave', 'Brave'],
+    ['vivaldi', 'Vivaldi'],
+    ['opera', 'Opera'],
+    ['google-chrome', 'Chrome'],
+    ['chrome', 'Chrome'],
+    ['chromium', 'Chrome'],
+    ['plasma-browser-integration', 'Browser'],
+];
+
+const WEB_MEDIA_SITES = [
+    {
+        siteName: '哔哩哔哩',
+        accentHex: '#FB7299',
+        hosts: ['bilibili.com', 'b23.tv'],
+        titleRe: /\s*[-_]\s*哔哩哔哩.*$|_bilibili$/i,
+    },
+    {
+        siteName: 'YouTube Music',
+        accentHex: '#FF0033',
+        hosts: ['music.youtube.com'],
+        titleRe: /\s*-\s*YouTube Music$/i,
+    },
+    {
+        siteName: 'YouTube',
+        accentHex: '#FF0033',
+        hosts: ['youtube.com', 'youtu.be'],
+        titleRe: /\s*-\s*YouTube$/i,
+    },
+    {
+        siteName: '网易云音乐',
+        accentHex: '#E60026',
+        hosts: ['music.163.com'],
+        titleRe: /\s*-\s*(?:单曲|专辑|歌单)?\s*-?\s*网易云音乐$/i,
+    },
+    {
+        siteName: 'QQ 音乐',
+        accentHex: '#31C27C',
+        hosts: ['y.qq.com'],
+        titleRe: /\s*-\s*QQ音乐.*$/i,
+    },
+    {
+        siteName: 'Spotify',
+        accentHex: '#1DB954',
+        hosts: ['open.spotify.com'],
+        titleRe: /\s*-\s*Spotify$/i,
+    },
+    {
+        siteName: 'Apple Music',
+        accentHex: '#FA243C',
+        hosts: ['music.apple.com'],
+        titleRe: /\s*-\s*Apple Music$/i,
+    },
+    {
+        siteName: '抖音',
+        accentHex: '#FE2C55',
+        hosts: ['douyin.com'],
+        titleRe: /\s*-\s*抖音$/i,
+    },
+    {
+        siteName: 'SoundCloud',
+        accentHex: '#FF5500',
+        hosts: ['soundcloud.com'],
+        titleRe: /\s*-\s*SoundCloud$/i,
+    },
+    {
+        siteName: 'Twitch',
+        accentHex: '#9146FF',
+        hosts: ['twitch.tv'],
+        titleRe: /\s*-\s*Twitch$/i,
+    },
+];
+
+function extractUrlHost(rawUrl) {
+    if (typeof rawUrl !== 'string')
+        return '';
+    const trimmed = rawUrl.trim();
+    if (!/^https?:\/\//i.test(trimmed))
+        return '';
+    const m = trimmed.match(/^https?:\/\/([^/:?#]+)/i);
+    return m ? m[1].toLowerCase().replace(/^www\./, '') : '';
+}
+
+function detectBrowserLabel(busName, identity) {
+    const combined = `${busName || ''} ${identity || ''}`.toLowerCase();
+    for (const [needle, label] of BROWSER_LABELS) {
+        if (combined.includes(needle))
+            return label;
+    }
+    return '';
+}
+
+export function enrichBrowserMedia({busName = '', identity = '', title = '', subtitle = '', url = ''} = {}) {
+    const browserLabel = detectBrowserLabel(busName, identity);
+    const host = extractUrlHost(url);
+    const isBrowser = Boolean(browserLabel || host);
+    const origTitle = typeof title === 'string' ? title.trim() : '';
+    const origSub = typeof subtitle === 'string' ? subtitle.trim() : '';
+
+    if (!isBrowser) {
+        return {
+            matched: false,
+            siteName: '',
+            title: origTitle,
+            subtitle: origSub,
+            sourceLabel: identity || '',
+            accentHex: '',
+        };
+    }
+
+    let site = null;
+    for (const entry of WEB_MEDIA_SITES) {
+        const hostHit = host && entry.hosts.some(h => host === h || host.endsWith(`.${h}`));
+        const titleHit = origTitle && entry.titleRe.test(origTitle);
+        if (hostHit || titleHit) {
+            site = entry;
+            break;
+        }
+    }
+
+    const label = browserLabel || 'Browser';
+    if (site) {
+        const cleaned = origTitle ? origTitle.replace(site.titleRe, '').trim() : '';
+        return {
+            matched: true,
+            siteName: site.siteName,
+            title: cleaned || origTitle,
+            subtitle: origSub || site.siteName,
+            sourceLabel: `${site.siteName} · ${label}`,
+            accentHex: site.accentHex,
+        };
+    }
+
+    return {
+        matched: true,
+        siteName: host || '',
+        title: origTitle,
+        subtitle: origSub || host || label,
+        sourceLabel: host ? `${host} · ${label}` : label,
+        accentHex: '',
+    };
+}
+
 function matchMprisTarget(dbusItem, mprisList) {
     const target = (dbusItem.mprisBusName || dbusItem.appId || '').trim().toLowerCase();
     if (!target)

@@ -334,6 +334,14 @@
       <default>true</default>
       <summary>Show subtle colored ambient glow on compact Dynamic Island pill during playback</summary>
     </key>
+    <key type="as" name="island-notif-pinned-apps">
+      <default>[]</default>
+      <summary>Application IDs or names whose notifications are prioritized and surfaced longer in Dynamic Island</summary>
+    </key>
+    <key type="as" name="island-notif-muted-apps">
+      <default>[]</default>
+      <summary>Application IDs or names whose notifications are hidden from Dynamic Island</summary>
+    </key>
 
     <!-- Telemetry Snapshot -->
     <key type="s" name="runtime-status-json">

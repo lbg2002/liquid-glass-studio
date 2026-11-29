@@ -1,7 +1,10 @@
 import {
+    classifyNotificationApp,
     computePillGlowCss,
+    enrichBrowserMedia,
     formatMs,
     mergeActivities,
+    normalizeAppRuleKey,
     selectPrimaryActivity,
     shouldRelocateClock,
 } from '../extension/island/islandLogic.js';
@@ -125,5 +128,41 @@ assert(mprisActionMerged[0].actions?.length === 1 && mprisActionMerged[0].dbusAp
 // Pill glow CSS generation
 const glowCss = computePillGlowCss('#FF66AA', true);
 assert(glowCss.includes('background-gradient-start:') && glowCss.includes('rgba(255, 102, 170'), 'Pill glow CSS uses accent color');
+
+// App notification rule normalization & matching
+assert(normalizeAppRuleKey(' Bytedance-Feishu.desktop ') === 'bytedance-feishu', 'normalizeAppRuleKey strips .desktop');
+assert(classifyNotificationApp(['QQ.desktop', 'QQ'], ['qq'], []) === 'pinned', 'Matches pinned app');
+assert(classifyNotificationApp(['org.gnome.Nautilus.desktop'], ['nautilus'], ['nautilus']) === 'muted', 'Muted takes precedence over pinned');
+assert(classifyNotificationApp(['wechat'], ['qq'], ['slack']) === 'default', 'Unmatched app stays default');
+
+// Browser / web media enrichment
+const bili = enrichBrowserMedia({
+    busName: 'org.mpris.MediaPlayer2.chromium.instance1234',
+    identity: 'Google Chrome',
+    title: 'GNOME 50 深度体验_哔哩哔哩_bilibili',
+    subtitle: '',
+    url: 'https://www.bilibili.com/video/BV1xx411c7mD',
+});
+assert(bili.matched && bili.siteName === '哔哩哔哩', 'Bilibili site detected');
+assert(bili.title === 'GNOME 50 深度体验', 'Bilibili suffix stripped');
+assert(bili.sourceLabel === '哔哩哔哩 · Chrome' && bili.accentHex === '#FB7299', 'Bilibili sourceLabel & accent');
+
+const ytMusic = enrichBrowserMedia({
+    busName: 'org.mpris.MediaPlayer2.firefox.instance9',
+    identity: 'Mozilla Firefox',
+    title: 'Midnight City - YouTube Music',
+    subtitle: 'M83',
+    url: 'https://music.youtube.com/watch?v=123',
+});
+assert(ytMusic.matched && ytMusic.siteName === 'YouTube Music', 'YouTube Music site detected');
+assert(ytMusic.title === 'Midnight City' && ytMusic.sourceLabel === 'YouTube Music · Firefox', 'YT Music cleaned title');
+
+const nativePlayer = enrichBrowserMedia({
+    busName: 'org.mpris.MediaPlayer2.sodam',
+    identity: 'SodaM',
+    title: '天亮以前说再见',
+    subtitle: '徐化文',
+});
+assert(nativePlayer.matched === false && nativePlayer.title === '天亮以前说再见', 'Native player untouched');
 
 print('ISLAND_LOGIC_OK');

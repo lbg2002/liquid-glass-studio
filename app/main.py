@@ -519,6 +519,41 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         )
         box.append(g_look)
 
+        self._g_island_apps = Adw.PreferencesGroup(
+            title='本地应用适配与通知规则',
+            description='一次性索引本地 .desktop 图标与名称（0 轮询），可针对单个软件设置“重要置顶（12秒）”或“屏蔽进岛”',
+        )
+        self._row_apps_summary = Adw.ActionRow(title='已扫描本机媒体 / 通讯 / 浏览器', subtitle='扫描中…')
+        rescan_btn = Gtk.Button(label='重新扫描', valign=Gtk.Align.CENTER)
+        rescan_btn.connect('clicked', self._on_rescan_apps_clicked)
+        self._row_apps_summary.add_suffix(rescan_btn)
+        self._g_island_apps.add(self._row_apps_summary)
+
+        custom_row = Adw.ActionRow(
+            title='手动添加应用规则',
+            subtitle='输入 desktop ID、应用英文名或通知名（例如 feishu / wechat / qq）',
+        )
+        custom_box = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
+        self._custom_app_entry = Gtk.Entry(placeholder_text='如 qq 或 org.telegram.desktop')
+        self._custom_app_entry.set_width_chars(20)
+        pin_add_btn = Gtk.Button(label='置顶')
+        pin_add_btn.connect('clicked', lambda _b: self._on_add_custom_app_rule('pinned'))
+        mute_add_btn = Gtk.Button(label='屏蔽', css_classes=['destructive-action'])
+        mute_add_btn.connect('clicked', lambda _b: self._on_add_custom_app_rule('muted'))
+        custom_box.append(self._custom_app_entry)
+        custom_box.append(pin_add_btn)
+        custom_box.append(mute_add_btn)
+        custom_row.add_suffix(custom_box)
+        self._g_island_apps.add(custom_row)
+
+        self._app_rules_list = Gtk.ListBox(
+            selection_mode=Gtk.SelectionMode.NONE,
+            css_classes=['boxed-list'],
+        )
+        self._g_island_apps.add(self._app_rules_list)
+        box.append(self._g_island_apps)
+        self._rebuild_island_app_rules_list()
+
         page = self._stack.add_titled(self._wrap_page(box), 'island', '灵动岛')
         page.set_icon_name('media-playback-start-symbolic')
 
@@ -906,8 +941,85 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
     def _on_settings_changed(self, _settings, key: str):
         if key in ('runtime-status-json', 'bms-backup-json'):
             return
+        if key in ('island-notif-pinned-apps', 'island-notif-muted-apps'):
+            self._rebuild_island_app_rules_list()
         self._refresh_all_ui()
         self._refresh_telemetry()
+
+    def _rebuild_island_app_rules_list(self):
+        if not hasattr(self, '_app_rules_list'):
+            return
+        while True:
+            child = self._app_rules_list.get_first_child()
+            if child is None:
+                break
+            self._app_rules_list.remove(child)
+
+        apps = self.bridge.discover_local_apps()
+        pinned_cnt = sum(1 for a in apps if a['rule'] == 'pinned')
+        muted_cnt = sum(1 for a in apps if a['rule'] == 'muted')
+        self._row_apps_summary.set_subtitle(
+            f'共发现 {len(apps)} 个高频适配应用 · 置顶 {pinned_cnt} 个 · 屏蔽 {muted_cnt} 个'
+        )
+
+        modes = [('default', '默认'), ('pinned', '重要置顶'), ('muted', '屏蔽进岛')]
+        labels = [label for _, label in modes]
+
+        prev_sync = getattr(self, '_syncing_ui', False)
+        self._syncing_ui = True
+        try:
+            if not apps:
+                empty = Adw.ActionRow(
+                    title='暂未扫描到匹配的桌面应用',
+                    subtitle='可在上方输入框直接按应用 ID 或名称添加通知规则',
+                )
+                self._app_rules_list.append(empty)
+                return
+
+            for item in apps[:24]:
+                row = Adw.ActionRow(
+                    title=item['name'],
+                    subtitle=f"{item['categoryLabel']} · 标识：{item['key']}",
+                )
+                if item['gicon'] is not None:
+                    icon = Gtk.Image.new_from_gicon(item['gicon'])
+                else:
+                    icon = Gtk.Image.new_from_icon_name('application-x-executable-symbolic')
+                icon.set_pixel_size(24)
+                row.add_prefix(icon)
+
+                combo = Gtk.DropDown.new_from_strings(labels)
+                combo.set_valign(Gtk.Align.CENTER)
+                sel_idx = next((i for i, (m, _) in enumerate(modes) if m == item['rule']), 0)
+                combo.set_selected(sel_idx)
+                app_key = item['key']
+
+                def _on_mode_changed(dd, _pspec, k=app_key):
+                    if self._syncing_ui:
+                        return
+                    idx = dd.get_selected()
+                    mode = modes[idx][0] if 0 <= idx < len(modes) else 'default'
+                    self.bridge.set_notification_app_rule(k, mode)
+
+                combo.connect('notify::selected', _on_mode_changed)
+                row.add_suffix(combo)
+                self._app_rules_list.append(row)
+        finally:
+            self._syncing_ui = prev_sync
+
+    def _on_rescan_apps_clicked(self, _btn):
+        self._rebuild_island_app_rules_list()
+        self._show_toast('已重新索引本机 .desktop 桌面应用列表')
+
+    def _on_add_custom_app_rule(self, mode: str):
+        raw = self._custom_app_entry.get_text().strip()
+        norm = self.bridge.set_notification_app_rule(raw, mode)
+        if not norm:
+            self._show_toast('请输入应用名称或 desktop ID')
+            return
+        self._custom_app_entry.set_text('')
+        label = '重要置顶' if mode == 'pinned' else '屏蔽进岛'
+        self._show_toast(f'已将「{norm}」设为{label}')
 
     def _refresh_all_ui(self):
         cfg = self.bridge.get_snapshot()
@@ -983,6 +1095,8 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
                 r.set_sensitive(island_on)
             self._row_island_suppress_banner.set_sensitive(island_on and notif_on)
             self._row_island_clock.set_sensitive(island_on and cfg.get('island-position', 'center') == 'center')
+            if hasattr(self, '_g_island_apps'):
+                self._g_island_apps.set_sensitive(island_on)
         finally:
             self._syncing_ui = False
 

@@ -524,6 +524,8 @@ export class IslandView {
                 this._smFallbackIcon.gicon = gicon;
                 this._lgFallbackIcon.gicon = gicon;
             } else {
+                this._smFallbackIcon.gicon = null;
+                this._lgFallbackIcon.gicon = null;
                 this._smFallbackIcon.icon_name = iconName;
                 this._lgFallbackIcon.icon_name = iconName;
             }

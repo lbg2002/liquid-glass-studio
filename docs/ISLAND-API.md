@@ -2,6 +2,8 @@
 
 `Liquid Shell` exposes a lightweight, theme-independent session D-Bus service so **any Linux desktop app, CLI tool, or browser bridge** can display Live Activities, progress bars, lyrics, or interactive cards in the GNOME top bar — with zero polling and automatic crash cleanup.
 
+In addition to explicit D-Bus pushes, Liquid Shell automatically indexes installed `.desktop` applications (matching app icons, localized names, and click-to-launch fallbacks), enriches browser MPRIS streams (Bilibili, YouTube / YouTube Music, NetEase Cloud Music, QQ Music, Spotify, Apple Music, Douyin, Twitch, SoundCloud), and honors per-app notification rules configured in the Liquid Shell Manager (`pinned` / `muted`).
+
 ## Service Coordinates
 
 | Field | Value |

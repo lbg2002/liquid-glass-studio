@@ -1,6 +1,7 @@
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import { ClockRelocator } from './clockRelocator.js';
+import {AppCatalog} from './appCatalog.js';
+import {ClockRelocator} from './clockRelocator.js';
 import {
     mergeActivities,
     selectPrimaryActivity,
@@ -21,6 +22,7 @@ export class IslandController {
         this._current = null;
 
         this._clock = new ClockRelocator();
+        this._catalog = new AppCatalog();
         this._mpris = new MprisProvider(() => this._recompute(true));
         this._dbus = new DbusActivityProvider(() => this._recompute(true));
         this._notifications = new NotificationProvider({
@@ -56,6 +58,9 @@ export class IslandController {
                 this._config?.islandEnabled && this._config?.islandEnableNotifications !== false,
             ),
             unreadNotifications: this._notifications.getUnreadCount(),
+            catalogApps: this._catalog.size,
+            pinnedRuleCount: (this._config?.islandNotifPinnedApps || []).length,
+            mutedRuleCount: (this._config?.islandNotifMutedApps || []).length,
         };
     }
 
@@ -67,6 +72,7 @@ export class IslandController {
             this._mpris.destroy();
             this._dbus.destroy();
             this._notifications.destroy();
+            this._catalog.destroy();
             this._preferredId = null;
             this._activities = [];
             this._current = null;
@@ -83,6 +89,8 @@ export class IslandController {
             return;
         }
 
+        this._catalog.start();
+
         if (config.islandEnableMpris)
             this._mpris.start();
         else
@@ -98,6 +106,10 @@ export class IslandController {
                 suppressBanner: config.islandSuppressSystemBanner !== false,
             });
             this._notifications.setSuppressBanner(config.islandSuppressSystemBanner !== false);
+            this._notifications.setAppRules({
+                pinnedApps: config.islandNotifPinnedApps,
+                mutedApps: config.islandNotifMutedApps,
+            });
         } else {
             this._notifications.destroy();
         }
@@ -122,6 +134,17 @@ export class IslandController {
             ? this._notifications.getActivities()
             : [];
         const merged = mergeActivities(mprisList, dbusList, notifList);
+        for (const item of merged) {
+            const appEntry = this._catalog.resolve(item);
+            if (!appEntry)
+                continue;
+            if (!item.desktopEntry)
+                item.desktopEntry = appEntry.desktopId;
+            if (!item.gicon && appEntry.gicon)
+                item.gicon = appEntry.gicon;
+            if (item.kind === 'mpris' && !item.webMediaSite && !item.dbusEnhanced && appEntry.name)
+                item.sourceLabel = appEntry.name;
+        }
         const {current, list, index} = selectPrimaryActivity(merged, this._preferredId);
 
         this._activities = list;
@@ -198,7 +221,7 @@ export class IslandController {
             Main.activateWindow(win);
             return true;
         }
-        return false;
+        return this._catalog.launchOrActivate({desktopEntry});
     }
 
     _findMatchingWindow(act) {
@@ -267,6 +290,8 @@ export class IslandController {
             Main.activateWindow(win);
             return;
         }
+        if (this._catalog.launchOrActivate(this._current))
+            return;
         if (this._current.busName)
             this._mpris.raise(this._current.busName);
     }
@@ -275,6 +300,7 @@ export class IslandController {
         this._mpris.destroy();
         this._dbus.destroy();
         this._notifications.destroy();
+        this._catalog.destroy();
         this._view.destroy();
         this._clock.destroy();
         this._activities = [];

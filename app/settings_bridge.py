@@ -32,6 +32,21 @@ def cap_mode(current_mode: str, cap: str) -> str:
     return current_mode if cur_rank <= cap_rank else cap
 
 
+def normalize_app_rule_key(raw: str) -> str:
+    if not isinstance(raw, str):
+        return ''
+    key = raw.strip().lower()
+    if key.endswith('.desktop'):
+        key = key[:-8]
+    return key
+
+
+_BROWSER_KEYWORDS = ('chrome', 'chromium', 'firefox', 'edge', 'msedge', 'brave', 'vivaldi', 'opera', 'zen')
+_MEDIA_KEYWORDS = ('sodam', 'qqmusic', 'vlc', 'spotify', 'netease', 'music', 'mpv', 'rhythmbox', 'amberol', 'audacious', 'elisa', 'clementine', 'totem', 'celluloid', 'lollypop')
+_CHAT_KEYWORDS = ('qq', 'wechat', 'weixin', 'feishu', 'lark', 'telegram', 'discord', 'slack', 'dingtalk', 'tim', 'thunderbird', 'geary', 'element', 'signal')
+
+
+
 def parse_rgba(color_str: str, fallback=(1.0, 1.0, 1.0, 0.22)):
     if not isinstance(color_str, str):
         return fallback
@@ -245,6 +260,8 @@ class SettingsBridge:
             'island-enable-notifications': s.get_boolean('island-enable-notifications'),
             'island-suppress-system-banner': s.get_boolean('island-suppress-system-banner'),
             'island-pill-glow': s.get_boolean('island-pill-glow'),
+            'island-notif-pinned-apps': list(s.get_strv('island-notif-pinned-apps')),
+            'island-notif-muted-apps': list(s.get_strv('island-notif-muted-apps')),
         }
 
     def set_value(self, key: str, value, mark_custom: bool = False):
@@ -256,9 +273,131 @@ class SettingsBridge:
             self.settings.set_double(key, value)
         elif isinstance(value, str):
             self.settings.set_string(key, value)
+        elif isinstance(value, (list, tuple)):
+            self.settings.set_strv(key, [str(x) for x in value])
         if mark_custom and not self.suppress_custom_mark:
             if self.settings.get_string('preset') != 'custom':
                 self.settings.set_string('preset', 'custom')
+
+    def set_notification_app_rule(self, app_key: str, mode: str) -> str:
+        norm = normalize_app_rule_key(app_key)
+        if not norm:
+            return ''
+        pinned = [k for k in (normalize_app_rule_key(x) for x in self.settings.get_strv('island-notif-pinned-apps')) if k and k != norm]
+        muted = [k for k in (normalize_app_rule_key(x) for x in self.settings.get_strv('island-notif-muted-apps')) if k and k != norm]
+        if mode == 'pinned':
+            pinned.append(norm)
+        elif mode == 'muted':
+            muted.append(norm)
+        self.settings.set_strv('island-notif-pinned-apps', list(dict.fromkeys(pinned)))
+        self.settings.set_strv('island-notif-muted-apps', list(dict.fromkeys(muted)))
+        return norm
+
+    def discover_local_apps(self) -> list:
+        pinned_set = {normalize_app_rule_key(x) for x in self.settings.get_strv('island-notif-pinned-apps') if normalize_app_rule_key(x)}
+        muted_set = {normalize_app_rule_key(x) for x in self.settings.get_strv('island-notif-muted-apps') if normalize_app_rule_key(x)}
+
+        discovered = []
+        seen_keys = set()
+        cat_labels = {
+            'media': '媒体播放器（MPRIS / 音频）',
+            'chat': '即时通讯 / 通知重点应用',
+            'browser': '网页浏览器（支持网页媒体识别）',
+            'custom': '自定义规则',
+            'other': '本地桌面应用',
+        }
+
+        try:
+            infos = Gio.AppInfo.get_all()
+        except Exception:
+            infos = []
+
+        for info in infos:
+            try:
+                if not info.should_show():
+                    continue
+                desktop_id = info.get_id() or ''
+                lower_id = desktop_id.lower()
+                if not desktop_id or lower_id.endswith('.bak'):
+                    continue
+                if lower_id.startswith('chrome-') and lower_id.endswith('-default.desktop'):
+                    continue
+                key = normalize_app_rule_key(desktop_id)
+                if not key or key in seen_keys:
+                    continue
+
+                last_seg = key.split('.')[-1] if '.' in key else key
+                name = (info.get_display_name() or info.get_name() or key).strip()
+                cats = (info.get_categories() or '').lower() if hasattr(info, 'get_categories') else ''
+                hay = f'{key} {name.lower()} {cats}'
+
+                if 'webbrowser' in cats or any(w in hay for w in _BROWSER_KEYWORDS):
+                    cat = 'browser'
+                elif 'audiovideo' in cats or 'audio' in cats or 'music' in cats or any(w in hay for w in _MEDIA_KEYWORDS):
+                    cat = 'media'
+                elif 'instantmessaging' in cats or 'chat' in cats or 'email' in cats or any(w in hay for w in _CHAT_KEYWORDS):
+                    cat = 'chat'
+                else:
+                    cat = 'other'
+
+                rule = 'default'
+                matched_rule_key = key
+                candidates = [key]
+                if last_seg and last_seg != key:
+                    candidates.append(last_seg)
+                if name.lower() not in candidates:
+                    candidates.append(name.lower())
+
+                # Match muted across all candidates before pinned, mirroring Shell classifyNotificationApp()
+                for rule_mode, rule_set in (('muted', muted_set), ('pinned', pinned_set)):
+                    hit = next((c for c in candidates if c in rule_set), None)
+                    if hit is None:
+                        for entry in rule_set:
+                            if '.' in entry and entry.split('.')[-1] in candidates:
+                                hit = entry
+                                break
+                    if hit is not None:
+                        rule = rule_mode
+                        matched_rule_key = hit
+                        break
+
+                if cat == 'other' and rule == 'default':
+                    continue
+
+                seen_keys.add(key)
+                seen_keys.add(last_seg)
+                gicon = info.get_icon()
+                discovered.append({
+                    'key': matched_rule_key,
+                    'desktopId': desktop_id,
+                    'name': name,
+                    'category': cat,
+                    'categoryLabel': cat_labels[cat],
+                    'gicon': gicon,
+                    'rule': rule,
+                })
+            except Exception:
+                continue
+
+        # Append manual/custom rule entries that don't match an installed .desktop entry
+        for mode, rule_set in (('pinned', pinned_set), ('muted', muted_set)):
+            for rkey in sorted(rule_set):
+                if rkey in seen_keys:
+                    continue
+                seen_keys.add(rkey)
+                discovered.append({
+                    'key': rkey,
+                    'desktopId': '',
+                    'name': rkey,
+                    'category': 'custom',
+                    'categoryLabel': cat_labels['custom'],
+                    'gicon': None,
+                    'rule': mode,
+                })
+
+        order = {'media': 1, 'chat': 2, 'browser': 3, 'custom': 4, 'other': 5}
+        discovered.sort(key=lambda item: (0 if item['rule'] != 'default' else 1, order.get(item['category'], 9), item['name'].lower()))
+        return discovered
 
     def apply_preset(self, preset_id: str) -> bool:
         target = next((p for p in self.presets if p['id'] == preset_id), None)
