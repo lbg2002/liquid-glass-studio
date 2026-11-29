@@ -5,7 +5,9 @@ import {
     formatMs,
     mergeActivities,
     normalizeAppRuleKey,
+    pushToastId,
     selectPrimaryActivity,
+    selectToastActivities,
     shouldRelocateClock,
 } from '../extension/island/islandLogic.js';
 
@@ -164,5 +166,28 @@ const nativePlayer = enrichBrowserMedia({
     subtitle: '徐化文',
 });
 assert(nativePlayer.matched === false && nativePlayer.title === '天亮以前说再见', 'Native player untouched');
+
+// Notification toast stack queue: newest-first, deduped, capped at max, stale pruned
+let toastIds = pushToastId([], 'notif:1', 3);
+toastIds = pushToastId(toastIds, 'notif:2', 3);
+toastIds = pushToastId(toastIds, 'notif:3', 3);
+toastIds = pushToastId(toastIds, 'notif:1', 3);
+assert(JSON.stringify(toastIds) === JSON.stringify(['notif:1', 'notif:3', 'notif:2']), 'pushToastId dedupes and moves latest first');
+toastIds = pushToastId(toastIds, 'notif:4', 3);
+assert(JSON.stringify(toastIds) === JSON.stringify(['notif:4', 'notif:1', 'notif:3']), 'pushToastId caps at maxItems');
+
+const toastSelection = selectToastActivities(
+    [
+        {id: 'mpris:sodam', title: 'Song'},
+        {id: 'notif:3', kind: 'notification', title: 'Three'},
+        {id: 'notif:4', kind: 'notification', title: 'Four'},
+    ],
+    toastIds,
+);
+assert(
+    toastSelection.cards.map(c => c.id).join(',') === 'notif:4,notif:3' &&
+    toastSelection.activeToastIds.join(',') === 'notif:4,notif:3',
+    'selectToastActivities preserves toast order and prunes dismissed/expired items',
+);
 
 print('ISLAND_LOGIC_OK');

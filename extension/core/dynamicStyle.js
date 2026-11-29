@@ -42,14 +42,13 @@ export class DynamicStyle {
         const fgMuted = dark ? 'rgba(244, 247, 250, 0.66)' : 'rgba(20, 25, 35, 0.64)';
         const chipBg = dark ? 'rgba(255, 255, 255, 0.11)' : 'rgba(18, 24, 36, 0.08)';
         const chipHoverBg = dark ? 'rgba(255, 255, 255, 0.21)' : 'rgba(18, 24, 36, 0.16)';
-        const lyricBoxBg = dark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(18, 24, 36, 0.05)';
-        const trackBg = dark ? 'rgba(255, 255, 255, 0.15)' : 'rgba(18, 24, 36, 0.12)';
+        const trackBg = dark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(18, 24, 36, 0.14)';
         const shadowPill = dark
             ? '0 4px 14px rgba(0, 0, 0, 0.28)'
             : '0 4px 14px rgba(15, 23, 42, 0.12)';
         const shadowCard = dark
-            ? '0 18px 44px rgba(0, 0, 0, 0.48)'
-            : '0 16px 40px rgba(15, 23, 42, 0.22)';
+            ? '0 12px 28px rgba(0, 0, 0, 0.42)'
+            : '0 10px 26px rgba(15, 23, 42, 0.18)';
 
         return `
 .ls-island-btn {
@@ -112,164 +111,6 @@ export class DynamicStyle {
     margin-left: 1px;
 }
 
-.ls-island-card {
-    width: 372px;
-    padding: 16px;
-    spacing: 12px;
-    border-radius: 28px;
-    background-color: ${cardBg};
-    border-top: 1px solid ${rimHighlight};
-    border-left: 1px solid ${rimSide};
-    border-right: 1px solid ${rimSide};
-    border-bottom: 1px solid ${rimBottom};
-    box-shadow: ${shadowCard};
-    color: ${fgPrimary};
-}
-
-.ls-island-header {
-    spacing: 12px;
-}
-
-.ls-island-art-lg {
-    width: 60px;
-    height: 60px;
-    border-radius: 16px;
-    background-size: cover;
-    background-color: ${chipBg};
-    border: 1px solid ${rimSide};
-}
-
-.ls-island-meta {
-    spacing: 3px;
-}
-
-.ls-island-title {
-    font-size: 1.08em;
-    font-weight: 700;
-    color: ${fgPrimary};
-}
-
-.ls-island-subtitle {
-    font-size: 0.88em;
-    color: ${fgMuted};
-}
-
-.ls-island-badge-row {
-    spacing: 6px;
-}
-
-.ls-island-source {
-    font-size: 0.74em;
-    font-weight: 600;
-    padding: 2px 8px;
-    border-radius: 999px;
-    background-color: ${chipBg};
-    color: ${fgPrimary};
-}
-
-.ls-island-open-btn,
-.ls-island-pager-btn {
-    width: 28px;
-    height: 28px;
-    border-radius: 999px;
-    background-color: ${chipBg};
-    color: ${fgPrimary};
-    transition-duration: 140ms;
-}
-
-.ls-island-open-btn:hover,
-.ls-island-pager-btn:hover {
-    background-color: ${chipHoverBg};
-}
-
-.ls-island-pager-label {
-    font-size: 0.76em;
-    font-weight: 600;
-    color: ${fgMuted};
-}
-
-.ls-island-lyric-box {
-    spacing: 3px;
-    padding: 9px 11px;
-    border-radius: 14px;
-    background-color: ${lyricBoxBg};
-    border: 1px solid ${rimSide};
-}
-
-.ls-island-lyric-cur {
-    font-size: 0.96em;
-    font-weight: 600;
-    color: ${fgPrimary};
-}
-
-.ls-island-lyric-next {
-    font-size: 0.84em;
-    color: ${fgMuted};
-}
-
-.ls-island-progress-wrap {
-    spacing: 2px;
-}
-
-.ls-island-progress-hit {
-    height: 18px;
-}
-
-.ls-island-progress-bg {
-    height: 5px;
-    border-radius: 999px;
-    background-color: ${trackBg};
-}
-
-.ls-island-progress-fg {
-    height: 5px;
-    border-radius: 999px;
-}
-
-.ls-island-progress-knob {
-    width: 11px;
-    height: 11px;
-    border-radius: 999px;
-    background-color: #FFFFFF;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
-}
-
-.ls-island-time-row {
-    font-size: 0.76em;
-    font-variant-numeric: tabular-nums;
-    color: ${fgMuted};
-}
-
-.ls-island-controls {
-    spacing: 14px;
-    padding-top: 2px;
-}
-
-.ls-island-ctrl-btn {
-    width: 36px;
-    height: 36px;
-    border-radius: 999px;
-    background-color: ${chipBg};
-    color: ${fgPrimary};
-    transition-duration: 140ms;
-}
-
-.ls-island-ctrl-btn:hover {
-    background-color: ${chipHoverBg};
-    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, ${(0.20 + spec * 0.25).toFixed(3)});
-}
-
-.ls-island-ctrl-primary {
-    width: 44px;
-    height: 44px;
-    border-radius: 999px;
-    transition-duration: 140ms;
-}
-
-.ls-island-ctrl-primary:hover {
-    opacity: 0.90;
-}
-
 .ls-island-unread-badge {
     min-width: 15px;
     height: 15px;
@@ -281,44 +122,218 @@ export class DynamicStyle {
     color: #141923;
 }
 
-.ls-island-body {
-    font-size: 0.90em;
-    line-height: 1.35;
-    color: ${fgMuted};
-    padding: 2px 2px;
+.ls-island-overlay {
+    width: 376px;
+    padding: 2px 4px 6px 4px;
+    spacing: 6px;
+    background-color: transparent;
 }
 
-.ls-island-actions-row {
-    spacing: 8px;
-    padding-top: 2px;
+.ls-island-scroll {
+    max-height: 360px;
 }
 
-.ls-island-action-btn {
-    padding: 6px 12px;
+.ls-island-stack {
+    spacing: 6px;
+}
+
+.ls-island-card-item {
+    width: 344px;
+    height: 58px;
+    min-height: 58px;
+    max-height: 58px;
+    padding: 8px 11px;
+    spacing: 10px;
+    border-radius: 20px;
+    background-color: ${cardBg};
+    border-top: 1px solid ${rimHighlight};
+    border-left: 1px solid ${rimSide};
+    border-right: 1px solid ${rimSide};
+    border-bottom: 1px solid ${rimBottom};
+    box-shadow: ${shadowCard};
+    color: ${fgPrimary};
+    transition-duration: ${durationMs}ms;
+}
+
+.ls-island-card-icon-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+    margin: 0;
+    border-radius: 11px;
+    background-size: cover;
+    background-color: ${chipBg};
+    border: 1px solid ${rimSide};
+    transition-duration: 140ms;
+}
+
+.ls-island-card-icon-btn:hover {
+    border-color: ${rimShimmer};
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
+}
+
+.ls-island-card-art {
+    width: 44px;
+    height: 44px;
+    border-radius: 11px;
+    background-size: cover;
+}
+
+.ls-island-card-center {
+    spacing: 2px;
+}
+
+.ls-island-card-body-btn {
+    padding: 0;
+    margin: 0;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+}
+
+.ls-island-card-body-btn:hover .ls-island-card-title {
+    color: ${fgPrimary};
+}
+
+.ls-island-card-top {
+    spacing: 6px;
+}
+
+.ls-island-card-title {
+    font-size: 0.94em;
+    font-weight: 700;
+    color: ${fgPrimary};
+}
+
+.ls-island-card-tag {
+    font-size: 0.68em;
+    font-weight: 600;
+    padding: 1px 7px;
     border-radius: 999px;
-    font-size: 0.84em;
+    background-color: ${chipBg};
+    color: ${fgPrimary};
+}
+
+.ls-island-card-mid {
+    spacing: 6px;
+}
+
+.ls-island-card-sub {
+    font-size: 0.80em;
+    color: ${fgMuted};
+}
+
+.ls-island-card-time {
+    font-size: 0.72em;
+    font-variant-numeric: tabular-nums;
+    color: ${fgMuted};
+}
+
+.ls-island-mini-progress-hit {
+    height: 12px;
+}
+
+.ls-island-mini-progress-bg {
+    height: 4px;
+    border-radius: 999px;
+    background-color: ${trackBg};
+}
+
+.ls-island-mini-progress-fg {
+    height: 4px;
+    border-radius: 999px;
+}
+
+.ls-island-mini-progress-knob {
+    width: 9px;
+    height: 9px;
+    border-radius: 999px;
+    background-color: #FFFFFF;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+.ls-island-card-right {
+    spacing: 5px;
+}
+
+.ls-island-mini-ctrl {
+    width: 26px;
+    height: 26px;
+    border-radius: 999px;
+    padding: 0;
+    background-color: ${chipBg};
+    color: ${fgPrimary};
+    transition-duration: 140ms;
+}
+
+.ls-island-mini-ctrl:hover {
+    background-color: ${chipHoverBg};
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, ${(0.18 + spec * 0.22).toFixed(3)});
+}
+
+.ls-island-mini-play {
+    width: 32px;
+    height: 32px;
+    border-radius: 999px;
+    padding: 0;
+    transition-duration: 140ms;
+}
+
+.ls-island-mini-play:hover {
+    opacity: 0.90;
+}
+
+.ls-island-mini-action {
+    height: 26px;
+    padding: 0 9px;
+    border-radius: 999px;
+    font-size: 0.76em;
     font-weight: 600;
     background-color: ${chipBg};
     color: ${fgPrimary};
     transition-duration: 140ms;
 }
 
-.ls-island-action-btn:hover {
+.ls-island-mini-action:hover {
     background-color: ${chipHoverBg};
 }
 
-.ls-island-action-danger {
-    padding: 6px 12px;
+.ls-island-mini-close {
+    width: 26px;
+    height: 26px;
+    padding: 0;
     border-radius: 999px;
-    font-size: 0.84em;
+    background-color: ${chipBg};
+    color: ${fgMuted};
+    transition-duration: 140ms;
+}
+
+.ls-island-mini-close:hover {
+    background-color: rgba(255, 69, 58, 0.30);
+    color: ${fgPrimary};
+}
+
+.ls-island-stack-footer {
+    padding: 2px 0 0 0;
+}
+
+.ls-island-clear-all-btn {
+    height: 26px;
+    padding: 0 12px;
+    border-radius: 999px;
+    font-size: 0.76em;
     font-weight: 600;
-    background-color: rgba(255, 69, 58, 0.22);
+    background-color: ${cardBg};
+    border: 1px solid ${rimSide};
     color: ${fgPrimary};
     transition-duration: 140ms;
 }
 
-.ls-island-action-danger:hover {
-    background-color: rgba(255, 69, 58, 0.36);
+.ls-island-clear-all-btn:hover {
+    background-color: rgba(255, 69, 58, 0.28);
+    border-color: rgba(255, 69, 58, 0.45);
 }
 `;
     }

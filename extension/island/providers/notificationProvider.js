@@ -9,8 +9,9 @@ const FRESH_MS = 6500;
 const PINNED_FRESH_MS = 12000;
 
 export class NotificationProvider {
-    constructor({onChanged, onActivateWindow} = {}) {
+    constructor({onChanged, onIncomingNotification, onActivateWindow} = {}) {
         this._onChanged = onChanged;
+        this._onIncomingNotification = onIncomingNotification;
         this._onActivateWindow = onActivateWindow;
         this._running = false;
         this._suppressBanner = true;
@@ -38,7 +39,7 @@ export class NotificationProvider {
 
         if ('bannerBlocked' in tray) {
             if (!this._hasSavedBannerBlocked) {
-                this._savedBannerBlocked = Boolean(tray.bannerBlocked);
+                this._savedBannerBlocked = Boolean(tray._bannerBlocked);
                 this._hasSavedBannerBlocked = true;
             }
             tray.bannerBlocked = this._suppressBanner ? true : this._savedBannerBlocked;
@@ -58,18 +59,6 @@ export class NotificationProvider {
         const tray = Main.messageTray;
         if (this._running && tray && 'bannerBlocked' in tray) {
             tray.bannerBlocked = this._suppressBanner ? true : this._savedBannerBlocked;
-        }
-        if (this._suppressBanner) {
-            for (const rec of this._items.values()) {
-                if (rec.notification && !rec.notification.acknowledged && !rec.suppressingAck) {
-                    rec.suppressingAck = true;
-                    try {
-                        rec.notification.acknowledged = true;
-                    } finally {
-                        rec.suppressingAck = false;
-                    }
-                }
-            }
         }
     }
 
@@ -94,12 +83,33 @@ export class NotificationProvider {
         );
     }
 
+    _isBannerEligible(rec, rule) {
+        if (rule === 'muted')
+            return false;
+        if (rule === 'pinned')
+            return true;
+        const notif = rec.notification;
+        if (!notif)
+            return true;
+        const urgency = notif.urgency;
+        const Urgency = MessageTray.Urgency;
+        if (Urgency && urgency === Urgency.LOW)
+            return false;
+        const sourceShowBanners = rec.source?.policy?.showBanners;
+        if (sourceShowBanners === false && (!Urgency || urgency !== Urgency.CRITICAL))
+            return false;
+        return true;
+    }
+
     _attachSource(source, existing = false) {
         if (!source || this._sourceSignals.has(source))
             return;
 
         const addId = source.connect('notification-added', (_s, notification) => {
             this._onNotificationAdded(source, notification, false);
+        });
+        const reqId = source.connect('notification-request-banner', (_s, notification) => {
+            this._onRequestBanner(source, notification);
         });
         const remId = source.connect('notification-removed', (_s, notification) => {
             this._removeNotification(notification);
@@ -108,7 +118,7 @@ export class NotificationProvider {
             this._detachSource(source);
         });
 
-        this._sourceSignals.set(source, {addId, remId, destroyId});
+        this._sourceSignals.set(source, {addId, reqId, remId, destroyId});
 
         for (const notification of source.notifications ?? [])
             this._onNotificationAdded(source, notification, existing);
@@ -119,6 +129,8 @@ export class NotificationProvider {
         if (sigs) {
             if (sigs.addId)
                 source.disconnect(sigs.addId);
+            if (sigs.reqId)
+                source.disconnect(sigs.reqId);
             if (sigs.remId)
                 source.disconnect(sigs.remId);
             if (sigs.destroyId)
@@ -173,9 +185,6 @@ export class NotificationProvider {
         const freshWindowMs = initialRule === 'muted' ? 0 : (initialRule === 'pinned' ? PINNED_FRESH_MS : FRESH_MS);
         const freshUntilMs = isExisting || freshWindowMs === 0 ? 0 : now + freshWindowMs;
 
-        if (!isExisting && this._suppressBanner && !notification.acknowledged)
-            notification.acknowledged = true;
-
         const rec = {
             id,
             source,
@@ -183,12 +192,13 @@ export class NotificationProvider {
             ...initial,
             timestamp: now,
             freshUntilMs,
-            suppressingAck: false,
+            bannerShown: false,
+            bannerAtMs: 0,
             sigIds: [],
         };
 
         const syncFromNotification = () => {
-            if (!this._items.has(id) || rec.suppressingAck)
+            if (!this._items.has(id))
                 return;
             Object.assign(rec, readNotif());
             this._emit();
@@ -196,24 +206,6 @@ export class NotificationProvider {
 
         rec.sigIds.push(
             notification.connect('notify', syncFromNotification),
-            notification.connect('notify::acknowledged', () => {
-                if (!this._items.has(id) || rec.suppressingAck || notification.acknowledged)
-                    return;
-                Object.assign(rec, readNotif());
-                const curRule = this._ruleForRecord(rec);
-                const winMs = curRule === 'muted' ? 0 : (curRule === 'pinned' ? PINNED_FRESH_MS : FRESH_MS);
-                rec.freshUntilMs = winMs > 0 ? Date.now() + winMs : 0;
-                this._rescheduleFreshTimer();
-                if (this._suppressBanner) {
-                    rec.suppressingAck = true;
-                    try {
-                        notification.acknowledged = true;
-                    } finally {
-                        rec.suppressingAck = false;
-                    }
-                }
-                this._emit();
-            }),
             notification.connect('action-added', syncFromNotification),
             notification.connect('action-removed', syncFromNotification),
             notification.connect('destroy', () => {
@@ -224,6 +216,38 @@ export class NotificationProvider {
         this._items.set(id, rec);
         this._rescheduleFreshTimer();
         this._emit();
+        if (!isExisting && this._isBannerEligible(rec, initialRule)) {
+            rec.bannerShown = true;
+            rec.bannerAtMs = now;
+            this._onIncomingNotification?.(id);
+        }
+    }
+
+    _onRequestBanner(_source, notification) {
+        if (!notification || !this._running)
+            return;
+        for (const [id, rec] of this._items.entries()) {
+            if (rec.notification !== notification)
+                continue;
+            const rule = this._ruleForRecord(rec);
+            if (!this._isBannerEligible(rec, rule))
+                return;
+            const now = Date.now();
+            const winMs = rule === 'pinned' ? PINNED_FRESH_MS : FRESH_MS;
+            rec.freshUntilMs = now + winMs;
+            this._rescheduleFreshTimer();
+            Object.assign(rec, {
+                title: (notification.title || rec.source?.title || '通知').trim(),
+                body: (notification.body || '').replace(/\s+/g, ' ').trim(),
+            });
+            this._emit();
+            if (!rec.bannerShown || (now - (rec.bannerAtMs || 0) > 250 && !notification.acknowledged)) {
+                rec.bannerShown = true;
+                rec.bannerAtMs = now;
+                this._onIncomingNotification?.(id);
+            }
+            return;
+        }
     }
 
     _cleanupRecord(rec) {

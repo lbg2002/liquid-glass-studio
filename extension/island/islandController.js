@@ -27,21 +27,22 @@ export class IslandController {
         this._dbus = new DbusActivityProvider(() => this._recompute(true));
         this._notifications = new NotificationProvider({
             onChanged: () => this._recompute(true),
+            onIncomingNotification: notifId => this._onIncomingNotification(notifId),
             onActivateWindow: desktopEntry => this._activateByDesktopEntry(desktopEntry),
         });
         this._view = new IslandView({
-            onTogglePlay: () => this._togglePlay(),
-            onNext: () => this._nextTrack(),
-            onPrevious: () => this._prevTrack(),
-            onRaiseApp: () => this._raiseApp(),
+            onTogglePlay: busName => this._togglePlay(busName),
+            onNext: busName => this._nextTrack(busName),
+            onPrevious: busName => this._prevTrack(busName),
+            onRaiseApp: act => this._raiseApp(act),
             onSeek: (targetMs, busName) => this._seekTo(targetMs, busName),
-            onExpandRefresh: busName => this._mpris.refreshPosition(busName),
-            onCycleActivity: delta => this._cycleActivity(delta),
+            onExpandRefresh: () => this._refreshAllMediaPositions(),
             onActivateNotification: notifId => this._notifications.activate(notifId),
             onInvokeNotifAction: (notifId, idx) => this._notifications.invokeAction(notifId, idx),
             onInvokeDbusAction: (appId, actionId) => this._dbus.emitAction(appId, actionId),
             onDismissActivity: act => this._dismissActivity(act),
             onClearAllNotifications: () => this._notifications.clearAll(),
+            onViewModeChanged: () => this._onStatsChanged?.(this.getStats()),
         });
     }
 
@@ -61,6 +62,8 @@ export class IslandController {
             catalogApps: this._catalog.size,
             pinnedRuleCount: (this._config?.islandNotifPinnedApps || []).length,
             mutedRuleCount: (this._config?.islandNotifMutedApps || []).length,
+            viewMode: this._view.mode,
+            visibleCards: this._view.visibleCardCount,
         };
     }
 
@@ -81,8 +84,7 @@ export class IslandController {
                 config,
                 effectiveMode: this._effectiveMode,
                 activity: null,
-                totalCount: 0,
-                currentIndex: 0,
+                activities: [],
                 unreadNotifCount: 0,
                 isClockRelocated: false,
             });
@@ -145,7 +147,7 @@ export class IslandController {
             if (item.kind === 'mpris' && !item.webMediaSite && !item.dbusEnhanced && appEntry.name)
                 item.sourceLabel = appEntry.name;
         }
-        const {current, list, index} = selectPrimaryActivity(merged, this._preferredId);
+        const {current, list} = selectPrimaryActivity(merged, this._preferredId);
 
         this._activities = list;
         this._current = current;
@@ -160,8 +162,7 @@ export class IslandController {
             config: this._config,
             effectiveMode: this._effectiveMode,
             activity: current,
-            totalCount: list.length,
-            currentIndex: Math.max(0, index),
+            activities: list,
             unreadNotifCount: this._notifications.getUnreadCount(),
             isClockRelocated: relocate,
         });
@@ -173,13 +174,19 @@ export class IslandController {
             this._onStatsChanged?.(this.getStats());
     }
 
-    _cycleActivity(delta) {
-        if (this._activities.length <= 1)
+    _onIncomingNotification(notifId) {
+        if (!this._config?.islandEnabled || !notifId)
             return;
-        const curIdx = Math.max(0, this._activities.findIndex(a => a.id === this._current?.id));
-        const nextIdx = (curIdx + delta + this._activities.length) % this._activities.length;
-        this._preferredId = this._activities[nextIdx].id;
-        this._recompute(true);
+        const act = this._activities.find(a => a.id === notifId);
+        if (act)
+            this._view.showNotificationToast(act);
+    }
+
+    _refreshAllMediaPositions() {
+        for (const act of this._activities) {
+            if (act.kind === 'mpris' && act.busName)
+                this._mpris.refreshPosition(act.busName);
+        }
     }
 
     _dismissActivity(act) {
@@ -192,19 +199,22 @@ export class IslandController {
         }
     }
 
-    _togglePlay() {
-        if (this._current?.busName)
-            this._mpris.playPause(this._current.busName);
+    _togglePlay(busName = null) {
+        const target = busName || this._current?.busName;
+        if (target)
+            this._mpris.playPause(target);
     }
 
-    _nextTrack() {
-        if (this._current?.busName)
-            this._mpris.next(this._current.busName);
+    _nextTrack(busName = null) {
+        const target = busName || this._current?.busName;
+        if (target)
+            this._mpris.next(target);
     }
 
-    _prevTrack() {
-        if (this._current?.busName)
-            this._mpris.previous(this._current.busName);
+    _prevTrack(busName = null) {
+        const target = busName || this._current?.busName;
+        if (target)
+            this._mpris.previous(target);
     }
 
     _seekTo(targetMs, busName = null) {
@@ -278,22 +288,23 @@ export class IslandController {
         return null;
     }
 
-    _raiseApp() {
-        if (!this._current)
+    _raiseApp(act = null) {
+        const target = act || this._current;
+        if (!target)
             return;
-        if (this._current.kind === 'notification') {
-            this._notifications.activate(this._current.notifId || this._current.id);
+        if (target.kind === 'notification') {
+            this._notifications.activate(target.notifId || target.id);
             return;
         }
-        const win = this._findMatchingWindow(this._current);
+        const win = this._findMatchingWindow(target);
         if (win) {
             Main.activateWindow(win);
             return;
         }
-        if (this._catalog.launchOrActivate(this._current))
+        if (this._catalog.launchOrActivate(target))
             return;
-        if (this._current.busName)
-            this._mpris.raise(this._current.busName);
+        if (target.busName)
+            this._mpris.raise(target.busName);
     }
 
     destroy() {

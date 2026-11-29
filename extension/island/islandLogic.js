@@ -359,3 +359,31 @@ export function selectPrimaryActivity(activities = [], preferredId = null) {
     }
     return {current: activities[0], list: activities, index: 0};
 }
+
+export function pushToastId(toastIds = [], newId, maxItems = 3) {
+    if (!newId)
+        return [...toastIds];
+    const limit = Math.max(1, Number(maxItems) || 3);
+    const deduped = toastIds.filter(id => id && id !== newId);
+    return [newId, ...deduped].slice(0, limit);
+}
+
+export function selectToastActivities(activities = [], toastIds = []) {
+    if (!activities.length || !toastIds.length)
+        return {cards: [], activeToastIds: []};
+    const byId = new Map();
+    for (const act of activities) {
+        if (act?.id)
+            byId.set(act.id, act);
+    }
+    const cards = [];
+    const activeToastIds = [];
+    for (const id of toastIds) {
+        const match = byId.get(id);
+        if (match) {
+            cards.push(match);
+            activeToastIds.push(id);
+        }
+    }
+    return {cards, activeToastIds};
+}
