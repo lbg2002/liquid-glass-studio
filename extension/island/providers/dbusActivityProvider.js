@@ -33,6 +33,12 @@ const ISLAND_IFACE_XML = `
       <arg type="s" name="appId"/>
       <arg type="s" name="reason"/>
     </signal>
+    <signal name="AlertReceived">
+      <arg type="s" name="appName"/>
+      <arg type="s" name="title"/>
+      <arg type="s" name="body"/>
+      <arg type="u" name="serial"/>
+    </signal>
   </interface>
 </node>`;
 
@@ -47,6 +53,7 @@ export class DbusActivityProvider {
         this._dbusImpl = null;
         this._dbusNameId = 0;
         this._ownerSubId = 0;
+        this._alertSerial = 0;
     }
 
     start() {
@@ -108,6 +115,23 @@ export class DbusActivityProvider {
             this._dbusImpl?.emit_signal(
                 'ActivityDismissed',
                 new GLib.Variant('(ss)', [appId, reason]),
+            );
+        } catch (_e) {
+            // ignore when unexported
+        }
+    }
+
+    _emitAlertSignal(appName, title, body) {
+        try {
+            this._alertSerial = (this._alertSerial + 1) >>> 0;
+            this._dbusImpl?.emit_signal(
+                'AlertReceived',
+                new GLib.Variant('(sssu)', [
+                    String(appName || ''),
+                    String(title || ''),
+                    String(body || ''),
+                    this._alertSerial,
+                ]),
             );
         } catch (_e) {
             // ignore when unexported
@@ -223,6 +247,8 @@ export class DbusActivityProvider {
         }
 
         this._emit();
+        if (rec.kind === 'alert' && (rec.title || rec.body))
+            this._emitAlertSignal(rec.sourceLabel || rec.appId, rec.title, rec.body);
         return true;
     }
 
@@ -236,6 +262,7 @@ export class DbusActivityProvider {
             capabilities: [
                 'media-enrichment',
                 'notifications',
+                'alert-signal',
                 'progress',
                 'actions',
                 'ttl',

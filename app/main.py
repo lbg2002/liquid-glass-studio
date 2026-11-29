@@ -493,7 +493,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         )
         self._row_island_suppress_banner = self._add_switch_row(
             g_sources, 'island-suppress-system-banner', '隐藏原生顶部居中通知横幅',
-            '推荐开启：避免系统横幅直接压在屏幕顶部正中与灵动岛重叠',
+            '推荐开启：仅隐藏顶部视觉横幅，不阻断 D-Bus 通知总线，完全兼容飞书手表通知助手等监听工具',
         )
         self._row_island_dbus = self._add_switch_row(
             g_sources, 'island-enable-dbus-api', '开放活动接口（D-Bus: io.github.lbg2002.LiquidShell.Island）',

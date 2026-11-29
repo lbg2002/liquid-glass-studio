@@ -32,6 +32,7 @@ In addition to explicit D-Bus pushes, Liquid Shell automatically indexes install
 
 - **`ActionInvoked(appId: s, actionId: s)`** — Emitted when the user clicks one of the custom action buttons inside the expanded card.
 - **`ActivityDismissed(appId: s, reason: s)`** — Emitted when dismissed (`"user"`), cleared (`"cleared"`), expired (`"expired"`), or sender exited (`"owner-gone"`).
+- **`AlertReceived(appName: s, title: s, body: s, serial: u)`** — Emitted only when an external caller pushes `UpsertActivity` with `"kind": "alert"` (so external notification forwarders such as smartwatch bridges can listen without duplicating standard `org.freedesktop.Notifications.Notify` alerts).
 
 ---
 

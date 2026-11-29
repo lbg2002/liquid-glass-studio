@@ -241,10 +241,39 @@ export default class LiquidGlassStudioExtension extends Extension {
     }
 
     SendTestNotification() {
-        Main.notify(
-            'Liquid Shell · 效果测试',
-            '将鼠标悬停或点击此通知横幅，即可触发 iOS 27 液态玻璃折射与高光反馈（离开后自动休眠零功耗）。'
-        );
+        const title = 'Liquid Shell · 效果测试';
+        const body = '将鼠标悬停或点击此通知，即可在灵动岛或液态玻璃通知中查看交互效果（支持 D-Bus 手表转发）。';
+        try {
+            Gio.DBus.session.call(
+                'org.freedesktop.Notifications',
+                '/org/freedesktop/Notifications',
+                'org.freedesktop.Notifications',
+                'Notify',
+                new GLib.Variant('(susssasa{sv}i)', [
+                    'Liquid Shell',
+                    0,
+                    'preferences-system-notifications-symbolic',
+                    title,
+                    body,
+                    [],
+                    {},
+                    5000,
+                ]),
+                null,
+                Gio.DBusCallFlags.NONE,
+                1500,
+                null,
+                (conn, res) => {
+                    try {
+                        conn.call_finish(res);
+                    } catch (_e) {
+                        Main.notify(title, body);
+                    }
+                },
+            );
+        } catch (_e) {
+            Main.notify(title, body);
+        }
         return true;
     }
 
