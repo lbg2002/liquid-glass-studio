@@ -27,7 +27,7 @@ else:
 
 PORTAL_MIMES = ('application/vnd.portal.filetransfer', 'application/vnd.portal.files')
 IMAGE_MIMES = ('image/png', 'image/jpeg', 'image/webp', 'image/bmp')
-TEXT_MIMES = ('text/plain;charset=utf-8', 'text/plain')
+TEXT_MIMES = ('text/plain;charset=utf-8', 'text/plain', 'UTF8_STRING', 'STRING')
 DROP_MIMES = URI_MIMES + PORTAL_MIMES + IMAGE_MIMES + TEXT_MIMES
 FILE_LIST_TYPE = Gdk.FileList.__gtype__
 FILE_TYPE = Gio.File.__gtype__
@@ -59,7 +59,8 @@ def _drop_attempts(formats: Gdk.ContentFormats):
     has_raw_uri = False
     for mime in URI_MIMES:
         if formats.contain_mime_type(mime):
-            has_raw_uri = True
+            if mime != 'text/x-moz-url':
+                has_raw_uri = True
             yield mime, URI_MAX_BYTES, 'uri'
     if not has_raw_uri:
         portal_offered = any(formats.contain_mime_type(mime) for mime in PORTAL_MIMES)
@@ -314,7 +315,10 @@ class DropHubDndController:
             if payloads['file_paths']:
                 files = [Gio.File.new_for_path(path) for path in payloads['file_paths']]
                 providers.append(Gdk.ContentProvider.new_for_value(Gdk.FileList.new_from_list(files)))
-                for mime, data in zip(URI_MIMES, (payloads['uri_list_bytes'], payloads['gnome_copied_bytes'])):
+                for mime, data in (
+                    ('text/uri-list', payloads['uri_list_bytes']),
+                    ('x-special/gnome-copied-files', payloads['gnome_copied_bytes']),
+                ):
                     providers.append(Gdk.ContentProvider.new_for_bytes(mime, GLib.Bytes.new(data)))
             if payloads['text']:
                 providers.append(Gdk.ContentProvider.new_for_value(payloads['text']))

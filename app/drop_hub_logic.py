@@ -18,7 +18,15 @@ from urllib.parse import unquote, urlparse
 IMAGE_EXTS = {'.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.svg'}
 VALID_EDGES = {'right', 'left', 'top'}
 PATH_KINDS = {'file', 'image', 'folder'}
-URI_MIMES = ('text/uri-list', 'x-special/gnome-copied-files')
+URI_MIMES = (
+    'text/uri-list',
+    'x-special/gnome-copied-files',
+    'application/vnd.code.uri-list',
+    'codefiles',
+    'ResourceURLs',
+    'resourceurls',
+    'text/x-moz-url',
+)
 URI_MAX_BYTES = 4 * 1024 * 1024
 TEXT_MAX_BYTES = 1024 * 1024
 
@@ -54,6 +62,10 @@ def parse_uri_list(raw: str) -> list[str]:
     for item in lines:
         if not item or item.startswith('#') or '\x00' in item:
             continue
+        if len(item) >= 2 and item[0] == item[-1] and item[0] in ("'", '"'):
+            item = item[1:-1].strip()
+            if not item or '\x00' in item:
+                continue
         if item.startswith('file://'):
             try:
                 parsed = urlparse(item)
@@ -69,18 +81,72 @@ def parse_uri_list(raw: str) -> list[str]:
     return paths
 
 
+def _decode_json_path_list(data: bytes) -> list[str]:
+    if b'\x00' in data:
+        return []
+    try:
+        loaded = json.loads(data.decode('utf-8', errors='replace'))
+    except (ValueError, RecursionError):
+        return []
+    if isinstance(loaded, str):
+        return parse_uri_list(loaded) if '\n' not in loaded else []
+    if not isinstance(loaded, list):
+        return []
+    paths: list[str] = []
+    for entry in loaded:
+        if not isinstance(entry, str) or '\x00' in entry or '\n' in entry or '\r' in entry:
+            continue
+        item = entry.strip()
+        if not item:
+            continue
+        paths.extend(parse_uri_list(item))
+    return paths
+
+
+def _decode_moz_url(data: bytes) -> list[str]:
+    if data.startswith((b'\xff\xfe', b'\xfe\xff')):
+        raw = data.decode('utf-16', errors='replace')
+    elif b'\x00' in data and (len(data) % 2 == 0):
+        raw = data.decode('utf-16-le', errors='replace')
+    else:
+        if b'\x00' in data:
+            return []
+        raw = data.decode('utf-8', errors='replace')
+    if '\x00' in raw:
+        return []
+    raw = raw.lstrip('\ufeff')
+    # Mozilla text/x-moz-url is pairs of lines: url\ntitle
+    url_lines = [ln.strip() for ln in raw.splitlines()[::2] if ln.strip()]
+    return parse_uri_list('\n'.join(url_lines)) if url_lines else []
+
+
 def decode_drop_bytes(mime_type: str, data: bytes) -> tuple[str, list[str] | bytes | str]:
     if not data:
         return 'empty', ''
     mime = mime_type.partition(';')[0].strip().lower()
     if mime.startswith('image/'):
         return ('image', data) if detect_image_ext(data) else ('empty', '')
-    if mime in URI_MIMES and len(data) <= URI_MAX_BYTES:
+    if mime in ('codefiles', 'resourceurls') and len(data) <= URI_MAX_BYTES:
+        paths = _decode_json_path_list(data)
+        if paths:
+            return 'paths', paths
+    elif mime == 'text/x-moz-url' and len(data) <= URI_MAX_BYTES:
+        paths = _decode_moz_url(data)
+        if paths:
+            return 'paths', paths
+    elif mime in ('text/uri-list', 'x-special/gnome-copied-files', 'application/vnd.code.uri-list') and len(data) <= URI_MAX_BYTES:
+        if b'\x00' in data:
+            return 'empty', ''
         paths = parse_uri_list(data.decode('utf-8', errors='replace'))
         if paths:
             return 'paths', paths
-    elif mime == 'text/plain' and len(data) <= TEXT_MAX_BYTES:
-        content = data.decode('utf-8', errors='replace').replace('\x00', '').strip()
+    elif mime in ('text/plain', 'utf8_string', 'string') and len(data) <= TEXT_MAX_BYTES:
+        encoding = 'latin-1' if mime == 'string' else 'utf-8'
+        raw_str = data.decode(encoding, errors='replace')
+        if '\x00' in raw_str:
+            cleaned = raw_str.replace('\x00', '').strip()
+            return ('text', cleaned) if cleaned else ('empty', '')
+        content = raw_str.strip()
         paths = parse_uri_list(content)
         if paths:
             return 'paths', paths

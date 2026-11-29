@@ -635,12 +635,8 @@ export class SurfaceBinder {
             this._cleanupRecord(rec, false);
     }
 
-    _watchContainer(container, onChild) {
-        if (!container)
-            return;
-        for (const child of container.get_children())
-            onChild(child);
-        if (this._watchedContainers.has(container))
+    _watchContainerFuture(container, onChild) {
+        if (!container || this._watchedContainers.has(container))
             return;
 
         const addId = container.connect('child-added', (_c, child) => onChild(child));
@@ -648,6 +644,14 @@ export class SurfaceBinder {
             this._watchedContainers.delete(container);
         });
         this._watchedContainers.set(container, [addId, destroyId]);
+    }
+
+    _watchContainer(container, onChild) {
+        if (!container)
+            return;
+        for (const child of container.get_children())
+            onChild(child);
+        this._watchContainerFuture(container, onChild);
     }
 
     _scanAll() {
@@ -913,6 +917,23 @@ export class SurfaceBinder {
                 this._bindInteractive(actor, 'qs-toggle', { scalable: true });
             else if (['popup-menu-item', 'events-button', 'world-clocks-button', 'weather-button'].some(has))
                 this._bindInteractive(actor, 'menu-item');
+
+            const isMenuContainer = (
+                has('popup-menu-section')
+                || has('popup-menu-content')
+                || has('quick-settings-grid')
+                || actor instanceof St.BoxLayout
+                || actor instanceof St.ScrollView
+                || actor instanceof St.Widget
+                || actor instanceof Clutter.Actor
+            ) && !(
+                actor instanceof St.Label
+                || actor instanceof St.Icon
+                || actor instanceof St.Button
+                || ['popup-menu-item', 'events-button', 'world-clocks-button', 'weather-button', 'message', 'quick-toggle', 'quick-menu-toggle', 'icon-button'].some(has)
+            );
+            if (isMenuContainer)
+                this._watchContainerFuture(actor, child => this._bindPopupMenu(child));
         });
         this._emitStats();
     }

@@ -27,6 +27,9 @@ export class DropHubCoordinator {
         this._displaySig = 0;
         this._monitorsSig = 0;
         this._panelHeightSig = 0;
+        this._fullscreenSig = 0;
+        this._hiddenForFullscreen = false;
+        this._wasMinimizedBeforeFullscreen = false;
         this._snapTimerIds = [];
         this._restartTimerId = 0;
         this._repositioning = false;
@@ -96,6 +99,40 @@ export class DropHubCoordinator {
             this._panelHeightSig = Main.panel.connect('notify::height', () => {
                 this._snapWindow();
             });
+        }
+        if (!this._fullscreenSig && global.display) {
+            this._fullscreenSig = global.display.connect('in-fullscreen-changed', () => {
+                this._syncFullscreenVisibility();
+            });
+        }
+    }
+
+    _syncFullscreenVisibility() {
+        const win = this._window;
+        if (!win || this._destroyed)
+            return;
+        const mon = Main.layoutManager?.primaryMonitor ?? Main.layoutManager?.currentMonitor;
+        const inFs = Boolean(mon?.inFullscreen);
+        try {
+            if (inFs) {
+                if (!this._hiddenForFullscreen) {
+                    this._hiddenForFullscreen = true;
+                    this._wasMinimizedBeforeFullscreen = Boolean(win.minimized);
+                    win.unmake_above?.();
+                    win.minimize?.();
+                }
+            } else if (this._hiddenForFullscreen) {
+                const wasMin = this._wasMinimizedBeforeFullscreen;
+                this._hiddenForFullscreen = false;
+                this._wasMinimizedBeforeFullscreen = false;
+                if (!wasMin)
+                    win.unminimize?.();
+                win.make_above?.();
+                win.stick?.();
+                this._snapWindow();
+            }
+        } catch (_e) {
+            // ignore if window closing
         }
     }
 
@@ -218,6 +255,7 @@ export class DropHubCoordinator {
         }));
 
         this._snapWindow();
+        this._syncFullscreenVisibility();
         for (const delayMs of [80, 280]) {
             const tid = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
                 this._snapTimerIds = this._snapTimerIds.filter(id => id !== tid);
@@ -282,6 +320,8 @@ export class DropHubCoordinator {
         }
         this._winSigs = [];
         this._window = null;
+        this._hiddenForFullscreen = false;
+        this._wasMinimizedBeforeFullscreen = false;
     }
 
     _stop() {
@@ -338,6 +378,14 @@ export class DropHubCoordinator {
                 // ignore
             }
             this._panelHeightSig = 0;
+        }
+        if (this._fullscreenSig && global.display) {
+            try {
+                global.display.disconnect(this._fullscreenSig);
+            } catch (_e) {
+                // ignore
+            }
+            this._fullscreenSig = 0;
         }
     }
 }

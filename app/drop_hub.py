@@ -77,6 +77,13 @@ window.hub-window {
     background: linear-gradient(180deg, rgba(54, 66, 92, 0.94), rgba(32, 39, 56, 0.96));
     border-color: rgba(123, 224, 255, 0.65);
 }
+.hub-handle.stealth {
+    background: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    padding: 0;
+}
 
 .hub-handle-grip {
     background-color: rgba(255, 255, 255, 0.78);
@@ -361,8 +368,6 @@ class DropHubWindow(Gtk.ApplicationWindow):
         for cls in ('edge-right', 'edge-left', 'edge-top'):
             self._handle.remove_css_class(cls)
         self._handle.add_css_class(f'edge-{edge}')
-        _, _, (_, _, hw, hh) = compute_window_geometry(edge)
-        self._handle.set_size_request(hw, hh)
         if edge in ('left', 'right'):
             self._handle_inner.set_orientation(Gtk.Orientation.VERTICAL)
             self._handle.set_halign(Gtk.Align.END if edge == 'right' else Gtk.Align.START)
@@ -381,6 +386,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._collapse_btn.set_icon_name(
             'go-next-symbolic' if edge == 'right' else ('go-previous-symbolic' if edge == 'left' else 'go-up-symbolic')
         )
+        self._sync_handle_visibility_mode()
         self._update_input_region()
         GLib.idle_add(self._update_input_region)
 
@@ -559,11 +565,35 @@ class DropHubWindow(Gtk.ApplicationWindow):
         overlay.add_overlay(self._handle)
         self._rebuild_list()
 
+    def _is_stealth(self) -> bool:
+        return (
+            not self._expanded
+            and not self._drag_over
+            and not self._pinned
+            and len(self.store.items) == 0
+        )
+
+    def _sync_handle_visibility_mode(self) -> None:
+        stealth = self._is_stealth()
+        _, _, (_, _, hw, hh) = compute_window_geometry(self._edge)
+        if stealth:
+            self._handle.add_css_class('stealth')
+            self._handle_inner.set_visible(False)
+            if self._edge == 'top':
+                self._handle.set_size_request(max(hw, 180), 10)
+            else:
+                self._handle.set_size_request(10, max(hh, 136))
+        else:
+            self._handle.remove_css_class('stealth')
+            self._handle_inner.set_visible(True)
+            self._handle.set_size_request(hw, hh)
+
     def _on_dnd_hover(self, active: bool) -> None:
         if active:
             self._drag_over = True
             self._cancel_collapse_timer()
             self.set_expanded(True)
+            self._sync_handle_visibility_mode()
             self._drawer.add_css_class('dropping')
             self._handle.add_css_class('dropping')
             self._set_status('松开即可存入中转站 · 仅记录路径不移动原文件', 0)
@@ -573,6 +603,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
             self._handle.remove_css_class('dropping')
             if not self._status_timer_id:
                 self._status_lbl.set_visible(False)
+            self._sync_handle_visibility_mode()
             self._schedule_collapse(1400)
 
     def _on_drop_paths(self, paths: list[str]) -> int:
@@ -582,7 +613,19 @@ class DropHubWindow(Gtk.ApplicationWindow):
             self.set_expanded(True)
             self._set_status(f'已存入 {added} 项 · 直接按住列表条目拖向其他应用', 3600)
             self._schedule_collapse(2600)
-        return added
+            return added
+        real_set = set()
+        for raw in paths:
+            try:
+                real_set.add(os.path.realpath(str(raw)))
+            except (OSError, ValueError):
+                pass
+        if any(it.path in real_set for it in self.store.items):
+            self.set_expanded(True)
+            self._set_status('该文件已在中转站中 · 可直接拖往其他应用', 2600)
+            self._schedule_collapse(1800)
+            return 1
+        return 0
 
     def _on_drop_image_bytes(self, data: bytes) -> int:
         item = self.store.add_temp_image_bytes(data)
@@ -618,7 +661,8 @@ class DropHubWindow(Gtk.ApplicationWindow):
         if self._hover_expand_id:
             GLib.source_remove(self._hover_expand_id)
         if not self._expanded:
-            self._hover_expand_id = GLib.timeout_add(160, self._finish_hover_expand)
+            delay = 220 if self._is_stealth() else 160
+            self._hover_expand_id = GLib.timeout_add(delay, self._finish_hover_expand)
         else:
             self._cancel_collapse_timer()
 
@@ -664,6 +708,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
             self._cancel_collapse_timer()
         else:
             self._pin_btn.remove_css_class('pinned')
+        self._sync_handle_visibility_mode()
 
     def _on_toggle_select_all(self, *_args) -> None:
         if not self.store.items:
@@ -683,9 +728,20 @@ class DropHubWindow(Gtk.ApplicationWindow):
         else:
             self._drawer.set_visible(False)
             self._handle.remove_css_class('expanded')
+        self._sync_handle_visibility_mode()
         self._update_input_region()
         self.queue_draw()
         GLib.idle_add(self._update_input_region)
+
+    def _stealth_handle_rect(self) -> tuple[int, int, int, int]:
+        if self._edge == 'top':
+            w = max(self._handle_rect[2], 180)
+            return (max(0, (self._win_w - w) // 2), 0, w, 10)
+        h = max(self._handle_rect[3], 136)
+        y = max(0, (self._win_h - h) // 2)
+        if self._edge == 'left':
+            return (0, y, 10, h)
+        return (max(0, self._win_w - 10), y, 10, h)
 
     def _update_input_region(self) -> bool:
         if self._closed:
@@ -714,7 +770,8 @@ class DropHubWindow(Gtk.ApplicationWindow):
         if hr is not None:
             rects.append(cairo.RectangleInt(*hr))
         else:
-            rects.append(cairo.RectangleInt(*self._handle_rect))
+            fallback_rect = self._stealth_handle_rect() if self._is_stealth() else self._handle_rect
+            rects.append(cairo.RectangleInt(*fallback_rect))
         if self._expanded:
             dr = widget_rect(self._drawer)
             if dr is not None:
@@ -771,6 +828,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._batch_drag_lbl.set_text(f'按住拖出已选 ({sel_count})' if sel_count > 0 else f'按住拖出全部 ({count})')
         self._share_btn.set_visible(self._lan_share_enabled)
         self._share_btn.set_label('停止快传' if self._lan_proc else '快传')
+        self._sync_handle_visibility_mode()
         if not self._expanded:
             GLib.idle_add(self._update_input_region)
 

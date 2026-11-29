@@ -174,12 +174,35 @@ class DropHubLogicTests(unittest.TestCase):
     def test_decode_drop_bytes(self):
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / 'image.png'
+            py_file = Path(td) / 'demo.py'
+            log_file = Path(td) / 'app.log'
             path.touch()
+            py_file.write_text('print(1)\n', encoding='utf-8')
+            log_file.write_text('info\n', encoding='utf-8')
             uri = path.as_uri().encode()
+            py_uri = py_file.as_uri().encode()
             self.assertEqual(decode_drop_bytes('text/uri-list', uri), ('paths', [str(path)]))
             self.assertEqual(decode_drop_bytes('x-special/gnome-copied-files', b'cut\n' + uri),
                              ('paths', [str(path)]))
+            self.assertEqual(decode_drop_bytes('application/vnd.code.uri-list', py_uri),
+                             ('paths', [str(py_file)]))
+            self.assertEqual(decode_drop_bytes('codefiles', f'["{py_file}", "{log_file}"]'.encode()),
+                             ('paths', [str(py_file), str(log_file)]))
+            self.assertEqual(decode_drop_bytes('ResourceURLs', f'["{py_file.as_uri()}"]'.encode()),
+                             ('paths', [str(py_file)]))
+            moz_payload = f'{log_file.as_uri()}\n/tmp\n'.encode('utf-16-le')
+            self.assertEqual(decode_drop_bytes('text/x-moz-url', moz_payload),
+                             ('paths', [str(log_file)]))
+            self.assertEqual(decode_drop_bytes('text/x-moz-url', b'https://example.com\n/tmp\n'),
+                             ('empty', ''))
+            self.assertEqual(decode_drop_bytes('resourceurls', f'["{py_file.as_uri()}"]'.encode()),
+                             ('paths', [str(py_file)]))
+            self.assertEqual(decode_drop_bytes('codefiles', f'["{py_file}\\n{log_file}"]'.encode()),
+                             ('empty', ''))
+            self.assertEqual(decode_drop_bytes('STRING', 'café'.encode('latin-1')), ('text', 'café'))
             self.assertEqual(decode_drop_bytes('text/plain;charset=utf-8', uri), ('paths', [str(path)]))
+            self.assertEqual(decode_drop_bytes('UTF8_STRING', f"'{py_file}'".encode()),
+                             ('paths', [str(py_file)]))
             self.assertEqual(decode_drop_bytes('text/plain', b' \x00hi\xff\n'), ('text', 'hi\ufffd'))
             self.assertEqual(decode_drop_bytes('text/uri-list', b'file://remote/file'), ('empty', ''))
             self.assertEqual(decode_drop_bytes('text/plain', b'x' * (TEXT_MAX_BYTES + 1)), ('empty', ''))
