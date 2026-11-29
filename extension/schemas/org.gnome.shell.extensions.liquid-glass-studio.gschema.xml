@@ -114,11 +114,11 @@
       <summary>Activate liquid glass highlight and shimmer on top bar hover/click only</summary>
     </key>
     <key type="s" name="top-bar-tint-color">
-      <default>'rgba(24,28,36,0.22)'</default>
+      <default>'rgba(22,28,40,0.38)'</default>
       <summary>Top bar glass base tint RGBA color</summary>
     </key>
     <key type="d" name="top-bar-opacity">
-      <default>0.24</default>
+      <default>0.38</default>
       <range min="0.0" max="0.85"/>
       <summary>Top bar glass background opacity</summary>
     </key>
@@ -134,7 +134,7 @@
       <summary>Lens refraction strength</summary>
     </key>
     <key type="i" name="blur-radius">
-      <default>4</default>
+      <default>6</default>
       <range min="0" max="48"/>
       <summary>Internal backdrop blur radius</summary>
     </key>
@@ -174,12 +174,12 @@
       <summary>Refraction and specular intensity multiplier for Dock surface</summary>
     </key>
     <key type="d" name="rgb-fringing">
-      <default>0.14</default>
+      <default>0.06</default>
       <range min="0.0" max="1.0"/>
       <summary>Chromatic RGB dispersion along rim</summary>
     </key>
     <key type="d" name="fresnel-gloss">
-      <default>0.85</default>
+      <default>0.86</default>
       <range min="0.0" max="1.0"/>
       <summary>Directional Fresnel rim gloss</summary>
     </key>
@@ -189,31 +189,31 @@
       <summary>Fresnel highlight light angle in degrees</summary>
     </key>
     <key type="d" name="specular-strength">
-      <default>0.46</default>
+      <default>0.50</default>
       <range min="0.0" max="1.0"/>
       <summary>Specular highlight intensity</summary>
     </key>
     <key type="d" name="edge-border">
-      <default>0.45</default>
+      <default>0.52</default>
       <range min="0.0" max="1.0"/>
       <summary>Crisp edge border contrast</summary>
     </key>
     <key type="d" name="edge-glow">
-      <default>0.56</default>
+      <default>0.48</default>
       <range min="0.0" max="1.0"/>
       <summary>Edge light bleed / glow</summary>
     </key>
     <key type="d" name="tint-strength">
-      <default>0.14</default>
+      <default>0.24</default>
       <range min="0.0" max="1.0"/>
       <summary>Glass surface tint opacity factor</summary>
     </key>
     <key type="s" name="tint-color">
-      <default>'rgba(255,255,255,0.22)'</default>
+      <default>'rgba(248,251,255,0.34)'</default>
       <summary>Glass surface tint RGBA color string</summary>
     </key>
     <key type="s" name="dark-mode-tint-color">
-      <default>'rgba(32,38,50,0.34)'</default>
+      <default>'rgba(26,32,46,0.52)'</default>
       <summary>Glass surface tint RGBA color string in dark color scheme</summary>
     </key>
     <key type="b" name="adaptive-theme-tint">
@@ -328,8 +328,8 @@
       <summary>Fixed compact Dynamic Island pill height in pixels</summary>
     </key>
     <key type="i" name="island-pill-font-size">
-      <default>14</default>
-      <range min="11" max="18"/>
+      <default>15</default>
+      <range min="11" max="20"/>
       <summary>Compact Dynamic Island pill font size in pixels</summary>
     </key>
     <key type="b" name="island-lyric-marquee">
@@ -337,18 +337,18 @@
       <summary>Scroll long lyrics or titles smoothly inside compact Dynamic Island pill</summary>
     </key>
     <key type="i" name="island-card-width">
-      <default>620</default>
-      <range min="360" max="760"/>
+      <default>640</default>
+      <range min="360" max="820"/>
       <summary>Width of Dynamic Island notification toast and expanded cards in pixels</summary>
     </key>
     <key type="i" name="island-card-height">
-      <default>92</default>
-      <range min="64" max="140"/>
+      <default>104</default>
+      <range min="64" max="160"/>
       <summary>Fixed height of each Dynamic Island card in pixels</summary>
     </key>
     <key type="i" name="island-card-font-size">
-      <default>15</default>
-      <range min="12" max="20"/>
+      <default>18</default>
+      <range min="12" max="26"/>
       <summary>Base font size inside Dynamic Island cards in pixels</summary>
     </key>
     <key type="i" name="island-toast-duration-sec">

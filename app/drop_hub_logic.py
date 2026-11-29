@@ -11,9 +11,34 @@ from dataclasses import dataclass, field
 from pathlib import Path
 import tempfile
 from typing import Iterable, Optional, Sequence
+from urllib.parse import unquote, urlparse
 
 IMAGE_EXTS = {'.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.svg'}
 VALID_EDGES = {'right', 'left', 'top'}
+
+
+def parse_uri_list(raw: str) -> list[str]:
+    """Parse text/uri-list, x-special/gnome-copied-files, or newline file paths."""
+    paths: list[str] = []
+    lines = [ln.strip() for ln in (raw or '').splitlines()]
+    if lines and lines[0] in ('copy', 'cut'):
+        lines = lines[1:]
+    for item in lines:
+        if not item or item.startswith('#') or '\x00' in item:
+            continue
+        if item.startswith('file://'):
+            try:
+                parsed = urlparse(item)
+                if parsed.netloc not in ('', 'localhost'):
+                    continue
+                decoded = unquote(parsed.path or '')
+            except ValueError:
+                continue
+            if decoded and '\x00' not in decoded:
+                paths.append(decoded)
+        elif item.startswith('/') and os.path.exists(item):
+            paths.append(item)
+    return paths
 
 
 @dataclass
@@ -48,10 +73,10 @@ def compute_window_geometry(edge: str) -> tuple[int, int, tuple[int, int, int, i
     """Return (win_w, win_h, (hx, hy, hw, hh)) for the collapsed handle inside transparent window."""
     norm = edge if edge in VALID_EDGES else 'right'
     if norm == 'left':
-        return 316, 440, (0, 166, 16, 108)
+        return 316, 440, (0, 162, 18, 116)
     if norm == 'top':
-        return 440, 292, (166, 0, 108, 14)
-    return 316, 440, (300, 166, 16, 108)
+        return 440, 292, (158, 0, 124, 18)
+    return 316, 440, (298, 162, 18, 116)
 
 
 class HubStore:
@@ -98,8 +123,6 @@ class HubStore:
                 continue
             raw_s = str(raw)
             try:
-                if os.path.islink(raw_s):
-                    continue
                 real_p = os.path.realpath(raw_s)
             except OSError:
                 continue

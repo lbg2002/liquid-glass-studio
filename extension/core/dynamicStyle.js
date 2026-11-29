@@ -1,6 +1,7 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import { parseRgbaColor, resolveShimmerColors } from '../shared/presets.js';
 
@@ -28,42 +29,42 @@ export class DynamicStyle {
             cardSurface, spec, durationMs,
         } = tokens;
         const paused = effectiveMode === 'paused';
-        const stageW = Math.max(480, Math.round(global.stage?.get_width?.() || 1920));
+        const monitorW = Math.max(480, Math.round(Main.layoutManager?.primaryMonitor?.width || global.stage?.get_width?.() || 1920));
         const pillW = Math.max(160, Math.min(480, Number(config.islandCompactMaxWidth) || 280));
         const pillH = Math.max(22, Math.min(40, Number(config.islandPillHeight) || 30));
-        const pillFontPx = Math.max(11, Math.min(18, Number(config.islandPillFontSize) || 14));
+        const pillFontPx = Math.max(11, Math.min(20, Number(config.islandPillFontSize) || 15));
         const pillCoverSz = Math.max(16, Math.min(26, pillH - 8));
-        const rawCardW = Math.max(360, Math.min(760, Number(config.islandCardWidth) || 620));
-        const cardOuterW = Math.max(300, Math.min(rawCardW, stageW - 48));
-        const cardContentW = Math.max(266, cardOuterW - 34);
-        const cardH = Math.max(64, Math.min(140, Number(config.islandCardHeight) || 92));
-        const cardFontPx = Math.max(12, Math.min(20, Number(config.islandCardFontSize) || 15));
-        const overlayW = cardOuterW + 32;
-        const artSz = Math.max(46, Math.min(72, cardH - 28));
-        const scrollMaxH = Math.round(cardH * 4 + 48);
+        const rawCardW = Math.max(360, Math.min(820, Number(config.islandCardWidth) || 640));
+        const cardOuterW = Math.max(300, Math.min(rawCardW, monitorW - 56));
+        const cardContentW = Math.max(266, cardOuterW - 2);
+        const cardH = Math.max(64, Math.min(160, Number(config.islandCardHeight) || 104));
+        const cardFontPx = Math.max(12, Math.min(26, Number(config.islandCardFontSize) || 18));
+        const overlayW = cardOuterW + 44;
+        const artSz = Math.max(36, Math.min(76, cardH - 28));
+        const scrollMaxH = Math.round(cardH * 4 + 64);
         const pillBg = paused
-            ? (dark ? 'rgba(18, 22, 30, 0.92)' : 'rgba(246, 249, 255, 0.94)')
-            : (dark ? 'rgba(16, 20, 28, 0.70)' : 'rgba(248, 251, 255, 0.76)');
+            ? (dark ? 'rgba(18, 22, 32, 0.94)' : 'rgba(246, 249, 255, 0.96)')
+            : (dark ? 'rgba(18, 23, 33, 0.84)' : 'rgba(248, 251, 255, 0.88)');
         const pillHoverBg = paused
-            ? (dark ? 'rgba(28, 34, 46, 0.96)' : 'rgba(255, 255, 255, 0.98)')
-            : (dark ? 'rgba(26, 32, 44, 0.84)' : 'rgba(255, 255, 255, 0.90)');
+            ? (dark ? 'rgba(28, 34, 46, 0.97)' : 'rgba(255, 255, 255, 0.98)')
+            : (dark ? 'rgba(28, 34, 48, 0.92)' : 'rgba(255, 255, 255, 0.94)');
         const cardBg = paused
-            ? (dark ? 'rgba(20, 24, 34, 0.96)' : 'rgba(250, 252, 255, 0.98)')
-            : (dark ? 'rgba(22, 26, 36, 0.84)' : 'rgba(248, 251, 255, 0.90)');
+            ? (dark ? 'rgba(20, 25, 36, 0.97)' : 'rgba(250, 252, 255, 0.98)')
+            : (dark ? 'rgba(22, 27, 38, 0.91)' : 'rgba(248, 251, 255, 0.93)');
         const fgPrimary = dark ? '#F7F9FC' : '#141923';
-        const fgMuted = dark ? 'rgba(232, 238, 248, 0.78)' : 'rgba(26, 34, 48, 0.76)';
-        const chipBg = dark ? 'rgba(255, 255, 255, 0.13)' : 'rgba(18, 24, 36, 0.09)';
-        const chipHoverBg = dark ? 'rgba(255, 255, 255, 0.23)' : 'rgba(18, 24, 36, 0.17)';
+        const fgMuted = dark ? 'rgba(232, 238, 248, 0.82)' : 'rgba(26, 34, 48, 0.78)';
+        const chipBg = dark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(18, 24, 36, 0.10)';
+        const chipHoverBg = dark ? 'rgba(255, 255, 255, 0.24)' : 'rgba(18, 24, 36, 0.18)';
         const trackBg = dark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(18, 24, 36, 0.14)';
         const badgeBg = dark ? 'rgba(255, 159, 10, 0.24)' : 'rgba(255, 149, 0, 0.20)';
         const badgeBorder = dark ? 'rgba(255, 184, 77, 0.72)' : 'rgba(217, 119, 6, 0.55)';
         const badgeText = dark ? '#FFD68A' : '#9A5700';
         const shadowPill = dark
-            ? '0 4px 14px rgba(0, 0, 0, 0.28)'
-            : '0 4px 14px rgba(15, 23, 42, 0.12)';
+            ? '0 4px 14px rgba(0, 0, 0, 0.30)'
+            : '0 4px 14px rgba(15, 23, 42, 0.14)';
         const shadowCard = dark
-            ? '0 6px 16px rgba(0, 0, 0, 0.34)'
-            : '0 6px 16px rgba(15, 23, 42, 0.16)';
+            ? '0 8px 20px rgba(0, 0, 0, 0.38)'
+            : '0 8px 20px rgba(15, 23, 42, 0.16)';
 
         return `
 .ls-island-btn {
@@ -172,8 +173,8 @@ export class DynamicStyle {
 }
 
 .ls-island-stack {
-    padding: 8px 16px 18px 16px;
-    spacing: 10px;
+    padding: 14px 22px 26px 22px;
+    spacing: 12px;
 }
 
 .ls-island-card-item {
@@ -183,8 +184,7 @@ export class DynamicStyle {
     height: ${cardH}px;
     min-height: ${cardH}px;
     max-height: ${cardH}px;
-    padding: 12px 16px;
-    spacing: 14px;
+    padding: 0;
     border-radius: 24px;
     background-color: ${cardBg};
     border-top: 1px solid ${rimHighlight};
@@ -194,6 +194,18 @@ export class DynamicStyle {
     box-shadow: ${shadowCard};
     color: ${fgPrimary};
     transition-duration: ${durationMs}ms;
+}
+
+.ls-island-card-inner {
+    padding: 12px 18px;
+    spacing: 14px;
+    background-color: transparent;
+}
+
+.ls-island-card-lens {
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
 }
 
 .ls-island-card-icon-btn {
@@ -243,15 +255,15 @@ export class DynamicStyle {
 }
 
 .ls-island-card-title {
-    font-size: ${cardFontPx + 1}px;
+    font-size: ${cardFontPx + 2}px;
     font-weight: 700;
     color: ${fgPrimary};
 }
 
 .ls-island-card-tag {
-    font-size: ${Math.max(11, cardFontPx - 3)}px;
+    font-size: ${Math.max(12, cardFontPx - 4)}px;
     font-weight: 600;
-    padding: 2px 9px;
+    padding: 3px 10px;
     border-radius: 999px;
     background-color: ${chipBg};
     color: ${fgPrimary};
@@ -262,12 +274,12 @@ export class DynamicStyle {
 }
 
 .ls-island-card-sub {
-    font-size: ${Math.max(12, cardFontPx - 1)}px;
+    font-size: ${Math.max(13, cardFontPx - 1)}px;
     color: ${fgMuted};
 }
 
 .ls-island-card-time {
-    font-size: ${Math.max(11, cardFontPx - 3)}px;
+    font-size: ${Math.max(12, cardFontPx - 4)}px;
     font-feature-settings: "tnum";
     color: ${fgMuted};
 }
@@ -327,10 +339,10 @@ export class DynamicStyle {
 }
 
 .ls-island-mini-action {
-    height: 32px;
-    padding: 0 13px;
+    height: 36px;
+    padding: 0 15px;
     border-radius: 999px;
-    font-size: ${Math.max(12, cardFontPx - 2)}px;
+    font-size: ${Math.max(13, cardFontPx - 3)}px;
     font-weight: 600;
     background-color: ${chipBg};
     color: ${fgPrimary};
@@ -342,8 +354,8 @@ export class DynamicStyle {
 }
 
 .ls-island-mini-close {
-    width: 30px;
-    height: 30px;
+    width: 34px;
+    height: 34px;
     padding: 0;
     border-radius: 999px;
     background-color: ${chipBg};
@@ -357,10 +369,10 @@ export class DynamicStyle {
 }
 
 .ls-island-otp-btn {
-    height: 30px;
-    padding: 0 12px;
+    height: 34px;
+    padding: 0 14px;
     border-radius: 999px;
-    font-size: ${Math.max(12, cardFontPx - 2)}px;
+    font-size: ${Math.max(13, cardFontPx - 3)}px;
     font-weight: 700;
     background-color: rgba(87, 215, 232, 0.24);
     border: 1px solid rgba(87, 215, 232, 0.45);
@@ -373,8 +385,8 @@ export class DynamicStyle {
 }
 
 .ls-island-mini-snooze {
-    width: 30px;
-    height: 30px;
+    width: 34px;
+    height: 34px;
     padding: 0;
     border-radius: 999px;
     background-color: ${chipBg};
@@ -409,13 +421,13 @@ export class DynamicStyle {
 }
 
 .ls-island-osd-label {
-    font-size: ${Math.max(13, cardFontPx - 1)}px;
+    font-size: ${Math.max(14, cardFontPx - 1)}px;
     font-weight: 600;
     color: ${fgPrimary};
 }
 
 .ls-island-osd-val {
-    font-size: ${Math.max(12, cardFontPx - 2)}px;
+    font-size: ${Math.max(13, cardFontPx - 2)}px;
     font-feature-settings: "tnum";
     color: ${fgMuted};
 }
@@ -605,7 +617,7 @@ export class DynamicStyle {
         const pr255 = Math.round(ptr * 255);
         const pg255 = Math.round(ptg * 255);
         const pb255 = Math.round(ptb * 255);
-        const panelAlpha = Math.max(0.0, Math.min(0.85, Number(config.topBarOpacity) ?? 0.24));
+        const panelAlpha = Math.max(0.0, Math.min(0.85, Number(config.topBarOpacity) ?? 0.38));
 
         const shimmer = resolveShimmerColors(config);
         const sr = Math.round(shimmer.primary[0] * 255);
@@ -785,10 +797,16 @@ ${islandCss}
 
 /* Top Bar: Ultra-low-power static glass + touch liquid pills */
 .lgs-panel-static {
+    margin: 0;
+    border-radius: 0;
     background-color: rgba(${pr255}, ${pg255}, ${pb255}, ${panelAlpha.toFixed(3)});
     border-bottom: 1px solid ${rimSide};
     box-shadow: inset 0 -1px 0 0 rgba(255, 255, 255, 0.14);
     transition-duration: ${durationMs}ms;
+}
+
+.lgs-panel-static.lgs-panel-static-solid {
+    background-color: rgba(${pr255}, ${pg255}, ${pb255}, ${Math.min(0.88, panelAlpha + 0.18).toFixed(3)});
 }
 
 .lgs-panel-static.lgs-hovered {

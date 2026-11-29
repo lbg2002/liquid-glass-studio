@@ -287,12 +287,6 @@ export class IslandView {
             }
             this._armToastTimer();
         });
-        this._overlay.connect('notify::hover', () => {
-            if (this._overlay?.hover)
-                pauseToastIfHovered();
-            else
-                resumeToastIfLeft();
-        });
         this._overlay.connect('notify::mapped', () => {
             if (!this._overlay?.mapped && this._mode !== 'closed')
                 this.collapse(true);
@@ -548,11 +542,27 @@ export class IslandView {
     }
 
     _createCardRecord(act) {
-        const root = new St.BoxLayout({
+        const root = new St.Widget({
             style_class: 'ls-island-card-item',
+            layout_manager: new Clutter.BinLayout(),
             reactive: true,
             track_hover: true,
             y_align: Clutter.ActorAlign.CENTER,
+        });
+        const contentBox = new St.BoxLayout({
+            style_class: 'ls-island-card-inner',
+            x_expand: true,
+            y_expand: true,
+            x_align: Clutter.ActorAlign.FILL,
+            y_align: Clutter.ActorAlign.FILL,
+        });
+        const lensLayer = new St.Widget({
+            style_class: 'ls-island-card-lens',
+            reactive: false,
+            x_expand: true,
+            y_expand: true,
+            x_align: Clutter.ActorAlign.FILL,
+            y_align: Clutter.ActorAlign.FILL,
         });
 
         const artWidget = new St.Widget({
@@ -560,7 +570,7 @@ export class IslandView {
         });
         const fallbackIcon = new St.Icon({
             icon_name: 'audio-x-generic-symbolic',
-            icon_size: 30,
+            icon_size: 34,
             x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
         });
@@ -691,6 +701,8 @@ export class IslandView {
             id: act.id,
             activity: act,
             root,
+            contentBox,
+            lensLayer,
             iconBtn,
             artWidget,
             fallbackIcon,
@@ -750,9 +762,11 @@ export class IslandView {
         rightBox.add_child(mediaBox);
         rightBox.add_child(actionsBox);
 
-        root.add_child(iconBtn);
-        root.add_child(centerCol);
-        root.add_child(rightBox);
+        contentBox.add_child(iconBtn);
+        contentBox.add_child(centerCol);
+        contentBox.add_child(rightBox);
+        root.add_child(contentBox);
+        root.add_child(lensLayer);
 
         const activateCard = () => {
             const target = rec.activity;
@@ -864,7 +878,7 @@ export class IslandView {
         const subText = isNotif
             ? (act.body || act.subtitle || '')
             : (act.subtitle || act.body || '');
-        const multiLine = isNotif && (Number(this._config?.islandCardHeight) || 92) >= 84;
+        const multiLine = isNotif && (Number(this._config?.islandCardHeight) || 104) >= 84;
         if (last.multiLine !== multiLine) {
             last.multiLine = multiLine;
             rec.subLabel.clutter_text.single_line_mode = !multiLine;
@@ -1208,6 +1222,8 @@ export class IslandView {
             rec.lensEffect = null;
         }
         try {
+            if (rec.lensLayer?.get_effect('ls-island-lens'))
+                rec.lensLayer.remove_effect_by_name('ls-island-lens');
             if (rec.root?.get_effect('ls-island-lens'))
                 rec.root.remove_effect_by_name('ls-island-lens');
         } catch (_e) {
@@ -1242,7 +1258,7 @@ export class IslandView {
 
     _syncCardEffects() {
         const wantShaders =
-            this._mode === 'expanded' &&
+            (this._mode === 'expanded' || this._mode === 'toast') &&
             this._config?.islandGlassRefraction !== false &&
             this._effectiveMode !== 'eco-css' &&
             this._effectiveMode !== 'paused';
@@ -1256,7 +1272,8 @@ export class IslandView {
         const dur = this._config?.springDurationMs ?? 190;
         let idx = 0;
         for (const rec of this._cardMap.values()) {
-            if (idx >= MAX_SHADER_CARDS) {
+            const targetActor = rec.lensLayer || rec.root;
+            if (idx >= MAX_SHADER_CARDS || !targetActor) {
                 this._detachCardEffects(rec);
                 idx++;
                 continue;
@@ -1265,7 +1282,7 @@ export class IslandView {
                 try {
                     const lens = new LiquidLensOverlayEffect(params);
                     lens.setDurationMs(dur);
-                    rec.root.add_effect_with_name('ls-island-lens', lens);
+                    targetActor.add_effect_with_name('ls-island-lens', lens);
                     lens.setHoverTarget(true);
                     rec.lensEffect = lens;
                 } catch (_e) {
@@ -1431,9 +1448,9 @@ export class IslandView {
         if (!monitor)
             return;
         const panelH = Math.max(28, Math.round(Main.panel?.height || 32));
-        const rawCardW = Math.max(360, Math.min(760, Number(this._config?.islandCardWidth) || 620));
-        const cardH = Math.max(64, Math.min(140, Number(this._config?.islandCardHeight) || 92));
-        const overlayW = Math.min(rawCardW + 32, Math.max(300, monitor.width - 16));
+        const rawCardW = Math.max(360, Math.min(820, Number(this._config?.islandCardWidth) || 640));
+        const cardH = Math.max(64, Math.min(160, Number(this._config?.islandCardHeight) || 104));
+        const overlayW = Math.min(rawCardW + 44, Math.max(300, monitor.width - 16));
         const footerReserve = this._footerRow?.visible ? 44 : 14;
         const maxScrollH = Math.max(160, Math.min(Math.round(cardH * 4 + 68), monitor.height - panelH - footerReserve - 24));
         this._scrollView?.set_style(`max-height: ${maxScrollH}px;`);

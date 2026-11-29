@@ -135,6 +135,18 @@ export class SurfaceBinder {
                     this._recomputeMaximizedState();
                 }),
             ]);
+            this._globalSignals.push([
+                global.display,
+                global.display.connect('window-entered-monitor', () => {
+                    this._recomputeMaximizedState();
+                }),
+            ]);
+            this._globalSignals.push([
+                global.display,
+                global.display.connect('window-left-monitor', () => {
+                    this._recomputeMaximizedState();
+                }),
+            ]);
         }
         if (global.workspace_manager) {
             this._globalSignals.push([
@@ -195,7 +207,7 @@ export class SurfaceBinder {
         if (kind === 'dock-icon' || kind === 'preview-card')
             radius = Math.max(10, baseRadius - 6);
         else if (kind === 'panel')
-            radius = c?.topBarStyle === 'floating-pill' ? 16 : 2;
+            radius = this._shouldPanelFloat() ? 16 : 0;
         else if (kind === 'panel-btn' || kind === 'menu-item' || kind === 'overview-search')
             radius = 99;
         else if (kind === 'overview-folder')
@@ -256,8 +268,15 @@ export class SurfaceBinder {
             actor.add_style_class_name('lgs-glass-folder');
         else if (kind === 'panel') {
             const wantFloating = this._shouldPanelFloat();
+            const wantSolidStatic = !wantFloating && Boolean(
+                this._config?.topBarSmartAdaptive && this._hasMaximizedPrimary && !this._overviewVisible
+            );
             actor.remove_style_class_name(wantFloating ? 'lgs-panel-static' : 'lgs-panel-floating');
             actor.add_style_class_name(wantFloating ? 'lgs-panel-floating' : 'lgs-panel-static');
+            if (wantSolidStatic)
+                actor.add_style_class_name('lgs-panel-static-solid');
+            else
+                actor.remove_style_class_name('lgs-panel-static-solid');
         } else if (kind === 'panel-btn') {
             actor.add_style_class_name('lgs-panel-button');
         } else if (kind === 'system-osd' || kind === 'system-switcher') {
@@ -284,6 +303,7 @@ export class SurfaceBinder {
             'lgs-glass-search',
             'lgs-glass-folder',
             'lgs-panel-static',
+            'lgs-panel-static-solid',
             'lgs-panel-floating',
             'lgs-panel-button',
             'lgs-hovered',
@@ -935,11 +955,11 @@ export class SurfaceBinder {
     }
 
     _shouldPanelFloat() {
-        if (!this._config)
+        if (!this._config || this._config.topBarStyle !== 'floating-pill')
             return false;
         if (this._config.topBarSmartAdaptive)
             return !this._hasMaximizedPrimary && !this._overviewVisible;
-        return this._config.topBarStyle === 'floating-pill';
+        return true;
     }
 
     _refreshPanelClass() {

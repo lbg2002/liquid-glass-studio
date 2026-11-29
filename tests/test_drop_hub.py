@@ -8,7 +8,7 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'app'))
 
-from drop_hub_logic import HubStore, compute_window_geometry, safe_zip_items
+from drop_hub_logic import HubStore, compute_window_geometry, parse_uri_list, safe_zip_items
 
 
 class DropHubLogicTests(unittest.TestCase):
@@ -83,7 +83,18 @@ class DropHubLogicTests(unittest.TestCase):
         lw, lh, (lx, ly, lhw, lhh) = compute_window_geometry('left')
         self.assertEqual(lx, 0)
         tw, th, (tx, ty, thw, thh) = compute_window_geometry('top')
+        self.assertEqual((tw, th), (440, 292))
         self.assertEqual(ty, 0)
+        self.assertEqual(tx + thw // 2, tw // 2)
+
+    def test_parse_uri_list_and_gnome_copied_files(self):
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / '我的 文档.txt'
+            f.write_text('ok', encoding='utf-8')
+            raw_gnome = f"copy\nfile://{str(f).replace(' ', '%20')}\n"
+            self.assertEqual(parse_uri_list(raw_gnome), [str(f)])
+            self.assertEqual(parse_uri_list(f"# comment\r\n{str(f)}\r\n"), [str(f)])
+            self.assertEqual(parse_uri_list("file://remotehost/etc/passwd\nfile:///tmp/bad%00file\nfile://[::1/bad"), [])
 
 
 if __name__ == '__main__':

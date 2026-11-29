@@ -26,7 +26,8 @@ export class DropHubCoordinator {
         this._winSigs = [];
         this._displaySig = 0;
         this._monitorsSig = 0;
-        this._snapTimerId = 0;
+        this._panelHeightSig = 0;
+        this._snapTimerIds = [];
         this._restartTimerId = 0;
         this._repositioning = false;
     }
@@ -91,6 +92,11 @@ export class DropHubCoordinator {
                 this._snapWindow();
             });
         }
+        if (!this._panelHeightSig && Main.panel) {
+            this._panelHeightSig = Main.panel.connect('notify::height', () => {
+                this._snapWindow();
+            });
+        }
     }
 
     _start() {
@@ -106,7 +112,7 @@ export class DropHubCoordinator {
         const pythonBin = GLib.file_test('/usr/bin/python3', GLib.FileTest.IS_EXECUTABLE)
             ? '/usr/bin/python3'
             : 'python3';
-        const argv = [pythonBin, scriptPath, '--edge', this._edge];
+        const argv = [pythonBin, scriptPath, '--managed', '--edge', this._edge];
 
         const launcher = new Gio.SubprocessLauncher({
             flags: Gio.SubprocessFlags.NONE,
@@ -160,17 +166,23 @@ export class DropHubCoordinator {
         if (this._destroyed || !this._enabled || this._stopping || !win)
             return;
         let owned = false;
-        try {
-            owned = Boolean(this._waylandClient?.owns_window?.(win));
-        } catch (_e) {
-            owned = false;
+        if (this._waylandClient?.owns_window) {
+            try {
+                owned = Boolean(this._waylandClient.owns_window(win));
+            } catch (_e) {
+                owned = false;
+            }
+        } else {
+            const wmClass = (win.get_wm_class?.() || win.get_wm_class_instance?.() || '').toLowerCase();
+            const title = win.get_title?.() || '';
+            owned = wmClass.includes('liquidshell.drophub') || title === 'Liquid Drop Hub';
         }
         if (!owned)
             return;
         const winType = win.get_window_type?.();
         if (winType !== undefined && winType !== Meta.WindowType.NORMAL)
             return;
-        if ((win.get_title?.() || '') !== 'Liquid Drop Hub')
+        if (win.get_transient_for?.())
             return;
 
         this._restartCount = 0;
@@ -206,15 +218,14 @@ export class DropHubCoordinator {
         }));
 
         this._snapWindow();
-        if (this._snapTimerId) {
-            GLib.source_remove(this._snapTimerId);
-            this._snapTimerId = 0;
+        for (const delayMs of [80, 280]) {
+            const tid = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
+                this._snapTimerIds = this._snapTimerIds.filter(id => id !== tid);
+                this._snapWindow();
+                return GLib.SOURCE_REMOVE;
+            });
+            this._snapTimerIds.push(tid);
         }
-        this._snapTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 80, () => {
-            this._snapTimerId = 0;
-            this._snapWindow();
-            return GLib.SOURCE_REMOVE;
-        });
     }
 
     _snapWindow() {
@@ -252,10 +263,14 @@ export class DropHubCoordinator {
     }
 
     _detachWindow() {
-        if (this._snapTimerId) {
-            GLib.source_remove(this._snapTimerId);
-            this._snapTimerId = 0;
+        for (const tid of this._snapTimerIds) {
+            try {
+                GLib.source_remove(tid);
+            } catch (_e) {
+                // ignore
+            }
         }
+        this._snapTimerIds = [];
         if (this._window) {
             for (const sid of this._winSigs) {
                 try {
@@ -315,6 +330,14 @@ export class DropHubCoordinator {
                 // ignore
             }
             this._monitorsSig = 0;
+        }
+        if (this._panelHeightSig && Main.panel) {
+            try {
+                Main.panel.disconnect(this._panelHeightSig);
+            } catch (_e) {
+                // ignore
+            }
+            this._panelHeightSig = 0;
         }
     }
 }

@@ -542,7 +542,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         self._add_slider_row(
             g_style, 'island-pill-font-size', '胶囊字体大小',
             '控制胶囊内歌词与活动标题字号',
-            11, 18, 1, is_int=True, unit='px', mark_custom=False, recommend='13 ~ 15 px',
+            11, 20, 1, is_int=True, unit='px', mark_custom=False, recommend='14 ~ 16 px',
         )
         self._add_switch_row(
             g_style, 'island-lyric-marquee', '超长歌词 / 标题在胶囊内平滑滚动',
@@ -551,17 +551,17 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         self._add_slider_row(
             g_style, 'island-card-width', '通知与展开弹窗宽度',
             '加宽卡片，完整显示通知正文与按钮',
-            360, 760, 20, is_int=True, unit='px', mark_custom=False, recommend='580 ~ 660 px',
+            360, 820, 20, is_int=True, unit='px', mark_custom=False, recommend='600 ~ 680 px',
         )
         self._add_slider_row(
             g_style, 'island-card-height', '单张卡片高度',
             '统一通知、播控、工具卡片高度，正文两行展示更清晰',
-            64, 140, 4, is_int=True, unit='px', mark_custom=False, recommend='88 ~ 104 px',
+            64, 160, 4, is_int=True, unit='px', mark_custom=False, recommend='96 ~ 112 px',
         )
         self._add_slider_row(
             g_style, 'island-card-font-size', '弹窗卡片字体大小',
             '同时放大卡片标题、通知正文与标签按钮文字',
-            12, 20, 1, is_int=True, unit='px', mark_custom=False, recommend='14 ~ 16 px',
+            12, 26, 1, is_int=True, unit='px', mark_custom=False, recommend='16 ~ 20 px',
         )
         self._add_slider_row(
             g_style, 'island-toast-duration-sec', '新通知自动弹出停留时长',
@@ -932,8 +932,8 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         )
         self._add_switch_row(g_topbar, 'apply-top-bar', '开启顶部状态栏玻璃', '控制屏幕最上方状态栏是否应用玻璃样式')
         self._row_topbar_smart = self._add_switch_row(
-            g_topbar, 'top-bar-smart-adaptive', '智能自适应顶栏（桌面悬浮 ↔ 最大化贴边）',
-            '无窗口最大化时顶栏自动呈现悬浮圆角胶囊；有窗口最大化贴顶时平滑变为贴边微透栏',
+            g_topbar, 'top-bar-smart-adaptive', '智能自适应顶栏（桌面轻透 ↔ 最大化加深）',
+            '窗口最大化贴顶时自动加深通栏顶栏不透明度；“顶部悬浮玻璃岛”模式下有窗口最大化时自动贴边展开',
         )
         self._row_topbar_style = self._add_combo_row(
             g_topbar,
@@ -954,7 +954,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         self._row_topbar_opacity = self._add_slider_row(
             g_topbar, 'top-bar-opacity', '顶栏底色不透明度',
             '全屏打开白色网页时，适当调高可避免顶栏白字看不清',
-            0.0, 0.85, 0.02, mark_custom=False, as_percent=True, recommend='22% ~ 34%',
+            0.0, 0.85, 0.02, mark_custom=False, as_percent=True, recommend='32% ~ 45%',
         )
         box.append(g_topbar)
 
@@ -975,7 +975,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         self._add_switch_row(g_popups, 'apply-notifications', '桌面通知横幅', '收到通知时带玻璃边框，鼠标悬停或点击时亮起透镜高光')
         self._add_switch_row(g_popups, 'apply-notification-center', '通知中心与日历面板', '点击顶部时间弹出的日历和消息列表')
         self._add_switch_row(g_popups, 'apply-quick-settings', '右上角快捷设置面板', 'Wi-Fi、音量、电源模式所在的快捷控制菜单')
-        self._add_switch_row(g_popups, 'apply-panel-menus', '顶栏所有图标弹出菜单', '包括左上角“应用”“位置”以及剪贴板、系统监控等弹出菜单')
+        self._add_switch_row(g_popups, 'apply-panel-menus', '顶栏所有图标弹出菜单', '包括左上角“应用”“位置”以及系统监控等弹出菜单')
         self._add_switch_row(g_popups, 'apply-overview-glass', '概览页面（搜索框与文件夹）', '按下 Super 键进入概览时给搜索栏与应用文件夹加上玻璃感')
         self._add_switch_row(g_popups, 'apply-system-osds', 'Alt+Tab 切换器、工作区与系统认证弹窗', '为系统 Alt+Tab 缩略图窗、Polkit 输密码弹窗等系统弹出层统一玻璃质感')
         self._add_switch_row(g_popups, 'apply-focus-border', '当前活动窗口流光焦框提示（轻量事件驱动）', '切焦点时只在窗口切换瞬间重绘一层极细强调边，平铺多窗一目了然')
@@ -1283,7 +1283,6 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             topbar_on = bool(cfg.get('apply-top-bar', True))
             for r in (self._row_topbar_smart, self._row_topbar_style, self._row_topbar_touch, self._row_topbar_tint, self._row_topbar_opacity):
                 r.set_sensitive(topbar_on)
-            self._row_topbar_style.set_sensitive(topbar_on and not bool(cfg.get('top-bar-smart-adaptive', True)))
 
             # Battery auto-downgrade sensitivity
             bat_auto = bool(cfg.get('battery-auto-downgrade', True))
