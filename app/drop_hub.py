@@ -77,17 +77,32 @@ window.hub-window {
     background: linear-gradient(180deg, rgba(54, 66, 92, 0.94), rgba(32, 39, 56, 0.96));
     border-color: rgba(123, 224, 255, 0.65);
 }
-.hub-handle.stealth {
-    background: transparent;
-    background-image: none;
-    border: none;
-    box-shadow: none;
+.hub-handle.idle-ghost {
+    background: rgba(255, 255, 255, 0.12);
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(210, 226, 250, 0.08));
+    border: 1px solid rgba(255, 255, 255, 0.34);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.16);
     padding: 0;
+}
+.hub-handle.edge-right.idle-ghost {
+    border-radius: 9px 0 0 9px;
+    border-right: none;
+}
+.hub-handle.edge-left.idle-ghost {
+    border-radius: 0 9px 9px 0;
+    border-left: none;
+}
+.hub-handle.edge-top.idle-ghost {
+    border-radius: 0 0 10px 10px;
+    border-top: none;
 }
 
 .hub-handle-grip {
     background-color: rgba(255, 255, 255, 0.78);
     border-radius: 99px;
+}
+.hub-handle.idle-ghost .hub-handle-grip {
+    background-color: rgba(255, 255, 255, 0.62);
 }
 .hub-handle.has-items .hub-handle-grip,
 .hub-handle.dropping .hub-handle-grip {
@@ -565,7 +580,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         overlay.add_overlay(self._handle)
         self._rebuild_list()
 
-    def _is_stealth(self) -> bool:
+    def _is_idle_ghost(self) -> bool:
         return (
             not self._expanded
             and not self._drag_over
@@ -574,18 +589,30 @@ class DropHubWindow(Gtk.ApplicationWindow):
         )
 
     def _sync_handle_visibility_mode(self) -> None:
-        stealth = self._is_stealth()
+        idle_ghost = self._is_idle_ghost()
         _, _, (_, _, hw, hh) = compute_window_geometry(self._edge)
-        if stealth:
-            self._handle.add_css_class('stealth')
-            self._handle_inner.set_visible(False)
-            if self._edge == 'top':
-                self._handle.set_size_request(max(hw, 180), 10)
-            else:
-                self._handle.set_size_request(10, max(hh, 136))
-        else:
-            self._handle.remove_css_class('stealth')
+        if idle_ghost:
+            self._handle.add_css_class('idle-ghost')
             self._handle_inner.set_visible(True)
+            self._handle_ico.set_visible(False)
+            self._handle_title.set_visible(False)
+            self._handle_count.set_visible(False)
+            if self._edge == 'top':
+                self._handle_grip.set_size_request(46, 3)
+                self._handle.set_size_request(148, 13)
+            else:
+                self._handle_grip.set_size_request(3, 46)
+                self._handle.set_size_request(13, 124)
+        else:
+            self._handle.remove_css_class('idle-ghost')
+            self._handle_inner.set_visible(True)
+            self._handle_ico.set_visible(True)
+            self._handle_title.set_visible(self._edge == 'top')
+            self._handle_count.set_visible(len(self.store.items) > 0)
+            if self._edge == 'top':
+                self._handle_grip.set_size_request(36, 4)
+            else:
+                self._handle_grip.set_size_request(4, 42)
             self._handle.set_size_request(hw, hh)
 
     def _on_dnd_hover(self, active: bool) -> None:
@@ -661,7 +688,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         if self._hover_expand_id:
             GLib.source_remove(self._hover_expand_id)
         if not self._expanded:
-            delay = 220 if self._is_stealth() else 160
+            delay = 200 if self._is_idle_ghost() else 160
             self._hover_expand_id = GLib.timeout_add(delay, self._finish_hover_expand)
         else:
             self._cancel_collapse_timer()
@@ -733,15 +760,15 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self.queue_draw()
         GLib.idle_add(self._update_input_region)
 
-    def _stealth_handle_rect(self) -> tuple[int, int, int, int]:
+    def _idle_ghost_rect(self) -> tuple[int, int, int, int]:
         if self._edge == 'top':
-            w = max(self._handle_rect[2], 180)
-            return (max(0, (self._win_w - w) // 2), 0, w, 10)
-        h = max(self._handle_rect[3], 136)
+            w = 148
+            return (max(0, (self._win_w - w) // 2), 0, w, 13)
+        h = 124
         y = max(0, (self._win_h - h) // 2)
         if self._edge == 'left':
-            return (0, y, 10, h)
-        return (max(0, self._win_w - 10), y, 10, h)
+            return (0, y, 13, h)
+        return (max(0, self._win_w - 13), y, 13, h)
 
     def _update_input_region(self) -> bool:
         if self._closed:
@@ -770,7 +797,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         if hr is not None:
             rects.append(cairo.RectangleInt(*hr))
         else:
-            fallback_rect = self._stealth_handle_rect() if self._is_stealth() else self._handle_rect
+            fallback_rect = self._idle_ghost_rect() if self._is_idle_ghost() else self._handle_rect
             rects.append(cairo.RectangleInt(*fallback_rect))
         if self._expanded:
             dr = widget_rect(self._drawer)

@@ -28,8 +28,6 @@ export class DropHubCoordinator {
         this._monitorsSig = 0;
         this._panelHeightSig = 0;
         this._fullscreenSig = 0;
-        this._hiddenForFullscreen = false;
-        this._wasMinimizedBeforeFullscreen = false;
         this._snapTimerIds = [];
         this._restartTimerId = 0;
         this._repositioning = false;
@@ -102,37 +100,8 @@ export class DropHubCoordinator {
         }
         if (!this._fullscreenSig && global.display) {
             this._fullscreenSig = global.display.connect('in-fullscreen-changed', () => {
-                this._syncFullscreenVisibility();
-            });
-        }
-    }
-
-    _syncFullscreenVisibility() {
-        const win = this._window;
-        if (!win || this._destroyed)
-            return;
-        const mon = Main.layoutManager?.primaryMonitor ?? Main.layoutManager?.currentMonitor;
-        const inFs = Boolean(mon?.inFullscreen);
-        try {
-            if (inFs) {
-                if (!this._hiddenForFullscreen) {
-                    this._hiddenForFullscreen = true;
-                    this._wasMinimizedBeforeFullscreen = Boolean(win.minimized);
-                    win.unmake_above?.();
-                    win.minimize?.();
-                }
-            } else if (this._hiddenForFullscreen) {
-                const wasMin = this._wasMinimizedBeforeFullscreen;
-                this._hiddenForFullscreen = false;
-                this._wasMinimizedBeforeFullscreen = false;
-                if (!wasMin)
-                    win.unminimize?.();
-                win.make_above?.();
-                win.stick?.();
                 this._snapWindow();
-            }
-        } catch (_e) {
-            // ignore if window closing
+            });
         }
     }
 
@@ -255,7 +224,6 @@ export class DropHubCoordinator {
         }));
 
         this._snapWindow();
-        this._syncFullscreenVisibility();
         for (const delayMs of [80, 280]) {
             const tid = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
                 this._snapTimerIds = this._snapTimerIds.filter(id => id !== tid);
@@ -284,7 +252,8 @@ export class DropHubCoordinator {
             x = mon.x;
         } else if (this._edge === 'top') {
             x = mon.x + Math.round((mon.width - width) / 2);
-            const panelH = Main.panel?.visible ? Math.round(Main.panel.height || 32) : 0;
+            const panelVisible = Boolean(Main.panel?.visible) && !Boolean(mon.inFullscreen);
+            const panelH = panelVisible ? Math.round(Main.panel.height || 32) : 0;
             y = mon.y + panelH;
         }
 
@@ -320,8 +289,6 @@ export class DropHubCoordinator {
         }
         this._winSigs = [];
         this._window = null;
-        this._hiddenForFullscreen = false;
-        this._wasMinimizedBeforeFullscreen = false;
     }
 
     _stop() {

@@ -30,10 +30,10 @@
 
 参考华为电脑「文件中转站（SuperHub）」交互设计，采用独立的边缘浮层（[app/drop_hub.py](app/drop_hub.py)）+ MIME 优先的 Wayland 异步拖拽引擎（[app/drop_hub_dnd.py](app/drop_hub_dnd.py)）：
 
-- **三态智能显隐，零打扰**
-  - **列表为空时隐形贴边（Stealth）**：视觉上完全透明不占视线、不遮网页标签，仅在屏幕顶部（或左/右边缘）保留 `10 px` 边缘触发带；拖动文件靠边或鼠标在边缘停顿瞬间自动滑出接收区。
-  - **存有文件时常驻胶囊**：抽屉收起后在屏幕边缘保留清透小标签并显示当前暂存数角标，随时悬停/点击展开拖出。
-  - **全屏自动避让**：监听桌面 `in-fullscreen-changed` 信号，全屏看直播、视频或游戏时自动最小化隐藏（保留已存条目不丢失），退出全屏自动恢复。
+- **常驻轻薄贴边，一眼可见**：
+  - **空闲微透贴边长框**：列表为空且收起时，会在屏幕顶部（`148 × 13 px`）或左/右边缘（`13 × 124 px`）常驻一条近似透明的极简磨砂小边框与半透明抓手指示线——既不会找不到拖入入口，也不遮挡正文内容；拖动文件靠近或鼠标悬停/点击即可自动展开接收区。
+  - **存有文件时展示计数角标**：暂存条目后胶囊保持清透常驻并显示当前暂存数角标，随时悬停或点击展开拖出。
+  - **全屏同样常驻贴边**：无论普通窗口还是全屏场景，中转站均持续吸附于所设屏幕边缘；顶部吸附模式下，系统全屏自动隐藏 GNOME 顶栏时，中转站也会同步贴紧屏幕最顶端（`y = mon.y`）而不留空隙。
 - **跨应用拖入 / 拖出（零复制不移动原文件）**
   - 绕开 GTK4 在 Wayland 下 `application/vnd.portal.filetransfer` 优先导致的门户超时阻塞问题，改用 `Gtk.DropTargetAsync` 按 `text/uri-list` → `x-special/gnome-copied-files` → `application/vnd.code.uri-list` / `codefiles` / `ResourceURLs`（VS Code / Electron / IDE）→ `text/x-moz-url`（浏览器）→ 图片字节 → `text/plain` / `UTF8_STRING` / `STRING` 的顺序异步读取。
   - 支持任意后缀本地文件（如 `.docx`、`.py`、`.log`、`.pdf`、压缩包等）、文件夹、网页/截图图片字节及文本片段；对于本地文件**仅记录真实路径**（元数据以 `0o600` 原子写入 `$XDG_RUNTIME_DIR/liquid-drop-hub/state.json`，不复制原文件也不占用家目录磁盘），拖入与拖出仅协商 `COPY` / `LINK`，**绝不触发 `MOVE` 误删源文件**。
