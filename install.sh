@@ -20,10 +20,11 @@ ln -sfn "${ROOT_DIR}/extension" "${EXT_DEST}"
 
 echo "[3/5] 安装桌面管理器与控制命令行 (liquid-shell & liquid-ctl)..."
 mkdir -p "${BIN_DIR}"
-chmod +x "${ROOT_DIR}/bin/liquid-shell" "${ROOT_DIR}/bin/liquid-glass-studio" "${ROOT_DIR}/bin/liquid-ctl"
+chmod +x "${ROOT_DIR}/bin/liquid-shell" "${ROOT_DIR}/bin/liquid-glass-studio" "${ROOT_DIR}/bin/liquid-ctl" "${ROOT_DIR}/app/drop_hub.py"
 ln -sfn "${ROOT_DIR}/bin/liquid-shell" "${BIN_DIR}/liquid-shell"
 ln -sfn "${ROOT_DIR}/bin/liquid-glass-studio" "${BIN_DIR}/liquid-glass-studio"
 ln -sfn "${ROOT_DIR}/bin/liquid-ctl" "${BIN_DIR}/liquid-ctl"
+ln -sfn "${ROOT_DIR}/app/drop_hub.py" "${BIN_DIR}/liquid-drop-hub"
 
 echo "[4/5] 安装应用图标..."
 mkdir -p "${ICON_DIR}"

@@ -651,14 +651,42 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         self._add_switch_row(g_hw, 'island-enable-privacy', '隐私占用状态指示点（麦克风 / 摄像头 / 录屏）', '检测到麦/摄像头/共享屏幕正在使用时，顶栏胶囊边缘亮起微光指示点')
         box.append(g_hw)
 
+        g_hub = Adw.PreferencesGroup(
+            title='文件中转站（华为风格边缘吸附 · 跨应用拖入拖出）',
+            description='平时仅以隐形细条贴合屏幕边缘且完全点击穿透；拖入文件自动展开，支持多选批量拖往其他应用',
+        )
+        self._add_switch_row(
+            g_hub,
+            'island-enable-drop-shelf',
+            '启用屏幕边缘文件中转站（Drop Hub）',
+            '支持从文件管理器/浏览器跨应用拖入文件、截图或文本，切窗后再单条/批量拖出',
+        )
+        self._add_combo_row(
+            g_hub,
+            'drop-hub-edge',
+            '中转站吸附边缘位置',
+            [
+                ('right', '屏幕右侧边缘（推荐 · 贴近鼠标主操区）'),
+                ('left', '屏幕左侧边缘'),
+                ('top', '顶部居中边缘（顶栏下方）'),
+            ],
+            '改换边缘位置后立即生效，平时收起不遮挡桌面或窗口点击',
+        )
+        self._add_switch_row(
+            g_hub,
+            'drop-hub-auto-remove',
+            '拖出文件到目标应用后自动移出中转站',
+            '开启后文件一旦成功拖出使用即自动清理条目；关闭则保留条目以便反复多次拖出',
+        )
+        box.append(g_hub)
+
         g_wf = Adw.PreferencesGroup(
             title='文件工作流与顶栏快捷微工具（已彻底剔除剪贴板功能）',
             description='面向 Ubuntu 办公与日常高频场景：收起时全部休眠，不占后台 CPU',
         )
         self._add_switch_row(g_wf, 'island-enable-downloads', '浏览器 / 系统下载实时进度上岛', '基于内核 FileMonitor 监听下载目录（0 轮询），完成后可直接打开文件或目录')
-        self._add_switch_row(g_wf, 'island-enable-drop-shelf', '文件暂存篮（Drop Shelf 跨窗口中转）', '拖放文件到顶栏胶囊暂存，切窗口后再打开、移除或一键打包 ZIP')
         self._add_switch_row(g_wf, 'island-enable-screenshot-card', '截图即时预览与屏幕悬浮贴图（Pin）', '新截图自动弹卡，支持复制图片、打开目录或把参考图钉在屏幕最上方')
-        self._add_switch_row(g_wf, 'island-enable-lan-share', '暂存篮临时局域网快传（按需启动 HTTP）', '点击“快传”才启动单次本地文件链接并自动复制，传完或超时自动关闭（无常驻服务）')
+        self._add_switch_row(g_wf, 'island-enable-lan-share', '中转站临时局域网快传（按需启动 HTTP）', '点击“快传”才启动单次本地文件下载链接，传完或超时自动关闭（无常驻服务）')
         self._add_switch_row(g_wf, 'island-enable-quick-tools', '展开底部微工具条（番茄钟 / 计算换算 / 便签 / 取色 / 防息屏 / 护眼）', '集成全能安全表达式计算器、单位换算、屏幕取色、轻量 Markdown 便签与防锁屏')
         self._add_switch_row(g_wf, 'island-enable-calendar', '系统日历会议倒计时提醒', '自动读取 GNOME 日历下场日程，会前 5 分钟通过单次定时器在胶囊浮现倒计时')
         self._add_switch_row(g_wf, 'island-enable-weather', '按需天气与降雨预警（低频触发）', '仅切网或每 2 小时极低频异步拉取一次，仅在降雨/降温预警时轻弹卡')

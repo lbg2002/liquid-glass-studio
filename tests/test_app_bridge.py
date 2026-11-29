@@ -112,6 +112,8 @@ try:
         'island-enable-privacy': False,
         'island-enable-downloads': False,
         'island-enable-drop-shelf': False,
+        'drop-hub-edge': 'left',
+        'drop-hub-auto-remove': True,
         'island-enable-screenshot-card': False,
         'island-enable-lan-share': True,
         'island-notif-otp-copy': False,

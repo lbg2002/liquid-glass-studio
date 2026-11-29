@@ -67,15 +67,9 @@ export class IslandController {
         this._caffeineCookie = 0;
         this._caffeineWant = false;
         this._caffeineSeq = 0;
-        this._dropFiles = []; // [{ path, name, size }]
-        this._lanShareProc = null;
-        this._lanShareCancellable = null;
-        this._lanShareSeq = 0;
-        this._lanShareUrl = '';
         this._colorResult = null;
         this._colorSeq = 0;
         this._colorCancellable = null;
-        this._zipProcs = new Set();
         this._scratchDir = GLib.build_filenamev([GLib.get_user_data_dir(), 'liquid-shell']);
         this._scratchPath = GLib.build_filenamev([this._scratchDir, 'scratchpad.md']);
 
@@ -131,7 +125,6 @@ export class IslandController {
             onQuickMuteApp: act => this._toggleAppRule(act, 'muted'),
             onSubmitReply: (act, text) => this._submitReply(act, text),
             onPillWheel: deltaDir => this._handlePillWheel(deltaDir),
-            onDropUris: uris => this._handleDropUris(uris),
             onViewModeChanged: () => this._onStatsChanged?.(this.getStats()),
             // Quick tools data & actions
             toolHandlers: {
@@ -156,10 +149,6 @@ export class IslandController {
                 readSysmon: () => this._workflow.readSysmonSnapshot(),
                 getRecentDismissed: () => this._notifications.getRecentDismissed(),
                 restoreDismissed: id => this._notifications.restoreDismissed(id),
-                removeDropFile: p => this._removeDropFile(p),
-                clearDropFiles: () => this._clearDropFiles(),
-                zipDropFiles: () => this._zipDropFiles(),
-                shareDropFile: p => this._shareDropFile(p),
                 openPath: p => this._openPath(p),
             },
         });
@@ -618,8 +607,6 @@ export class IslandController {
             pomodoro: this._pomodoro ? {...this._pomodoro} : null,
             caffeineActive: this._caffeineCookie !== 0 || this._caffeineWant,
             nightLight,
-            dropFiles: [...this._dropFiles],
-            lanShareUrl: this._lanShareUrl,
             colorResult: this._colorResult,
             weather: this._workflow.getWeatherSummary(),
             network: this._hardware.getNetworkSummary(),
@@ -846,186 +833,6 @@ export class IslandController {
         }
     }
 
-    _handleDropUris(uris = []) {
-        if (this._config?.islandEnableDropShelf === false)
-            return;
-        let added = false;
-        for (const raw of uris) {
-            const uri = String(raw || '').trim();
-            if (!uri)
-                continue;
-            let filePath = '';
-            try {
-                if (uri.startsWith('file:'))
-                    [filePath] = GLib.filename_from_uri(uri);
-                else if (uri.startsWith('/'))
-                    filePath = uri;
-            } catch (_e) {
-                filePath = '';
-            }
-            if (!filePath || !GLib.file_test(filePath, GLib.FileTest.EXISTS))
-                continue;
-            if (this._dropFiles.some(f => f.path === filePath))
-                continue;
-            this._dropFiles.unshift({
-                path: filePath,
-                name: GLib.path_get_basename(filePath),
-            });
-            added = true;
-        }
-        this._dropFiles = this._dropFiles.slice(0, 8);
-        if (added)
-            this._view.openQuickTool('shelf');
-    }
-
-    _removeDropFile(path) {
-        this._dropFiles = this._dropFiles.filter(f => f.path !== path);
-        this._view.refreshToolPanel();
-    }
-
-    _clearDropFiles() {
-        this._dropFiles = [];
-        this._stopLanShare();
-        this._view.refreshToolPanel();
-    }
-
-    _zipDropFiles() {
-        if (!this._dropFiles.length || this._destroyed)
-            return;
-        const downloads = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) || GLib.get_home_dir();
-        const outPath = GLib.build_filenamev([downloads, `liquid-shelf-${Math.floor(Date.now() / 1000)}.zip`]);
-        const script = [
-            'import os, stat, sys, zipfile',
-            'out = os.path.realpath(sys.argv[1])',
-            'with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:',
-            '    for raw in sys.argv[2:]:',
-            '        if os.path.islink(raw):',
-            '            continue',
-            '        p = os.path.realpath(raw)',
-            '        if os.path.isdir(p):',
-            '            base = os.path.dirname(p)',
-            '            for root, dirs, files in os.walk(p, followlinks=False):',
-            '                dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(root, d))]',
-            '                for f in files:',
-            '                    fp = os.path.join(root, f)',
-            '                    if os.path.islink(fp):',
-            '                        continue',
-            '                    try:',
-            '                        st = os.lstat(fp)',
-            '                    except OSError:',
-            '                        continue',
-            '                    if not stat.S_ISREG(st.st_mode):',
-            '                        continue',
-            '                    rf = os.path.realpath(fp)',
-            '                    if rf == out or (rf != p and not rf.startswith(p + os.sep)):',
-            '                        continue',
-            '                    zf.write(fp, os.path.relpath(fp, base))',
-            '        else:',
-            '            try:',
-            '                st = os.lstat(p)',
-            '            except OSError:',
-            '                continue',
-            '            if stat.S_ISREG(st.st_mode) and p != out:',
-            '                zf.write(p, os.path.basename(p))',
-        ].join('\n');
-        try {
-            const proc = Gio.Subprocess.new(
-                ['/usr/bin/python3', '-c', script, outPath, ...this._dropFiles.map(f => f.path)],
-                Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE,
-            );
-            this._zipProcs.add(proc);
-            proc.wait_check_async(null, (_p, res) => {
-                this._zipProcs.delete(proc);
-                try {
-                    if (proc.wait_check_finish(res) && !this._destroyed) {
-                        this._view?.showNotificationToast({
-                            id: `dl:${outPath}`,
-                            kind: 'status',
-                            sourceLabel: '暂存篮打包',
-                            title: '已打包为 ZIP',
-                            subtitle: GLib.path_get_basename(outPath),
-                            folderPath: downloads,
-                            filePath: outPath,
-                            iconName: 'package-x-generic-symbolic',
-                            actions: [{id: 'open-folder', label: '打开目录'}],
-                            canDismiss: true,
-                        });
-                    }
-                } catch (_e) {
-                    // ignore
-                }
-            });
-        } catch (_e) {
-            // ignore
-        }
-    }
-
-    _shareDropFile(filePath) {
-        if (!this._config?.islandEnableLanShare || !filePath || this._destroyed)
-            return;
-        this._stopLanShare();
-        const seq = ++this._lanShareSeq;
-        const cancellable = new Gio.Cancellable();
-        this._lanShareCancellable = cancellable;
-        const ctl = GLib.build_filenamev([this._extensionPath || '.', '..', 'bin', 'liquid-ctl']);
-        const bin = GLib.file_test(ctl, GLib.FileTest.IS_EXECUTABLE)
-            ? ctl
-            : 'liquid-ctl';
-        try {
-            const proc = Gio.Subprocess.new(
-                [bin, 'share', filePath, '--timeout', '120'],
-                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE,
-            );
-            this._lanShareProc = proc;
-            const stream = new Gio.DataInputStream({base_stream: proc.get_stdout_pipe()});
-            stream.read_line_async(GLib.PRIORITY_DEFAULT, cancellable, (_s, res) => {
-                try {
-                    const [line] = stream.read_line_finish_utf8(res);
-                    if (this._destroyed || seq !== this._lanShareSeq || cancellable.is_cancelled() ||
-                        this._lanShareProc !== proc) {
-                        return;
-                    }
-                    if (line && line.startsWith('http')) {
-                        this._lanShareUrl = line.trim();
-                        this._copyText(this._lanShareUrl);
-                        this._view?.refreshToolPanel();
-                    }
-                } catch (_e) {
-                    // ignore
-                }
-            });
-            proc.wait_async(null, () => {
-                if (this._lanShareProc === proc) {
-                    this._lanShareProc = null;
-                    this._lanShareCancellable = null;
-                    this._lanShareUrl = '';
-                    if (!this._destroyed)
-                        this._view?.refreshToolPanel();
-                }
-            });
-        } catch (_e) {
-            this._lanShareProc = null;
-            this._lanShareCancellable = null;
-        }
-    }
-
-    _stopLanShare() {
-        this._lanShareSeq++;
-        this._lanShareUrl = '';
-        if (this._lanShareCancellable) {
-            this._lanShareCancellable.cancel();
-            this._lanShareCancellable = null;
-        }
-        if (this._lanShareProc) {
-            try {
-                this._lanShareProc.force_exit();
-            } catch (_e) {
-                // ignore
-            }
-            this._lanShareProc = null;
-        }
-    }
-
     _togglePlay(busName = null) {
         const target = busName || this._current?.busName;
         if (target)
@@ -1144,15 +951,6 @@ export class IslandController {
         }
         this._cancelPomodoro(false);
         this._releaseCaffeine();
-        this._stopLanShare();
-        for (const proc of this._zipProcs) {
-            try {
-                proc.force_exit();
-            } catch (_e) {
-                // ignore
-            }
-        }
-        this._zipProcs.clear();
         this._mpris.destroy();
         this._dbus.destroy();
         this._notifications.destroy();

@@ -17,7 +17,6 @@ const TOOL_SPECS = [
     {id: 'nightlight', icon: 'night-light-symbolic', tip: '夜间护眼色温', check: c => c.islandEnableQuickTools !== false, instant: 'toggleNightLight'},
     {id: 'mixer', icon: 'audio-speakers-symbolic', tip: '混音与电源', check: c => c.islandEnableAudioMixer !== false || c.islandEnablePowerEvents !== false},
     {id: 'sysmon', icon: 'utilities-system-monitor-symbolic', tip: '按需性能监控', check: c => Boolean(c.islandEnableSysmon)},
-    {id: 'shelf', icon: 'folder-download-symbolic', tip: '文件暂存篮', check: c => c.islandEnableDropShelf !== false},
     {id: 'history', icon: 'document-open-recent-symbolic', tip: '最近已关闭通知', check: c => c.islandNotifHistory !== false},
 ];
 
@@ -194,8 +193,6 @@ export class IslandToolsPanel {
             this._renderMixerAndPower();
         else if (this._activeTool === 'sysmon')
             this._renderSysmon();
-        else if (this._activeTool === 'shelf')
-            this._renderShelf();
         else if (this._activeTool === 'history')
             this._renderHistory();
         else
@@ -463,43 +460,6 @@ export class IslandToolsPanel {
             update();
             return GLib.SOURCE_CONTINUE;
         });
-    }
-
-    _renderShelf() {
-        const state = this._handlers.getToolState?.() || {};
-        const files = state.dropFiles || [];
-        this._addHeader(`文件暂存篮 (${files.length})`);
-        if (files.length === 0) {
-            this._panel.add_child(new St.Label({
-                text: '拖放文件到顶栏灵动岛，切窗口后再打开/打包/局域网快传',
-                style_class: 'ls-island-tool-sub',
-            }));
-        } else {
-            for (const f of files.slice(0, 4)) {
-                const row = new St.BoxLayout({style_class: 'ls-island-drop-item', y_align: Clutter.ActorAlign.CENTER});
-                const lbl = new St.Label({text: f.name, style_class: 'ls-island-tool-sub', x_expand: true});
-                lbl.clutter_text.ellipsize = Pango.EllipsizeMode.MIDDLE;
-                row.add_child(lbl);
-                row.add_child(this._makePill('打开', false, () => this._handlers.openPath?.(f.path)));
-                if (this._config.islandEnableLanShare) {
-                    row.add_child(this._makePill('快传', false, () => this._handlers.shareDropFile?.(f.path)));
-                }
-                row.add_child(this._makePill('移出', false, () => this._handlers.removeDropFile?.(f.path)));
-                this._panel.add_child(row);
-            }
-            const footer = new St.BoxLayout({style_class: 'ls-island-tool-row'});
-            footer.add_child(this._makePill('打包 ZIP', false, () => this._handlers.zipDropFiles?.()));
-            footer.add_child(this._makePill('清空', false, () => this._handlers.clearDropFiles?.()));
-            this._panel.add_child(footer);
-        }
-        if (state.lanShareUrl) {
-            const urlLbl = new St.Label({
-                text: `局域网链接(已复制): ${state.lanShareUrl}`,
-                style_class: 'ls-island-tool-sub',
-            });
-            urlLbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-            this._panel.add_child(urlLbl);
-        }
     }
 
     _renderHistory() {

@@ -4,6 +4,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import { BmsCoordinator } from './core/bmsCoordinator.js';
+import { DropHubCoordinator } from './core/dropHubCoordinator.js';
 import { DynamicStyle } from './core/dynamicStyle.js';
 import { PowerMonitor } from './core/powerMonitor.js';
 import { SurfaceBinder } from './core/surfaceBinder.js';
@@ -90,6 +91,7 @@ export default class LiquidGlassStudioExtension extends Extension {
             onAdaptiveTheme: theme => this._applyAdaptiveWallpaperTheme(theme),
             onDayNightSwitch: presetId => this._applyPresetId(presetId),
         });
+        this._dropHub = new DropHubCoordinator(this.path);
         this._powerMonitor = new PowerMonitor(state => {
             this._powerState = state;
             this._scheduleApply(30);
@@ -203,6 +205,8 @@ export default class LiquidGlassStudioExtension extends Extension {
             islandEnablePrivacy: s.get_boolean('island-enable-privacy'),
             islandEnableDownloads: s.get_boolean('island-enable-downloads'),
             islandEnableDropShelf: s.get_boolean('island-enable-drop-shelf'),
+            dropHubEdge: s.get_string('drop-hub-edge'),
+            dropHubAutoRemove: s.get_boolean('drop-hub-auto-remove'),
             islandEnableScreenshotCard: s.get_boolean('island-enable-screenshot-card'),
             islandEnableLanShare: s.get_boolean('island-enable-lan-share'),
             islandNotifOtpCopy: s.get_boolean('island-notif-otp-copy'),
@@ -344,6 +348,7 @@ export default class LiquidGlassStudioExtension extends Extension {
             suppressNonCriticalToast: config.suppressNonCriticalToast,
         });
         this._island.update(config, this._effective.mode);
+        this._dropHub?.update(config);
         this._binderStats = this._binder.getStats();
         this._publishStatusSnapshot();
     }
@@ -561,6 +566,9 @@ export default class LiquidGlassStudioExtension extends Extension {
 
         this._island?.destroy();
         this._island = null;
+
+        this._dropHub?.destroy();
+        this._dropHub = null;
 
         this._powerMonitor?.destroy();
         this._powerMonitor = null;

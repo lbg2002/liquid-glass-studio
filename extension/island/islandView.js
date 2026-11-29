@@ -6,7 +6,6 @@ import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
-import * as DND from 'resource:///org/gnome/shell/ui/dnd.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import { LiquidLensOverlayEffect } from '../effects/liquidLensEffect.js';
@@ -217,26 +216,6 @@ export class IslandView {
             return Clutter.EVENT_PROPAGATE;
         });
 
-        const dropDelegate = {
-            handleDragOver: (_source, actor) => {
-                if (this._config?.islandEnableDropShelf === false)
-                    return DND.DragMotionResult.CONTINUE;
-                const uris = this._extractUrisFromDrag(actor);
-                return uris.length > 0 ? DND.DragMotionResult.COPY_DROP : DND.DragMotionResult.CONTINUE;
-            },
-            acceptDrop: (_source, actor) => {
-                if (this._config?.islandEnableDropShelf === false)
-                    return false;
-                const uris = this._extractUrisFromDrag(actor);
-                if (uris.length > 0) {
-                    this._callbacks.onDropUris?.(uris);
-                    return true;
-                }
-                return false;
-            },
-        };
-        this._button._delegate = dropDelegate;
-
         // Apply any held pill updates once the user finishes pressing the pill so
         // dynamic text/badge/icon swaps never move pill edges under the pointer mid-click.
         this._button.connect('notify::pressed', () => {
@@ -366,8 +345,6 @@ export class IslandView {
         this._overlay.add_child(this._replyRow);
         this._overlay.add_child(this._tools.panelActor);
         this._overlay.add_child(this._tools.stripActor);
-        if (this._button?._delegate)
-            this._overlay._delegate = this._button._delegate;
 
         Main.layoutManager.addTopChrome(this._overlay, {
             affectsStruts: false,
@@ -424,16 +401,6 @@ export class IslandView {
             affectsStruts: false,
             trackFullscreen: true,
         });
-    }
-
-    _extractUrisFromDrag(actor) {
-        const out = [];
-        const candidates = [actor?._delegate?.uri, actor?.uri, ...(actor?._delegate?.uris || [])];
-        for (const c of candidates) {
-            if (typeof c === 'string' && (c.startsWith('file:') || c.startsWith('/')))
-                out.push(c);
-        }
-        return out;
     }
 
     setPrivacyState(state) {

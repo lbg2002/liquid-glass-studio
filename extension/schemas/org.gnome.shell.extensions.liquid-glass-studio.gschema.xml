@@ -352,6 +352,16 @@
     <key type="b" name="island-enable-privacy"><default>true</default></key>
     <key type="b" name="island-enable-downloads"><default>true</default></key>
     <key type="b" name="island-enable-drop-shelf"><default>true</default></key>
+    <key type="s" name="drop-hub-edge">
+      <choices>
+        <choice value="right"/>
+        <choice value="left"/>
+        <choice value="top"/>
+      </choices>
+      <default>'right'</default>
+      <summary>Edge where Huawei-style File Transfer Station docks</summary>
+    </key>
+    <key type="b" name="drop-hub-auto-remove"><default>false</default></key>
     <key type="b" name="island-enable-screenshot-card"><default>true</default></key>
     <key type="b" name="island-enable-lan-share"><default>false</default></key>
     <key type="b" name="island-notif-otp-copy"><default>true</default></key>

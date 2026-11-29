@@ -272,6 +272,8 @@ class SettingsBridge:
             'island-enable-privacy': s.get_boolean('island-enable-privacy'),
             'island-enable-downloads': s.get_boolean('island-enable-downloads'),
             'island-enable-drop-shelf': s.get_boolean('island-enable-drop-shelf'),
+            'drop-hub-edge': s.get_string('drop-hub-edge'),
+            'drop-hub-auto-remove': s.get_boolean('drop-hub-auto-remove'),
             'island-enable-screenshot-card': s.get_boolean('island-enable-screenshot-card'),
             'island-enable-lan-share': s.get_boolean('island-enable-lan-share'),
             'island-notif-otp-copy': s.get_boolean('island-notif-otp-copy'),
