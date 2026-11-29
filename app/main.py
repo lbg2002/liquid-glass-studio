@@ -487,6 +487,14 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             g_sources, 'island-enable-mpris', '通用媒体播放器（MPRIS）',
             '自动接入流光音乐、浏览器、Spotify、VLC 等任何媒体播放器（开箱即用）',
         )
+        self._row_island_notifs = self._add_switch_row(
+            g_sources, 'island-enable-notifications', '接管系统通知到灵动岛',
+            '系统通知到来时在灵动岛短暂浮现，并可在展开卡片内打开应用、操作或关闭',
+        )
+        self._row_island_suppress_banner = self._add_switch_row(
+            g_sources, 'island-suppress-system-banner', '隐藏原生顶部居中通知横幅',
+            '推荐开启：避免系统横幅直接压在屏幕顶部正中与灵动岛重叠',
+        )
         self._row_island_dbus = self._add_switch_row(
             g_sources, 'island-enable-dbus-api', '开放活动接口（D-Bus: io.github.lbg2002.LiquidShell.Island）',
             '允许流光音乐推送实时歌词与强调色，或由 Quick Chat 等工具推送系统活动卡片',
@@ -496,6 +504,10 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         g_look = Adw.PreferencesGroup(
             title='视觉质感与省电协同',
             description='收起态始终采用静态玻璃零着色器开销；仅展开大岛时按需唤醒光学层',
+        )
+        self._row_island_pill_glow = self._add_switch_row(
+            g_look, 'island-pill-glow', '播放时胶囊彩光渐变背景（低功耗）',
+            '随当前歌曲/活动主题色显示柔和边缘彩光，无常驻动画唤醒',
         )
         self._row_island_refract = self._add_switch_row(
             g_look, 'island-glass-refraction', '展开卡片启用实时液态折射与模糊',
@@ -957,15 +969,19 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
 
             # Dynamic Island sensitivity gating
             island_on = bool(cfg.get('island-enabled', True))
+            notif_on = bool(cfg.get('island-enable-notifications', True))
             for r in (
                 self._row_island_pos,
                 self._row_island_width,
                 self._row_island_mpris,
+                self._row_island_notifs,
                 self._row_island_dbus,
+                self._row_island_pill_glow,
                 self._row_island_refract,
                 self._row_island_accent,
             ):
                 r.set_sensitive(island_on)
+            self._row_island_suppress_banner.set_sensitive(island_on and notif_on)
             self._row_island_clock.set_sensitive(island_on and cfg.get('island-position', 'center') == 'center')
         finally:
             self._syncing_ui = False
@@ -1003,16 +1019,20 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         self._row_effective.set_subtitle(f"{m} · {bat_text}（系统{prof}）— {st.get('reason', '')}")
 
         isl = st.get('island', {})
+        unread = int(isl.get('unreadNotifications', 0) or 0)
+        unread_text = f" · 未读通知 {unread} 条" if unread > 0 else ""
         if not cfg.get('island-enabled', True):
             self._row_island_status.set_subtitle('已关闭（零监听 · 时钟保持原生居中）')
         elif st.get('dbusConnected') and isl.get('active'):
             clk = '时钟已右移让位' if isl.get('clockRelocated') else '时钟原位'
             self._row_island_status.set_subtitle(
                 f"正在显示：{isl.get('currentTitle') or '实时活动'}（{isl.get('sourceLabel') or 'App'}）"
-                f" · 活动队列 {isl.get('count', 1)} 个 · {clk}"
+                f" · 活动队列 {isl.get('count', 1)} 个{unread_text} · {clk}"
             )
         elif st.get('dbusConnected'):
-            self._row_island_status.set_subtitle('事件监听待命中（0 轮询）· 播放音乐或调用 D-Bus 后自动浮出')
+            self._row_island_status.set_subtitle(
+                f"事件监听待命中（0 轮询）· 播放音乐、收到通知或调用 D-Bus 后自动浮出{unread_text}"
+            )
         else:
             self._row_island_status.set_subtitle('扩展尚未在当前会话激活；上方画布可直接点击胶囊预览效果')
 

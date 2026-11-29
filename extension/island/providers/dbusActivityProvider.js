@@ -7,6 +7,9 @@ const ISLAND_DBUS_PATH = '/io/github/lbg2002/LiquidShell/Island';
 const ISLAND_IFACE_XML = `
 <node>
   <interface name="io.github.lbg2002.LiquidShell.Island">
+    <method name="GetApiInfo">
+      <arg type="s" direction="out" name="infoJson"/>
+    </method>
     <method name="UpsertActivity">
       <arg type="s" direction="in" name="appId"/>
       <arg type="s" direction="in" name="payloadJson"/>
@@ -22,8 +25,18 @@ const ISLAND_IFACE_XML = `
     <method name="SendTestActivity">
       <arg type="b" direction="out" name="ok"/>
     </method>
+    <signal name="ActionInvoked">
+      <arg type="s" name="appId"/>
+      <arg type="s" name="actionId"/>
+    </signal>
+    <signal name="ActivityDismissed">
+      <arg type="s" name="appId"/>
+      <arg type="s" name="reason"/>
+    </signal>
   </interface>
 </node>`;
+
+const VALID_KINDS = new Set(['media', 'status', 'progress', 'timer', 'alert']);
 
 export class DbusActivityProvider {
     constructor(onChanged) {
@@ -70,6 +83,7 @@ export class DbusActivityProvider {
                         if (rec.sender === name && !rec.ephemeralTtl) {
                             this._cancelTtl(appId);
                             this._activities.delete(appId);
+                            this._emitDismissedSignal(appId, 'owner-gone');
                             removed = true;
                         }
                     }
@@ -89,12 +103,68 @@ export class DbusActivityProvider {
             this._onChanged?.(this.getActivities());
     }
 
+    _emitDismissedSignal(appId, reason) {
+        try {
+            this._dbusImpl?.emit_signal(
+                'ActivityDismissed',
+                new GLib.Variant('(ss)', [appId, reason]),
+            );
+        } catch (_e) {
+            // ignore when unexported
+        }
+    }
+
+    emitAction(appId, actionId) {
+        if (!appId || !actionId)
+            return;
+        try {
+            this._dbusImpl?.emit_signal(
+                'ActionInvoked',
+                new GLib.Variant('(ss)', [String(appId), String(actionId)]),
+            );
+        } catch (_e) {
+            // ignore when unexported
+        }
+    }
+
+    dismissActivity(appId, reason = 'user') {
+        if (!appId)
+            return false;
+        this._cancelTtl(appId);
+        const ok = this._activities.delete(appId);
+        if (ok) {
+            this._emitDismissedSignal(appId, reason);
+            this._emit();
+        }
+        return ok;
+    }
+
     _cancelTtl(appId) {
         const id = this._ttlTimers.get(appId);
         if (id) {
             GLib.source_remove(id);
             this._ttlTimers.delete(appId);
         }
+    }
+
+    _sanitizeActions(rawActions) {
+        if (!Array.isArray(rawActions))
+            return [];
+        const out = [];
+        for (const item of rawActions.slice(0, 4)) {
+            if (!item || typeof item !== 'object')
+                continue;
+            const id = typeof item.id === 'string' ? item.id.trim() : '';
+            const label = typeof item.label === 'string' ? item.label.trim() : '';
+            if (!id || !label)
+                continue;
+            out.push({
+                id,
+                label,
+                icon: typeof item.icon === 'string' ? item.icon.trim() : '',
+            });
+        }
+        return out;
     }
 
     upsertActivity(appId, payload, sender = '') {
@@ -104,13 +174,21 @@ export class DbusActivityProvider {
         this._cancelTtl(appId);
         const ttlMs = Number(payload.ttlMs) || 0;
         const hasTtl = ttlMs > 0 && ttlMs <= 600000;
+        const rawKind = typeof payload.kind === 'string' ? payload.kind.trim().toLowerCase() : '';
+        const progress = typeof payload.progress === 'number' && Number.isFinite(payload.progress)
+            ? Math.max(0, Math.min(1, payload.progress))
+            : undefined;
+
         const rec = {
             appId,
             sender,
             ephemeralTtl: hasTtl,
+            kind: VALID_KINDS.has(rawKind) ? rawKind : 'dbus',
             mprisBusName: typeof payload.mprisBusName === 'string' ? payload.mprisBusName : '',
+            desktopEntry: typeof payload.desktopEntry === 'string' ? payload.desktopEntry.trim() : '',
             title: typeof payload.title === 'string' ? payload.title.trim() : '',
             subtitle: typeof payload.subtitle === 'string' ? payload.subtitle.trim() : '',
+            body: typeof payload.body === 'string' ? payload.body.trim() : '',
             lyric: typeof payload.lyric === 'string' ? payload.lyric.trim() : '',
             nextLyric: typeof payload.nextLyric === 'string' ? payload.nextLyric.trim() : '',
             coverUri: typeof payload.coverUri === 'string' ? payload.coverUri.trim() : '',
@@ -123,6 +201,8 @@ export class DbusActivityProvider {
             playing: typeof payload.playing === 'boolean' ? payload.playing : undefined,
             positionMs: typeof payload.positionMs === 'number' ? Math.max(0, payload.positionMs) : undefined,
             durationMs: typeof payload.durationMs === 'number' ? Math.max(0, payload.durationMs) : undefined,
+            progress,
+            actions: this._sanitizeActions(payload.actions),
             updatedAtMs: typeof payload.updatedAtMs === 'number' && payload.updatedAtMs > 0
                 ? payload.updatedAtMs
                 : Date.now(),
@@ -133,8 +213,10 @@ export class DbusActivityProvider {
         if (hasTtl) {
             const tid = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ttlMs, () => {
                 this._ttlTimers.delete(appId);
-                if (this._activities.delete(appId))
+                if (this._activities.delete(appId)) {
+                    this._emitDismissedSignal(appId, 'expired');
                     this._emit();
+                }
                 return GLib.SOURCE_REMOVE;
             });
             this._ttlTimers.set(appId, tid);
@@ -142,6 +224,25 @@ export class DbusActivityProvider {
 
         this._emit();
         return true;
+    }
+
+    GetApiInfoAsync(_params, invocation) {
+        const info = JSON.stringify({
+            apiVersion: '1.0',
+            name: 'Liquid Shell Island',
+            busName: ISLAND_BUS_NAME,
+            objectPath: ISLAND_DBUS_PATH,
+            interface: 'io.github.lbg2002.LiquidShell.Island',
+            capabilities: [
+                'media-enrichment',
+                'notifications',
+                'progress',
+                'actions',
+                'ttl',
+                'multi-activity',
+            ],
+        });
+        invocation.return_value(new GLib.Variant('(s)', [info]));
     }
 
     UpsertActivityAsync(params, invocation) {
@@ -158,10 +259,7 @@ export class DbusActivityProvider {
 
     ClearActivityAsync(params, invocation) {
         const [appId] = params;
-        this._cancelTtl(appId);
-        const ok = this._activities.delete(appId);
-        if (ok)
-            this._emit();
+        const ok = this.dismissActivity(appId, 'cleared');
         invocation.return_value(new GLib.Variant('(b)', [ok]));
     }
 
@@ -172,16 +270,19 @@ export class DbusActivityProvider {
 
     sendDemoActivity() {
         return this.upsertActivity('liquid-shell-demo', {
+            kind: 'status',
             title: 'Liquid Shell · 灵动岛实时演示',
-            subtitle: 'iOS 27 液态玻璃 · 低功耗事件驱动',
-            lyric: '点击顶部胶囊原地展开，再次点击或按 Esc 收起',
-            nextLyric: '支持 MPRIS 通用媒体与开放 Live Activity D-Bus',
+            subtitle: 'iOS 27 液态玻璃 · 双向 D-Bus 开放协议',
+            body: '支持通用 MPRIS 播控、系统通知接管与任意第三方应用实时活动推送',
+            lyric: '点击顶部胶囊原地展开，支持操作按钮与进度条',
+            nextLyric: '开放接口：io.github.lbg2002.LiquidShell.Island',
             iconName: 'audio-x-generic-symbolic',
             accentHex: '#63D2FF',
             sourceLabel: 'Liquid Shell',
             playing: true,
             positionMs: 36000,
             durationMs: 180000,
+            actions: [{id: 'ack', label: '知道了'}],
             updatedAtMs: Date.now(),
             priority: 95,
             ttlMs: 10000,

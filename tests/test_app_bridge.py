@@ -67,6 +67,9 @@ try:
         'island-glass-refraction': False,
         'island-follow-accent': False,
         'island-compact-max-width': 340,
+        'island-enable-notifications': False,
+        'island-suppress-system-banner': False,
+        'island-pill-glow': False,
     }
     for k, v in island_updates.items():
         bridge.set_value(k, v, mark_custom=False)
@@ -89,6 +92,9 @@ finally:
     assert reset['island-clock-mode'] == 'auto'
     assert reset['island-position'] == 'center'
     assert reset['island-compact-max-width'] == 280
+    assert reset['island-enable-notifications'] is True
+    assert reset['island-suppress-system-banner'] is True
+    assert reset['island-pill-glow'] is True
     assert reset['shimmer-style'] == 'none'
     assert reset['shimmer-intensity'] == 0.0
     assert reset['shimmer-sweep-on-touch'] is False

@@ -269,6 +269,57 @@ export class DynamicStyle {
 .ls-island-ctrl-primary:hover {
     opacity: 0.90;
 }
+
+.ls-island-unread-badge {
+    min-width: 15px;
+    height: 15px;
+    padding: 0 5px;
+    border-radius: 999px;
+    font-size: 0.72em;
+    font-weight: 700;
+    background-color: #FF9F0A;
+    color: #141923;
+}
+
+.ls-island-body {
+    font-size: 0.90em;
+    line-height: 1.35;
+    color: ${fgMuted};
+    padding: 2px 2px;
+}
+
+.ls-island-actions-row {
+    spacing: 8px;
+    padding-top: 2px;
+}
+
+.ls-island-action-btn {
+    padding: 6px 12px;
+    border-radius: 999px;
+    font-size: 0.84em;
+    font-weight: 600;
+    background-color: ${chipBg};
+    color: ${fgPrimary};
+    transition-duration: 140ms;
+}
+
+.ls-island-action-btn:hover {
+    background-color: ${chipHoverBg};
+}
+
+.ls-island-action-danger {
+    padding: 6px 12px;
+    border-radius: 999px;
+    font-size: 0.84em;
+    font-weight: 600;
+    background-color: rgba(255, 69, 58, 0.22);
+    color: ${fgPrimary};
+    transition-duration: 140ms;
+}
+
+.ls-island-action-danger:hover {
+    background-color: rgba(255, 69, 58, 0.36);
+}
 `;
     }
 

@@ -10,7 +10,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import { LiquidLensOverlayEffect } from '../effects/liquidLensEffect.js';
 import { parseRgbaColor, resolveShimmerColors } from '../shared/presets.js';
-import { formatMs } from './islandLogic.js';
+import { computePillGlowCss, formatMs } from './islandLogic.js';
 
 const PROGRESS_MS = 1000;
 
@@ -22,12 +22,19 @@ export class IslandView {
         this._activity = null;
         this._totalCount = 0;
         this._currentIndex = 0;
+        this._unreadNotifCount = 0;
         this._position = null;
         this._expanded = false;
         this._draggingProgress = false;
         this._scrubFrac = 0;
         this._scrubTarget = null;
         this._lastRendered = {};
+
+        try {
+            this._ifaceSettings = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
+        } catch (_e) {
+            this._ifaceSettings = null;
+        }
 
         this._progressTimerId = 0;
         this._stageEventId = 0;
@@ -41,6 +48,14 @@ export class IslandView {
 
     get isExpanded() {
         return this._expanded;
+    }
+
+    _isDarkScheme() {
+        try {
+            return this._ifaceSettings?.get_string('color-scheme') === 'prefer-dark';
+        } catch (_e) {
+            return true;
+        }
     }
 
     _buildCompactPill() {
@@ -70,6 +85,13 @@ export class IslandView {
         });
         this._pillLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
 
+        this._unreadBadge = new St.Label({
+            text: '',
+            style_class: 'ls-island-unread-badge',
+            y_align: Clutter.ActorAlign.CENTER,
+            visible: false,
+        });
+
         this._statusDot = new St.Widget({
             style_class: 'ls-island-status-dot',
             y_align: Clutter.ActorAlign.CENTER,
@@ -77,6 +99,7 @@ export class IslandView {
 
         this._pillRoot.add_child(this._smCoverWrap);
         this._pillRoot.add_child(this._pillLabel);
+        this._pillRoot.add_child(this._unreadBadge);
         this._pillRoot.add_child(this._statusDot);
 
         this._button = new St.Button({
@@ -222,6 +245,15 @@ export class IslandView {
         header.add_child(meta);
         header.add_child(openBtn);
 
+        this._bodyLabel = new St.Label({
+            text: '',
+            style_class: 'ls-island-body',
+            visible: false,
+        });
+        this._bodyLabel.clutter_text.line_wrap = true;
+        this._bodyLabel.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+        this._bodyLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+
         this._lyricBox = new St.BoxLayout({
             orientation: Clutter.Orientation.VERTICAL,
             style_class: 'ls-island-lyric-box',
@@ -240,7 +272,7 @@ export class IslandView {
         this._lyricBox.add_child(this._cardCurLyric);
         this._lyricBox.add_child(this._cardNextLyric);
 
-        // Interactive click & drag progress scrubber
+        // Interactive click & drag progress scrubber (supports durationMs or determinate progress)
         this._progressWrap = new St.BoxLayout({
             orientation: Clutter.Orientation.VERTICAL,
             style_class: 'ls-island-progress-wrap',
@@ -292,6 +324,7 @@ export class IslandView {
         this._timeDurLabel = new St.Label({text: '00:00'});
         timeRow.add_child(this._timeCurLabel);
         timeRow.add_child(this._timeDurLabel);
+        this._timeRow = timeRow;
 
         this._progressWrap.add_child(this._progressHit);
         this._progressWrap.add_child(timeRow);
@@ -335,10 +368,19 @@ export class IslandView {
         this._controlsBox.add_child(playBtn);
         this._controlsBox.add_child(nextBtn);
 
+        // Action row for notifications & custom D-Bus Live Activities
+        this._actionsBox = new St.BoxLayout({
+            style_class: 'ls-island-actions-row',
+            x_align: Clutter.ActorAlign.END,
+            visible: false,
+        });
+
         this._islandCard.add_child(header);
+        this._islandCard.add_child(this._bodyLabel);
         this._islandCard.add_child(this._lyricBox);
         this._islandCard.add_child(this._progressWrap);
         this._islandCard.add_child(this._controlsBox);
+        this._islandCard.add_child(this._actionsBox);
 
         Main.layoutManager.addTopChrome(this._islandCard, {
             affectsStruts: false,
@@ -365,7 +407,7 @@ export class IslandView {
         const totalW = Math.max(40, this._progressHit.get_width() || 340);
         const frac = Math.max(0, Math.min(1, (stageX - tx) / totalW));
         this._scrubFrac = frac;
-        this._applyProgressVisuals(frac, Math.round((this._activity?.durationMs || 0) * frac));
+        this._applyProgressVisuals(frac, Math.round((this._activity?.durationMs || 0) * frac), true);
     }
 
     _finishScrub() {
@@ -388,7 +430,7 @@ export class IslandView {
         }
     }
 
-    _applyProgressVisuals(frac, posMs) {
+    _applyProgressVisuals(frac, posMs, showTime) {
         const totalW = Math.max(40, Math.round(this._progressHit?.get_width() || 340));
         this._progressTrack?.set_size(totalW, 5);
         this._progressTrack?.set_position(0, 6);
@@ -396,9 +438,12 @@ export class IslandView {
         this._progressFill?.set_width(fillW);
         const knobX = Math.max(0, Math.min(totalW - 11, fillW - 5));
         this._progressKnob?.set_position(knobX, 3);
-        const dur = this._activity?.durationMs || 0;
-        this._timeCurLabel?.clutter_text.set_text(formatMs(posMs));
-        this._timeDurLabel?.clutter_text.set_text(formatMs(dur));
+        this._timeRow.visible = Boolean(showTime);
+        if (showTime) {
+            const dur = this._activity?.durationMs || 0;
+            this._timeCurLabel?.clutter_text.set_text(formatMs(posMs));
+            this._timeDurLabel?.clutter_text.set_text(formatMs(dur));
+        }
     }
 
     _place(position, isClockRelocated) {
@@ -456,11 +501,15 @@ export class IslandView {
     _updateMediaVisuals(activity) {
         const coverUri = this._resolveCoverUri(activity);
         const iconName = activity?.iconName || 'audio-x-generic-symbolic';
-        if (coverUri === this._lastRendered.coverUri && iconName === this._lastRendered.iconName)
+        const gicon = activity?.gicon || null;
+        if (coverUri === this._lastRendered.coverUri &&
+            iconName === this._lastRendered.iconName &&
+            gicon === this._lastRendered.gicon)
             return;
 
         this._lastRendered.coverUri = coverUri;
         this._lastRendered.iconName = iconName;
+        this._lastRendered.gicon = gicon;
 
         if (coverUri) {
             const bgCss = `background-image: url("${coverUri}");`;
@@ -471,11 +520,88 @@ export class IslandView {
         } else {
             this._smCover.set_style('');
             this._lgCover.set_style('');
-            this._smFallbackIcon.icon_name = iconName;
-            this._lgFallbackIcon.icon_name = iconName;
+            if (gicon) {
+                this._smFallbackIcon.gicon = gicon;
+                this._lgFallbackIcon.gicon = gicon;
+            } else {
+                this._smFallbackIcon.icon_name = iconName;
+                this._lgFallbackIcon.icon_name = iconName;
+            }
             this._smCoverWrap.set_child(this._smFallbackIcon);
             this._lgCoverWrap.set_child(this._lgFallbackIcon);
         }
+    }
+
+    _rebuildActions(activity) {
+        const sig = JSON.stringify({
+            kind: activity.kind,
+            id: activity.id,
+            notifActions: activity.notifActions || [],
+            actions: activity.actions || [],
+            canDismiss: Boolean(activity.canDismiss),
+            unread: this._unreadNotifCount,
+        });
+        if (sig === this._lastRendered.actionsSig)
+            return;
+        this._lastRendered.actionsSig = sig;
+
+        this._actionsBox.destroy_all_children();
+
+        const addBtn = (label, cssClass, handler) => {
+            const btn = new St.Button({
+                label,
+                style_class: cssClass,
+                reactive: true,
+                can_focus: true,
+            });
+            btn.connect('clicked', handler);
+            this._actionsBox.add_child(btn);
+        };
+
+        let count = 0;
+        if (activity.kind === 'notification') {
+            addBtn('打开应用', 'ls-island-action-btn', () => {
+                this._callbacks.onActivateNotification?.(activity.notifId || activity.id);
+                this.collapse(false);
+            });
+            count++;
+
+            for (const act of (activity.notifActions || []).slice(0, 2)) {
+                addBtn(act.label, 'ls-island-action-btn', () => {
+                    this._callbacks.onInvokeNotifAction?.(activity.notifId || activity.id, act.id);
+                });
+                count++;
+            }
+
+            addBtn('关闭', 'ls-island-action-danger', () => {
+                this._callbacks.onDismissActivity?.(activity);
+            });
+            count++;
+
+            if (this._unreadNotifCount > 1) {
+                addBtn('清空全部', 'ls-island-action-danger', () => {
+                    this._callbacks.onClearAllNotifications?.();
+                    this.collapse(false);
+                });
+                count++;
+            }
+        } else {
+            const actionAppId = activity.dbusAppId || activity.appId;
+            for (const act of (activity.actions || []).slice(0, 3)) {
+                addBtn(act.label, 'ls-island-action-btn', () => {
+                    this._callbacks.onInvokeDbusAction?.(actionAppId, act.id);
+                });
+                count++;
+            }
+            if (activity.kind !== 'mpris' && activity.canDismiss) {
+                addBtn('关闭', 'ls-island-action-danger', () => {
+                    this._callbacks.onDismissActivity?.(activity);
+                });
+                count++;
+            }
+        }
+
+        this._actionsBox.visible = count > 0;
     }
 
     _applyColorToLabel(label, hex) {
@@ -504,17 +630,26 @@ export class IslandView {
 
     _updateProgressUi() {
         const act = this._activity;
-        const dur = act?.durationMs || 0;
-        if (!act || dur <= 0) {
+        if (!act) {
             this._progressWrap.visible = false;
             return;
         }
-        this._progressWrap.visible = true;
-        if (this._draggingProgress)
+        const dur = act.durationMs || 0;
+        if (dur > 0) {
+            this._progressWrap.visible = true;
+            if (this._draggingProgress)
+                return;
+            const pos = this._currentPositionMs(act);
+            const frac = Math.max(0, Math.min(1, pos / dur));
+            this._applyProgressVisuals(frac, pos, true);
             return;
-        const pos = this._currentPositionMs(act);
-        const frac = Math.max(0, Math.min(1, pos / dur));
-        this._applyProgressVisuals(frac, pos);
+        }
+        if (typeof act.progress === 'number' && Number.isFinite(act.progress)) {
+            this._progressWrap.visible = true;
+            this._applyProgressVisuals(Math.max(0, Math.min(1, act.progress)), 0, false);
+            return;
+        }
+        this._progressWrap.visible = false;
     }
 
     _syncProgressTimer() {
@@ -672,7 +807,7 @@ export class IslandView {
         });
     }
 
-    render({config, effectiveMode, activity, totalCount, currentIndex, isClockRelocated}) {
+    render({config, effectiveMode, activity, totalCount, currentIndex, unreadNotifCount, isClockRelocated}) {
         if (this._draggingProgress && this._scrubTarget) {
             const sameTarget = Boolean(
                 activity &&
@@ -690,6 +825,7 @@ export class IslandView {
         this._activity = activity || null;
         this._totalCount = totalCount || 0;
         this._currentIndex = currentIndex || 0;
+        this._unreadNotifCount = unreadNotifCount || 0;
 
         if (!this._config.islandEnabled || !this._activity) {
             if (this._expanded)
@@ -704,11 +840,29 @@ export class IslandView {
         const last = this._lastRendered;
         const followAccent = this._config.islandFollowAccent !== false;
         const accent = (followAccent && this._activity.accentHex) ? this._activity.accentHex : '#57D7E8';
+        const isDark = this._isDarkScheme();
 
         const pillText = this._activity.lyric || this._activity.title || 'Liquid Shell';
         if (last.pillText !== pillText) {
             last.pillText = pillText;
             this._pillLabel.clutter_text.set_text(pillText);
+        }
+
+        const wantGlow = Boolean(this._activity.playing && this._config.islandPillGlow !== false);
+        const pillGlowCss = wantGlow ? computePillGlowCss(accent, isDark) : '';
+        if (last.pillGlowCss !== pillGlowCss) {
+            last.pillGlowCss = pillGlowCss;
+            this._pillRoot.set_style(pillGlowCss);
+        }
+
+        const showUnreadBadge = this._unreadNotifCount > 0 && this._activity.kind !== 'notification';
+        this._unreadBadge.visible = showUnreadBadge;
+        if (showUnreadBadge) {
+            const badgeText = this._unreadNotifCount > 9 ? '9+' : String(this._unreadNotifCount);
+            if (last.unreadText !== badgeText) {
+                last.unreadText = badgeText;
+                this._unreadBadge.clutter_text.set_text(badgeText);
+            }
         }
 
         if (last.accent !== accent || last.followAccent !== followAccent) {
@@ -727,7 +881,9 @@ export class IslandView {
 
         const dotStyle = this._activity.playing
             ? `background-color: ${accent};`
-            : 'background-color: rgba(160, 172, 190, 0.45);';
+            : (this._activity.kind === 'notification'
+                ? 'background-color: #FF9F0A;'
+                : 'background-color: rgba(160, 172, 190, 0.45);');
         if (last.dotStyle !== dotStyle) {
             last.dotStyle = dotStyle;
             this._statusDot.set_style(dotStyle);
@@ -746,6 +902,14 @@ export class IslandView {
             last.subtitle = subText;
             this._cardSubtitle.visible = Boolean(subText);
             this._cardSubtitle.clutter_text.set_text(subText);
+        }
+
+        const bodyText = this._activity.body || '';
+        if (last.body !== bodyText) {
+            last.body = bodyText;
+            this._bodyLabel.visible = Boolean(bodyText);
+            if (bodyText)
+                this._bodyLabel.clutter_text.set_text(bodyText);
         }
 
         const sourceText = this._activity.sourceLabel || 'App';
@@ -776,13 +940,20 @@ export class IslandView {
 
         const canControl = Boolean(this._activity.canControl);
         this._controlsBox.visible = canControl;
-        this._openBtn.visible = Boolean(this._activity.canControl || this._activity.busName || this._activity.desktopEntry || this._activity.appId);
+        this._openBtn.visible = Boolean(
+            this._activity.canControl ||
+            this._activity.busName ||
+            this._activity.desktopEntry ||
+            this._activity.kind === 'notification',
+        );
         if (last.playing !== this._activity.playing) {
             last.playing = this._activity.playing;
             this._playIcon.icon_name = this._activity.playing
                 ? 'media-playback-pause-symbolic'
                 : 'media-playback-start-symbolic';
         }
+
+        this._rebuildActions(this._activity);
 
         if (this._lensEffect) {
             this._lensEffect.updateParams(this._lensParamsForCard());
@@ -849,6 +1020,7 @@ export class IslandView {
     collapse(immediate = false) {
         this._expanded = false;
         this._draggingProgress = false;
+        this._scrubTarget = null;
         if (this._progressTimerId) {
             GLib.source_remove(this._progressTimerId);
             this._progressTimerId = 0;
@@ -902,6 +1074,7 @@ export class IslandView {
             this._container.destroy();
             this._container = null;
         }
+        this._ifaceSettings = null;
         this._button = null;
         this._pillRoot = null;
         this._activity = null;

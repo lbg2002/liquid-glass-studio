@@ -242,6 +242,9 @@ class SettingsBridge:
             'island-glass-refraction': s.get_boolean('island-glass-refraction'),
             'island-follow-accent': s.get_boolean('island-follow-accent'),
             'island-compact-max-width': s.get_int('island-compact-max-width'),
+            'island-enable-notifications': s.get_boolean('island-enable-notifications'),
+            'island-suppress-system-banner': s.get_boolean('island-suppress-system-banner'),
+            'island-pill-glow': s.get_boolean('island-pill-glow'),
         }
 
     def set_value(self, key: str, value, mark_custom: bool = False):
@@ -426,6 +429,8 @@ class SettingsBridge:
                 'sourceLabel': '',
                 'mprisEnabled': bool(cfg.get('island-enable-mpris', True)),
                 'dbusApiEnabled': bool(cfg.get('island-enable-dbus-api', True)),
+                'notificationsEnabled': bool(cfg.get('island-enable-notifications', True)),
+                'unreadNotifications': 0,
             },
         }
 

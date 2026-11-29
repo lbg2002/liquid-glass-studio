@@ -1,4 +1,5 @@
 import {
+    computePillGlowCss,
     formatMs,
     mergeActivities,
     selectPrimaryActivity,
@@ -80,5 +81,49 @@ assert(selDefault.index === 0, 'Default index 0');
 
 const selPinned = selectPrimaryActivity(merged, 'dbus:quick-chat');
 assert(selPinned.current.id === 'dbus:quick-chat' && selPinned.index === 1, 'Preferred id selects matching entry');
+
+// Notification priority: fresh incoming notification takes lead briefly, expired steps behind playing media
+const freshNotif = {
+    id: 'notif:1',
+    kind: 'notification',
+    title: '新消息',
+    body: '你好',
+    playing: false,
+    priority: 90,
+    updatedAtMs: 3000,
+    canControl: false,
+    canSeek: false,
+    canDismiss: true,
+};
+const withFresh = mergeActivities(mpris, dbus, [freshNotif]);
+assert(withFresh[0].id === 'notif:1', 'Fresh notification (priority 90) should surface above playing media');
+
+const settledNotif = {...freshNotif, priority: 30};
+const withSettled = mergeActivities(mpris, dbus, [settledNotif]);
+assert(withSettled[0].id === 'mpris:org.mpris.MediaPlayer2.sodam', 'Settled notification should yield back to playing media');
+
+// Progress + custom actions preserved for external D-Bus activity (standalone and MPRIS-merged)
+const dlMerged = mergeActivities([], [{
+    appId: 'dl',
+    kind: 'progress',
+    title: 'Downloading',
+    progress: 0.42,
+    actions: [{id: 'cancel', label: 'Cancel'}],
+    updatedAtMs: 5000,
+}], []);
+assert(dlMerged.length === 1 && dlMerged[0].progress === 0.42, 'D-Bus determinate progress preserved');
+assert(dlMerged[0].actions.length === 1 && dlMerged[0].actions[0].id === 'cancel', 'D-Bus actions preserved');
+
+const mprisActionMerged = mergeActivities(mpris, [{
+    appId: 'sodam',
+    title: 'Track One',
+    actions: [{id: 'like', label: 'Like'}],
+    updatedAtMs: 6000,
+}], []);
+assert(mprisActionMerged[0].actions?.length === 1 && mprisActionMerged[0].dbusAppId === 'sodam', 'MPRIS-merged D-Bus actions preserved');
+
+// Pill glow CSS generation
+const glowCss = computePillGlowCss('#FF66AA', true);
+assert(glowCss.includes('background-gradient-start:') && glowCss.includes('rgba(255, 102, 170'), 'Pill glow CSS uses accent color');
 
 print('ISLAND_LOGIC_OK');

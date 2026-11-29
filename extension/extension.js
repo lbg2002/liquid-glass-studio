@@ -157,6 +157,9 @@ export default class LiquidGlassStudioExtension extends Extension {
             islandGlassRefraction: s.get_boolean('island-glass-refraction'),
             islandFollowAccent: s.get_boolean('island-follow-accent'),
             islandCompactMaxWidth: s.get_int('island-compact-max-width'),
+            islandEnableNotifications: s.get_boolean('island-enable-notifications'),
+            islandSuppressSystemBanner: s.get_boolean('island-suppress-system-banner'),
+            islandPillGlow: s.get_boolean('island-pill-glow'),
         };
     }
 

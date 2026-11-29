@@ -9,6 +9,7 @@ import {
 import { IslandView } from './islandView.js';
 import { DbusActivityProvider } from './providers/dbusActivityProvider.js';
 import { MprisProvider } from './providers/mprisProvider.js';
+import { NotificationProvider } from './providers/notificationProvider.js';
 
 export class IslandController {
     constructor({onStatsChanged} = {}) {
@@ -22,6 +23,10 @@ export class IslandController {
         this._clock = new ClockRelocator();
         this._mpris = new MprisProvider(() => this._recompute(true));
         this._dbus = new DbusActivityProvider(() => this._recompute(true));
+        this._notifications = new NotificationProvider({
+            onChanged: () => this._recompute(true),
+            onActivateWindow: desktopEntry => this._activateByDesktopEntry(desktopEntry),
+        });
         this._view = new IslandView({
             onTogglePlay: () => this._togglePlay(),
             onNext: () => this._nextTrack(),
@@ -30,6 +35,11 @@ export class IslandController {
             onSeek: (targetMs, busName) => this._seekTo(targetMs, busName),
             onExpandRefresh: busName => this._mpris.refreshPosition(busName),
             onCycleActivity: delta => this._cycleActivity(delta),
+            onActivateNotification: notifId => this._notifications.activate(notifId),
+            onInvokeNotifAction: (notifId, idx) => this._notifications.invokeAction(notifId, idx),
+            onInvokeDbusAction: (appId, actionId) => this._dbus.emitAction(appId, actionId),
+            onDismissActivity: act => this._dismissActivity(act),
+            onClearAllNotifications: () => this._notifications.clearAll(),
         });
     }
 
@@ -42,6 +52,10 @@ export class IslandController {
             sourceLabel: this._current?.sourceLabel || '',
             mprisEnabled: Boolean(this._config?.islandEnabled && this._config?.islandEnableMpris),
             dbusApiEnabled: Boolean(this._config?.islandEnabled && this._config?.islandEnableDbusApi),
+            notificationsEnabled: Boolean(
+                this._config?.islandEnabled && this._config?.islandEnableNotifications !== false,
+            ),
+            unreadNotifications: this._notifications.getUnreadCount(),
         };
     }
 
@@ -52,6 +66,7 @@ export class IslandController {
         if (!config?.islandEnabled) {
             this._mpris.destroy();
             this._dbus.destroy();
+            this._notifications.destroy();
             this._preferredId = null;
             this._activities = [];
             this._current = null;
@@ -62,6 +77,7 @@ export class IslandController {
                 activity: null,
                 totalCount: 0,
                 currentIndex: 0,
+                unreadNotifCount: 0,
                 isClockRelocated: false,
             });
             return;
@@ -76,6 +92,15 @@ export class IslandController {
             this._dbus.start();
         else
             this._dbus.destroy();
+
+        if (config.islandEnableNotifications !== false) {
+            this._notifications.start({
+                suppressBanner: config.islandSuppressSystemBanner !== false,
+            });
+            this._notifications.setSuppressBanner(config.islandSuppressSystemBanner !== false);
+        } else {
+            this._notifications.destroy();
+        }
 
         this._recompute(false);
     }
@@ -93,7 +118,10 @@ export class IslandController {
 
         const mprisList = this._config.islandEnableMpris ? this._mpris.getActivities() : [];
         const dbusList = this._config.islandEnableDbusApi ? this._dbus.getActivities() : [];
-        const merged = mergeActivities(mprisList, dbusList);
+        const notifList = this._config.islandEnableNotifications !== false
+            ? this._notifications.getActivities()
+            : [];
+        const merged = mergeActivities(mprisList, dbusList, notifList);
         const {current, list, index} = selectPrimaryActivity(merged, this._preferredId);
 
         this._activities = list;
@@ -111,6 +139,7 @@ export class IslandController {
             activity: current,
             totalCount: list.length,
             currentIndex: Math.max(0, index),
+            unreadNotifCount: this._notifications.getUnreadCount(),
             isClockRelocated: relocate,
         });
 
@@ -128,6 +157,16 @@ export class IslandController {
         const nextIdx = (curIdx + delta + this._activities.length) % this._activities.length;
         this._preferredId = this._activities[nextIdx].id;
         this._recompute(true);
+    }
+
+    _dismissActivity(act) {
+        if (!act)
+            return;
+        if (act.kind === 'notification') {
+            this._notifications.dismiss(act.notifId || act.id);
+        } else if (act.appId) {
+            this._dbus.dismissActivity(act.appId, 'user');
+        }
     }
 
     _togglePlay() {
@@ -149,6 +188,17 @@ export class IslandController {
         const target = busName || this._current?.busName;
         if (target)
             this._mpris.seekTo(target, targetMs);
+    }
+
+    _activateByDesktopEntry(desktopEntry) {
+        if (!desktopEntry)
+            return false;
+        const win = this._findMatchingWindow({desktopEntry});
+        if (win) {
+            Main.activateWindow(win);
+            return true;
+        }
+        return false;
     }
 
     _findMatchingWindow(act) {
@@ -185,7 +235,6 @@ export class IslandController {
             .filter(Boolean)
             .map(s => s.toLowerCase());
 
-        // Pass 1: exact identifier match only
         for (const actor of actors) {
             const win = actor.meta_window;
             if (!win)
@@ -195,7 +244,6 @@ export class IslandController {
                 return win;
         }
 
-        // Pass 2: segment/dot-boundary suffix match (e.g. "sodam" <-> "org.sodahub.sodam")
         for (const actor of actors) {
             const win = actor.meta_window;
             if (!win)
@@ -210,6 +258,10 @@ export class IslandController {
     _raiseApp() {
         if (!this._current)
             return;
+        if (this._current.kind === 'notification') {
+            this._notifications.activate(this._current.notifId || this._current.id);
+            return;
+        }
         const win = this._findMatchingWindow(this._current);
         if (win) {
             Main.activateWindow(win);
@@ -222,6 +274,7 @@ export class IslandController {
     destroy() {
         this._mpris.destroy();
         this._dbus.destroy();
+        this._notifications.destroy();
         this._view.destroy();
         this._clock.destroy();
         this._activities = [];

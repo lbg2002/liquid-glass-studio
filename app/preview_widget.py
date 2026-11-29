@@ -498,9 +498,18 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
             if not self._island_expanded:
                 island_hover = self._hover_anim if self._hover_target == 'island' else 0.0
                 rounded_rect_path(cr, px, py, pw, ph, ph * 0.5)
-                cr.set_source_rgba(0.08, 0.10, 0.15, 0.78 + 0.12 * island_hover)
-                cr.fill_preserve()
-                cr.set_source_rgba(1.0, 1.0, 1.0, 0.30 + 0.25 * island_hover)
+                if cfg.get('island-pill-glow', True):
+                    glow = cairo.LinearGradient(px, py, px + pw, py)
+                    glow.add_color_stop_rgba(0.0, 0.28, 0.78, 0.94, 0.34 + 0.14 * island_hover)
+                    glow.add_color_stop_rgba(0.6, 0.18, 0.32, 0.54, 0.80)
+                    glow.add_color_stop_rgba(1.0, 0.42, 0.56, 0.96, 0.32 + 0.12 * island_hover)
+                    cr.set_source(glow)
+                    cr.fill_preserve()
+                    cr.set_source_rgba(0.39, 0.84, 0.98, 0.62 + 0.22 * island_hover)
+                else:
+                    cr.set_source_rgba(0.08, 0.10, 0.15, 0.78 + 0.12 * island_hover)
+                    cr.fill_preserve()
+                    cr.set_source_rgba(1.0, 1.0, 1.0, 0.30 + 0.25 * island_hover)
                 cr.set_line_width(1.0)
                 cr.stroke()
 

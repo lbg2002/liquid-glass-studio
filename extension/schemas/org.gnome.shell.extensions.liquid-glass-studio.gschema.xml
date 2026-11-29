@@ -322,6 +322,18 @@
       <range min="160" max="480"/>
       <summary>Maximum width of compact Dynamic Island pill text in pixels</summary>
     </key>
+    <key type="b" name="island-enable-notifications">
+      <default>true</default>
+      <summary>Route system notifications into Dynamic Island instead of overlapping clock</summary>
+    </key>
+    <key type="b" name="island-suppress-system-banner">
+      <default>true</default>
+      <summary>Suppress overlapping GNOME top-center notification banner when routed to Dynamic Island</summary>
+    </key>
+    <key type="b" name="island-pill-glow">
+      <default>true</default>
+      <summary>Show subtle colored ambient glow on compact Dynamic Island pill during playback</summary>
+    </key>
 
     <!-- Telemetry Snapshot -->
     <key type="s" name="runtime-status-json">
