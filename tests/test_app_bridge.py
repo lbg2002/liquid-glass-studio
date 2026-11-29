@@ -137,6 +137,13 @@ try:
         'island-enable-gsconnect': False,
         'island-enable-sysmon': True,
         'island-enable-automation': False,
+        'island-pill-height': 34,
+        'island-pill-font-size': 15,
+        'island-lyric-marquee': False,
+        'island-card-width': 680,
+        'island-card-height': 108,
+        'island-card-font-size': 16,
+        'island-toast-duration-sec': 6,
     }
     for k, v in modular_updates.items():
         bridge.set_value(k, v, mark_custom=False)

@@ -501,9 +501,9 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             ],
         )
         self._row_island_width = self._add_slider_row(
-            g_main, 'island-compact-max-width', '胶囊最大文字宽度',
-            '避免超长歌名或歌词遮挡顶栏左右图标',
-            160, 480, 10, is_int=True, unit='px', mark_custom=False, recommend='260 ~ 300 px',
+            g_main, 'island-compact-max-width', '胶囊固定长度（宽度）',
+            '固定顶栏小胶囊长度，不再随歌词/歌名长短忽宽忽窄',
+            160, 480, 10, is_int=True, unit='px', mark_custom=False, recommend='260 ~ 320 px',
         )
         self._row_island_wheel = self._add_combo_row(
             g_main,
@@ -529,6 +529,46 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             ],
         )
         box.append(g_main)
+
+        g_style = Adw.PreferencesGroup(
+            title='胶囊尺寸、歌词滚动与弹窗样式',
+            description='可分别调整顶栏胶囊宽高/字号、通知弹出停留时间，以及通知/音乐卡片尺寸',
+        )
+        self._add_slider_row(
+            g_style, 'island-pill-height', '胶囊固定高度',
+            '调节顶栏小胶囊纵向粗细',
+            22, 40, 1, is_int=True, unit='px', mark_custom=False, recommend='28 ~ 32 px',
+        )
+        self._add_slider_row(
+            g_style, 'island-pill-font-size', '胶囊字体大小',
+            '控制胶囊内歌词与活动标题字号',
+            11, 18, 1, is_int=True, unit='px', mark_custom=False, recommend='13 ~ 15 px',
+        )
+        self._add_switch_row(
+            g_style, 'island-lyric-marquee', '超长歌词 / 标题在胶囊内平滑滚动',
+            '开启后胶囊宽度固定，较长歌词将在内部流畅横向滚动播放',
+        )
+        self._add_slider_row(
+            g_style, 'island-card-width', '通知与展开弹窗宽度',
+            '加宽卡片，完整显示通知正文与按钮',
+            360, 760, 20, is_int=True, unit='px', mark_custom=False, recommend='580 ~ 660 px',
+        )
+        self._add_slider_row(
+            g_style, 'island-card-height', '单张卡片高度',
+            '统一通知、播控、工具卡片高度，正文两行展示更清晰',
+            64, 140, 4, is_int=True, unit='px', mark_custom=False, recommend='88 ~ 104 px',
+        )
+        self._add_slider_row(
+            g_style, 'island-card-font-size', '弹窗卡片字体大小',
+            '同时放大卡片标题、通知正文与标签按钮文字',
+            12, 20, 1, is_int=True, unit='px', mark_custom=False, recommend='14 ~ 16 px',
+        )
+        self._add_slider_row(
+            g_style, 'island-toast-duration-sec', '新通知自动弹出停留时长',
+            '来新通知时自动弹出展示几秒后平滑收起为小胶囊',
+            2, 12, 1, is_int=True, unit='秒', mark_custom=False, recommend='3 ~ 5 秒',
+        )
+        box.append(g_style)
 
         g_sources = Adw.PreferencesGroup(
             title='可插拔活动数据源（0 轮询事件驱动）',
@@ -665,12 +705,12 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             g_hub,
             'drop-hub-edge',
             '中转站吸附边缘位置',
+            '改换边缘位置后立即生效，平时收起不遮挡桌面或窗口点击',
             [
                 ('right', '屏幕右侧边缘（推荐 · 贴近鼠标主操区）'),
                 ('left', '屏幕左侧边缘'),
                 ('top', '顶部居中边缘（顶栏下方）'),
             ],
-            '改换边缘位置后立即生效，平时收起不遮挡桌面或窗口点击',
         )
         self._add_switch_row(
             g_hub,

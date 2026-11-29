@@ -320,7 +320,41 @@
     <key type="i" name="island-compact-max-width">
       <default>280</default>
       <range min="160" max="480"/>
-      <summary>Maximum width of compact Dynamic Island pill text in pixels</summary>
+      <summary>Fixed compact Dynamic Island pill width in pixels</summary>
+    </key>
+    <key type="i" name="island-pill-height">
+      <default>30</default>
+      <range min="22" max="40"/>
+      <summary>Fixed compact Dynamic Island pill height in pixels</summary>
+    </key>
+    <key type="i" name="island-pill-font-size">
+      <default>14</default>
+      <range min="11" max="18"/>
+      <summary>Compact Dynamic Island pill font size in pixels</summary>
+    </key>
+    <key type="b" name="island-lyric-marquee">
+      <default>true</default>
+      <summary>Scroll long lyrics or titles smoothly inside compact Dynamic Island pill</summary>
+    </key>
+    <key type="i" name="island-card-width">
+      <default>620</default>
+      <range min="360" max="760"/>
+      <summary>Width of Dynamic Island notification toast and expanded cards in pixels</summary>
+    </key>
+    <key type="i" name="island-card-height">
+      <default>92</default>
+      <range min="64" max="140"/>
+      <summary>Fixed height of each Dynamic Island card in pixels</summary>
+    </key>
+    <key type="i" name="island-card-font-size">
+      <default>15</default>
+      <range min="12" max="20"/>
+      <summary>Base font size inside Dynamic Island cards in pixels</summary>
+    </key>
+    <key type="i" name="island-toast-duration-sec">
+      <default>4</default>
+      <range min="2" max="12"/>
+      <summary>Auto-dismiss timeout for incoming notification toasts in seconds</summary>
     </key>
     <key type="b" name="island-enable-notifications">
       <default>true</default>

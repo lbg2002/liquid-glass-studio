@@ -28,7 +28,19 @@ export class DynamicStyle {
             cardSurface, spec, durationMs,
         } = tokens;
         const paused = effectiveMode === 'paused';
-        const pillMaxW = Math.max(160, Math.min(480, Number(config.islandCompactMaxWidth) || 280));
+        const stageW = Math.max(480, Math.round(global.stage?.get_width?.() || 1920));
+        const pillW = Math.max(160, Math.min(480, Number(config.islandCompactMaxWidth) || 280));
+        const pillH = Math.max(22, Math.min(40, Number(config.islandPillHeight) || 30));
+        const pillFontPx = Math.max(11, Math.min(18, Number(config.islandPillFontSize) || 14));
+        const pillCoverSz = Math.max(16, Math.min(26, pillH - 8));
+        const rawCardW = Math.max(360, Math.min(760, Number(config.islandCardWidth) || 620));
+        const cardOuterW = Math.max(300, Math.min(rawCardW, stageW - 48));
+        const cardContentW = Math.max(266, cardOuterW - 34);
+        const cardH = Math.max(64, Math.min(140, Number(config.islandCardHeight) || 92));
+        const cardFontPx = Math.max(12, Math.min(20, Number(config.islandCardFontSize) || 15));
+        const overlayW = cardOuterW + 32;
+        const artSz = Math.max(46, Math.min(72, cardH - 28));
+        const scrollMaxH = Math.round(cardH * 4 + 48);
         const pillBg = paused
             ? (dark ? 'rgba(18, 22, 30, 0.92)' : 'rgba(246, 249, 255, 0.94)')
             : (dark ? 'rgba(16, 20, 28, 0.70)' : 'rgba(248, 251, 255, 0.76)');
@@ -37,12 +49,15 @@ export class DynamicStyle {
             : (dark ? 'rgba(26, 32, 44, 0.84)' : 'rgba(255, 255, 255, 0.90)');
         const cardBg = paused
             ? (dark ? 'rgba(20, 24, 34, 0.96)' : 'rgba(250, 252, 255, 0.98)')
-            : (dark ? 'rgba(22, 26, 36, 0.82)' : 'rgba(248, 251, 255, 0.88)');
+            : (dark ? 'rgba(22, 26, 36, 0.84)' : 'rgba(248, 251, 255, 0.90)');
         const fgPrimary = dark ? '#F7F9FC' : '#141923';
-        const fgMuted = dark ? 'rgba(244, 247, 250, 0.66)' : 'rgba(20, 25, 35, 0.64)';
-        const chipBg = dark ? 'rgba(255, 255, 255, 0.11)' : 'rgba(18, 24, 36, 0.08)';
-        const chipHoverBg = dark ? 'rgba(255, 255, 255, 0.21)' : 'rgba(18, 24, 36, 0.16)';
+        const fgMuted = dark ? 'rgba(232, 238, 248, 0.78)' : 'rgba(26, 34, 48, 0.76)';
+        const chipBg = dark ? 'rgba(255, 255, 255, 0.13)' : 'rgba(18, 24, 36, 0.09)';
+        const chipHoverBg = dark ? 'rgba(255, 255, 255, 0.23)' : 'rgba(18, 24, 36, 0.17)';
         const trackBg = dark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(18, 24, 36, 0.14)';
+        const badgeBg = dark ? 'rgba(255, 159, 10, 0.24)' : 'rgba(255, 149, 0, 0.20)';
+        const badgeBorder = dark ? 'rgba(255, 184, 77, 0.72)' : 'rgba(217, 119, 6, 0.55)';
+        const badgeText = dark ? '#FFD68A' : '#9A5700';
         const shadowPill = dark
             ? '0 4px 14px rgba(0, 0, 0, 0.28)'
             : '0 4px 14px rgba(15, 23, 42, 0.12)';
@@ -70,6 +85,12 @@ export class DynamicStyle {
 }
 
 .ls-island-pill {
+    width: ${pillW}px;
+    min-width: ${pillW}px;
+    max-width: ${pillW}px;
+    height: ${pillH}px;
+    min-height: ${pillH}px;
+    max-height: ${pillH}px;
     background-color: ${pillBg};
     border-radius: 999px;
     border-top: 1px solid ${rimHighlight};
@@ -77,9 +98,9 @@ export class DynamicStyle {
     border-right: 1px solid ${rimSide};
     border-bottom: 1px solid ${rimBottom};
     box-shadow: ${shadowPill};
-    padding: 2px 11px 2px 4px;
-    margin: 2px 2px;
-    spacing: 7px;
+    padding: 0 11px 0 6px;
+    margin: 1px 2px;
+    spacing: 8px;
     transition-duration: ${durationMs}ms;
 }
 
@@ -90,17 +111,22 @@ export class DynamicStyle {
 }
 
 .ls-island-cover-sm {
-    width: 18px;
-    height: 18px;
+    width: ${pillCoverSz}px;
+    height: ${pillCoverSz}px;
+    min-width: ${pillCoverSz}px;
+    min-height: ${pillCoverSz}px;
     border-radius: 999px;
     background-size: cover;
     background-color: ${chipBg};
 }
 
+.ls-island-pill-viewport {
+    min-width: 0px;
+}
+
 .ls-island-pill-label {
-    max-width: ${pillMaxW}px;
-    font-size: 0.92em;
-    font-weight: 500;
+    font-size: ${pillFontPx}px;
+    font-weight: 600;
     color: ${fgPrimary};
 }
 
@@ -112,25 +138,34 @@ export class DynamicStyle {
 }
 
 .ls-island-unread-badge {
-    min-width: 15px;
-    height: 15px;
+    min-width: 20px;
+    height: 20px;
+    min-height: 20px;
     padding: 0 5px;
     border-radius: 999px;
-    font-size: 0.72em;
+    background-color: ${badgeBg};
+    border: 1px solid ${badgeBorder};
+}
+
+.ls-island-unread-badge-text {
+    font-size: 11px;
     font-weight: 700;
-    background-color: #FF9F0A;
-    color: #141923;
+    font-feature-settings: "tnum";
+    color: ${badgeText};
+    text-align: center;
 }
 
 .ls-island-overlay {
-    width: 400px;
+    width: ${overlayW}px;
+    min-width: ${overlayW}px;
+    max-width: ${overlayW}px;
     padding: 0;
-    spacing: 4px;
+    spacing: 6px;
     background-color: transparent;
 }
 
 .ls-island-scroll {
-    max-height: 376px;
+    max-height: ${scrollMaxH}px;
     background-color: transparent;
     border: none;
     box-shadow: none;
@@ -138,17 +173,19 @@ export class DynamicStyle {
 
 .ls-island-stack {
     padding: 8px 16px 18px 16px;
-    spacing: 8px;
+    spacing: 10px;
 }
 
 .ls-island-card-item {
-    width: 344px;
-    height: 58px;
-    min-height: 58px;
-    max-height: 58px;
-    padding: 8px 11px;
-    spacing: 10px;
-    border-radius: 22px;
+    width: ${cardContentW}px;
+    min-width: ${cardContentW}px;
+    max-width: ${cardContentW}px;
+    height: ${cardH}px;
+    min-height: ${cardH}px;
+    max-height: ${cardH}px;
+    padding: 12px 16px;
+    spacing: 14px;
+    border-radius: 24px;
     background-color: ${cardBg};
     border-top: 1px solid ${rimHighlight};
     border-left: 1px solid ${rimSide};
@@ -160,13 +197,13 @@ export class DynamicStyle {
 }
 
 .ls-island-card-icon-btn {
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
-    min-height: 44px;
+    width: ${artSz}px;
+    height: ${artSz}px;
+    min-width: ${artSz}px;
+    min-height: ${artSz}px;
     padding: 0;
     margin: 0;
-    border-radius: 11px;
+    border-radius: 14px;
     background-size: cover;
     background-color: ${chipBg};
     border: 1px solid ${rimSide};
@@ -179,14 +216,14 @@ export class DynamicStyle {
 }
 
 .ls-island-card-art {
-    width: 44px;
-    height: 44px;
-    border-radius: 11px;
+    width: ${artSz}px;
+    height: ${artSz}px;
+    border-radius: 14px;
     background-size: cover;
 }
 
 .ls-island-card-center {
-    spacing: 2px;
+    spacing: 4px;
 }
 
 .ls-island-card-body-btn {
@@ -202,41 +239,41 @@ export class DynamicStyle {
 }
 
 .ls-island-card-top {
-    spacing: 6px;
+    spacing: 8px;
 }
 
 .ls-island-card-title {
-    font-size: 0.94em;
+    font-size: ${cardFontPx + 1}px;
     font-weight: 700;
     color: ${fgPrimary};
 }
 
 .ls-island-card-tag {
-    font-size: 0.68em;
+    font-size: ${Math.max(11, cardFontPx - 3)}px;
     font-weight: 600;
-    padding: 1px 7px;
+    padding: 2px 9px;
     border-radius: 999px;
     background-color: ${chipBg};
     color: ${fgPrimary};
 }
 
 .ls-island-card-mid {
-    spacing: 6px;
+    spacing: 8px;
 }
 
 .ls-island-card-sub {
-    font-size: 0.80em;
+    font-size: ${Math.max(12, cardFontPx - 1)}px;
     color: ${fgMuted};
 }
 
 .ls-island-card-time {
-    font-size: 0.72em;
-    font-variant-numeric: tabular-nums;
+    font-size: ${Math.max(11, cardFontPx - 3)}px;
+    font-feature-settings: "tnum";
     color: ${fgMuted};
 }
 
 .ls-island-mini-progress-hit {
-    height: 12px;
+    height: 14px;
 }
 
 .ls-island-mini-progress-bg {
@@ -251,20 +288,20 @@ export class DynamicStyle {
 }
 
 .ls-island-mini-progress-knob {
-    width: 9px;
-    height: 9px;
+    width: 10px;
+    height: 10px;
     border-radius: 999px;
     background-color: #FFFFFF;
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
 }
 
 .ls-island-card-right {
-    spacing: 5px;
+    spacing: 7px;
 }
 
 .ls-island-mini-ctrl {
-    width: 26px;
-    height: 26px;
+    width: 32px;
+    height: 32px;
     border-radius: 999px;
     padding: 0;
     background-color: ${chipBg};
@@ -278,8 +315,8 @@ export class DynamicStyle {
 }
 
 .ls-island-mini-play {
-    width: 32px;
-    height: 32px;
+    width: 38px;
+    height: 38px;
     border-radius: 999px;
     padding: 0;
     transition-duration: 140ms;
@@ -290,10 +327,10 @@ export class DynamicStyle {
 }
 
 .ls-island-mini-action {
-    height: 26px;
-    padding: 0 9px;
+    height: 32px;
+    padding: 0 13px;
     border-radius: 999px;
-    font-size: 0.76em;
+    font-size: ${Math.max(12, cardFontPx - 2)}px;
     font-weight: 600;
     background-color: ${chipBg};
     color: ${fgPrimary};
@@ -305,8 +342,8 @@ export class DynamicStyle {
 }
 
 .ls-island-mini-close {
-    width: 26px;
-    height: 26px;
+    width: 30px;
+    height: 30px;
     padding: 0;
     border-radius: 999px;
     background-color: ${chipBg};
@@ -320,10 +357,10 @@ export class DynamicStyle {
 }
 
 .ls-island-otp-btn {
-    height: 24px;
-    padding: 0 8px;
+    height: 30px;
+    padding: 0 12px;
     border-radius: 999px;
-    font-size: 0.74em;
+    font-size: ${Math.max(12, cardFontPx - 2)}px;
     font-weight: 700;
     background-color: rgba(87, 215, 232, 0.24);
     border: 1px solid rgba(87, 215, 232, 0.45);
@@ -336,8 +373,8 @@ export class DynamicStyle {
 }
 
 .ls-island-mini-snooze {
-    width: 24px;
-    height: 24px;
+    width: 30px;
+    height: 30px;
     padding: 0;
     border-radius: 999px;
     background-color: ${chipBg};
@@ -358,9 +395,9 @@ export class DynamicStyle {
 }
 
 .ls-island-osd-card {
-    width: 280px;
-    padding: 8px 14px;
-    spacing: 10px;
+    min-width: 320px;
+    padding: 10px 18px;
+    spacing: 12px;
     border-radius: 999px;
     background-color: ${cardBg};
     border-top: 1px solid ${rimHighlight};
@@ -372,14 +409,14 @@ export class DynamicStyle {
 }
 
 .ls-island-osd-label {
-    font-size: 0.84em;
+    font-size: ${Math.max(13, cardFontPx - 1)}px;
     font-weight: 600;
     color: ${fgPrimary};
 }
 
 .ls-island-osd-val {
-    font-size: 0.76em;
-    font-variant-numeric: tabular-nums;
+    font-size: ${Math.max(12, cardFontPx - 2)}px;
+    font-feature-settings: "tnum";
     color: ${fgMuted};
 }
 

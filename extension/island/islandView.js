@@ -20,12 +20,10 @@ import { IslandToolsPanel } from './islandToolsPanel.js';
 
 const PROGRESS_MS = 1000;
 const OSD_HIDE_MS = 1300;
-const TOAST_NORMAL_MS = 5000;
-const TOAST_PINNED_MS = 8000;
-const TOAST_LEAVE_MS = 1800;
+const TOAST_LEAVE_MS = 1000;
 const MAX_TOAST_CARDS = 3;
 const MAX_SHADER_CARDS = 4;
-const CARD_CORNER_RADIUS = 22;
+const CARD_CORNER_RADIUS = 24;
 
 export class IslandView {
     constructor(callbacks = {}) {
@@ -62,7 +60,15 @@ export class IslandView {
 
         this._progressTimerId = 0;
         this._toastTimerId = 0;
+        this._toastDwellDeadlineMs = 0;
+        this._toastLeaveDeadlineMs = 0;
+        this._toastHardDeadlineMs = 0;
         this._osdTimerId = 0;
+        this._marqueeTimerId = 0;
+        this._marqueeIdleId = 0;
+        this._repositionIdleId = 0;
+        this._lastViewportW = 0;
+        this._destroyed = false;
         this._stageEventId = 0;
         this._eventTarget = null;
         this._modalGrab = null;
@@ -145,11 +151,34 @@ export class IslandView {
         });
         this._pillLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
 
-        this._unreadBadge = new St.Label({
+        this._pillViewport = new St.Widget({
+            style_class: 'ls-island-pill-viewport',
+            clip_to_allocation: true,
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+            layout_manager: new Clutter.FixedLayout(),
+        });
+        this._pillViewport.add_child(this._pillLabel);
+        this._pillViewport.connect('notify::allocation', () => {
+            const w = Math.round(this._pillViewport?.get_width?.() || 0);
+            if (w > 8 && w !== this._lastViewportW) {
+                this._lastViewportW = w;
+                this._scheduleMarqueeSync();
+            }
+        });
+
+        this._unreadBadgeLabel = new St.Label({
             text: '',
+            style_class: 'ls-island-unread-badge-text',
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._unreadBadge = new St.Bin({
             style_class: 'ls-island-unread-badge',
+            x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
             visible: false,
+            child: this._unreadBadgeLabel,
         });
 
         this._privacyDot = new St.Widget({
@@ -164,7 +193,7 @@ export class IslandView {
         });
 
         this._pillRoot.add_child(this._smCoverWrap);
-        this._pillRoot.add_child(this._pillLabel);
+        this._pillRoot.add_child(this._pillViewport);
         this._pillRoot.add_child(this._unreadBadge);
         this._pillRoot.add_child(this._privacyDot);
         this._pillRoot.add_child(this._statusDot);
@@ -224,6 +253,12 @@ export class IslandView {
                 this._pendingPillUpdate = null;
                 this._applyPillUi(payload);
             }
+            this._scheduleMarqueeSync();
+        });
+        this._button.connect('notify::hover', () => this._scheduleMarqueeSync());
+        this._button.connect('notify::allocation', () => {
+            if (this._mode !== 'closed' && this._overlay?.visible)
+                this._positionOverlay();
         });
 
         this._container = new St.Bin({
@@ -242,21 +277,15 @@ export class IslandView {
             track_hover: true,
         });
 
-        const pauseToastIfHovered = () => {
-            if (this._mode === 'toast')
-                this._cancelToastTimer();
-        };
-        const resumeToastIfLeft = () => {
-            if (this._mode === 'toast' && !this._overlay?.hover)
-                this._scheduleToastHide(TOAST_LEAVE_MS);
-        };
-        this._overlay.connect('enter-event', () => {
-            pauseToastIfHovered();
-            return Clutter.EVENT_PROPAGATE;
-        });
-        this._overlay.connect('leave-event', () => {
-            resumeToastIfLeft();
-            return Clutter.EVENT_PROPAGATE;
+        this._overlay.connect('notify::hover', () => {
+            if (this._mode !== 'toast')
+                return;
+            if (this._overlay.hover) {
+                this._toastLeaveDeadlineMs = 0;
+            } else {
+                this._toastLeaveDeadlineMs = Date.now() + TOAST_LEAVE_MS;
+            }
+            this._armToastTimer();
         });
         this._overlay.connect('notify::hover', () => {
             if (this._overlay?.hover)
@@ -531,7 +560,7 @@ export class IslandView {
         });
         const fallbackIcon = new St.Icon({
             icon_name: 'audio-x-generic-symbolic',
-            icon_size: 24,
+            icon_size: 30,
             x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
         });
@@ -587,6 +616,7 @@ export class IslandView {
             y_align: Clutter.ActorAlign.CENTER,
         });
         subLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        subLabel.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
 
         const timeLabel = new St.Label({
             text: '',
@@ -688,19 +718,19 @@ export class IslandView {
             'media-skip-backward-symbolic',
             'ls-island-mini-ctrl',
             () => this._callbacks.onPrevious?.(rec.activity?.busName),
-            13,
+            15,
         );
         const [playBtn, playIcon] = makeMediaBtn(
             'media-playback-start-symbolic',
             'ls-island-mini-play',
             () => this._callbacks.onTogglePlay?.(rec.activity?.busName),
-            15,
+            17,
         );
         const [nextBtn] = makeMediaBtn(
             'media-skip-forward-symbolic',
             'ls-island-mini-ctrl',
             () => this._callbacks.onNext?.(rec.activity?.busName),
-            13,
+            15,
         );
         rec.prevBtn = prevBtn;
         rec.playBtn = playBtn;
@@ -834,6 +864,13 @@ export class IslandView {
         const subText = isNotif
             ? (act.body || act.subtitle || '')
             : (act.subtitle || act.body || '');
+        const multiLine = isNotif && (Number(this._config?.islandCardHeight) || 92) >= 84;
+        if (last.multiLine !== multiLine) {
+            last.multiLine = multiLine;
+            rec.subLabel.clutter_text.single_line_mode = !multiLine;
+            rec.subLabel.clutter_text.line_wrap = multiLine;
+            rec.subLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        }
         if (last.sub !== subText) {
             last.sub = subText;
             rec.subLabel.visible = Boolean(subText);
@@ -1129,6 +1166,8 @@ export class IslandView {
     _setOverlayInteractive(enabled) {
         if (this._overlay)
             this._overlay.reactive = enabled;
+        if (this._scrollView)
+            this._scrollView.reactive = enabled;
         if (this._clearAllBtn) {
             this._clearAllBtn.reactive = enabled;
             this._clearAllBtn.can_focus = enabled;
@@ -1268,10 +1307,7 @@ export class IslandView {
         }
 
         this._scrollView.visible = cards.length > 0;
-        const needScroll = cards.length >= 4;
-        this._scrollView.vscrollbar_policy = needScroll
-            ? St.PolicyType.AUTOMATIC
-            : St.PolicyType.NEVER;
+        this._scrollView.vscrollbar_policy = St.PolicyType.AUTOMATIC;
 
         const showFooter = this._mode === 'expanded' && this._unreadNotifCount > 1;
         this._footerRow.visible = showFooter;
@@ -1320,6 +1356,17 @@ export class IslandView {
         });
     }
 
+    _isPointerInsideOverlay() {
+        if (!this._overlay?.visible)
+            return false;
+        const [px, py] = global.get_pointer();
+        const [ox, oy] = this._overlay.get_transformed_position();
+        const [ow, oh] = this._overlay.get_transformed_size();
+        if (ow <= 0 || oh <= 0)
+            return false;
+        return px >= (ox - 6) && px <= (ox + ow + 6) && py >= (oy - 6) && py <= (oy + oh + 6);
+    }
+
     _cancelToastTimer() {
         if (this._toastTimerId) {
             GLib.source_remove(this._toastTimerId);
@@ -1327,14 +1374,52 @@ export class IslandView {
         }
     }
 
-    _scheduleToastHide(delayMs) {
+    _armToastTimer() {
         this._cancelToastTimer();
         if (this._mode !== 'toast')
             return;
-        this._toastTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, Math.max(400, delayMs), () => {
-            this._toastTimerId = 0;
-            if (this._mode === 'toast' && !this._overlay?.hover)
+        const now = Date.now();
+        const hard = this._toastHardDeadlineMs || (now + 8000);
+        if (now >= hard) {
+            this.collapse(false);
+            return;
+        }
+        const pointerInside = Boolean(this._overlay?.hover) || this._isPointerInsideOverlay();
+        let nextDelayMs;
+        if (pointerInside) {
+            nextDelayMs = Math.min(400, Math.max(80, hard - now));
+        } else {
+            const target = Math.min(hard, Math.max(this._toastDwellDeadlineMs || 0, this._toastLeaveDeadlineMs || 0));
+            if (now >= target) {
                 this.collapse(false);
+                return;
+            }
+            nextDelayMs = Math.max(150, target - now);
+        }
+        this._toastTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, nextDelayMs, () => {
+            this._toastTimerId = 0;
+            this._armToastTimer();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _scheduleToastHide(delayMs, hardDeadlineMs = 0) {
+        const now = Date.now();
+        this._toastDwellDeadlineMs = now + Math.max(400, delayMs);
+        this._toastLeaveDeadlineMs = 0;
+        this._toastHardDeadlineMs = hardDeadlineMs || (now + Math.max(4000, delayMs * 2));
+        this._armToastTimer();
+    }
+
+    _schedulePostLayoutReposition() {
+        if (this._repositionIdleId) {
+            GLib.source_remove(this._repositionIdleId);
+            this._repositionIdleId = 0;
+        }
+        this._repositionIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            this._repositionIdleId = 0;
+            if (this._mode !== 'closed' && this._overlay?.visible)
+                this._positionOverlay();
             return GLib.SOURCE_REMOVE;
         });
     }
@@ -1346,17 +1431,32 @@ export class IslandView {
         if (!monitor)
             return;
         const panelH = Math.max(28, Math.round(Main.panel?.height || 32));
-        const footerReserve = this._footerRow?.visible ? 42 : 12;
-        const maxScrollH = Math.max(180, Math.min(376, monitor.height - panelH - footerReserve - 20));
+        const rawCardW = Math.max(360, Math.min(760, Number(this._config?.islandCardWidth) || 620));
+        const cardH = Math.max(64, Math.min(140, Number(this._config?.islandCardHeight) || 92));
+        const overlayW = Math.min(rawCardW + 32, Math.max(300, monitor.width - 16));
+        const footerReserve = this._footerRow?.visible ? 44 : 14;
+        const maxScrollH = Math.max(160, Math.min(Math.round(cardH * 4 + 68), monitor.height - panelH - footerReserve - 24));
         this._scrollView?.set_style(`max-height: ${maxScrollH}px;`);
+        if (this._overlay.get_width() > overlayW)
+            this._overlay.set_width(overlayW);
 
         const [bx] = this._button.get_transformed_position();
         const [bw] = this._button.get_transformed_size();
-        const pillCenterX = bw > 0 ? bx + bw / 2 : monitor.x + monitor.width / 2;
-        const overlayW = this._overlay.get_width() > 40 ? this._overlay.get_width() : 400;
+        const monCenterX = monitor.x + monitor.width / 2;
+        const pos = this._config?.islandPosition || 'center';
+        let anchorX = monCenterX;
+        if (pos === 'center') {
+            if (bw > 20 && Math.abs((bx + bw / 2) - monCenterX) <= 80)
+                anchorX = bx + bw / 2;
+            else
+                anchorX = monCenterX;
+        } else if (bw > 20) {
+            anchorX = bx + bw / 2;
+        }
+
         const localX = Math.round(Math.max(
             8,
-            Math.min(monitor.width - overlayW - 8, pillCenterX - monitor.x - overlayW / 2),
+            Math.min(monitor.width - overlayW - 8, anchorX - monitor.x - overlayW / 2),
         ));
         this._overlay.set_position(monitor.x + localX, monitor.y + panelH);
     }
@@ -1545,8 +1645,10 @@ export class IslandView {
         }
 
         const hasPinned = cards.some(c => c.isPinned);
-        if (!this._overlay.hover)
-            this._scheduleToastHide(hasPinned ? TOAST_PINNED_MS : TOAST_NORMAL_MS);
+        const baseMs = Math.max(2, Math.min(12, Number(this._config?.islandToastDurationSec) || 4)) * 1000;
+        const durMs = hasPinned ? Math.min(14000, baseMs + 2500) : baseMs;
+        this._scheduleToastHide(durMs, Date.now() + Math.max(12000, durMs * 2));
+        this._schedulePostLayoutReposition();
         this._syncProgressTimer();
         this._callbacks.onViewModeChanged?.();
     }
@@ -1688,6 +1790,7 @@ export class IslandView {
 
         this._acquireModal();
         this._connectStageEvents();
+        this._schedulePostLayoutReposition();
         this._syncProgressTimer();
         this._callbacks.onViewModeChanged?.();
     }
@@ -1698,6 +1801,10 @@ export class IslandView {
         this._toastIds = [];
         this._draggingCard = null;
         this._replyTarget = null;
+        if (this._repositionIdleId) {
+            GLib.source_remove(this._repositionIdleId);
+            this._repositionIdleId = 0;
+        }
         if (this._replyEntry)
             this._replyEntry.set_text('');
         if (this._replyRow)
@@ -1752,6 +1859,108 @@ export class IslandView {
         this._callbacks.onViewModeChanged?.();
     }
 
+    _stopPillMarquee() {
+        if (this._marqueeIdleId) {
+            GLib.source_remove(this._marqueeIdleId);
+            this._marqueeIdleId = 0;
+        }
+        if (this._marqueeTimerId) {
+            GLib.source_remove(this._marqueeTimerId);
+            this._marqueeTimerId = 0;
+        }
+        if (this._pillLabel) {
+            this._pillLabel.remove_all_transitions();
+            this._pillLabel.translation_x = 0;
+        }
+    }
+
+    _scheduleMarqueeSync() {
+        if (this._destroyed || !this._container?.visible || this._marqueeIdleId)
+            return;
+        this._marqueeIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            this._marqueeIdleId = 0;
+            if (!this._destroyed && this._container?.visible)
+                this._syncPillMarquee();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _runMarqueeCycle(overflow, labelY) {
+        if (this._marqueeTimerId) {
+            GLib.source_remove(this._marqueeTimerId);
+            this._marqueeTimerId = 0;
+        }
+        if (this._destroyed || !this._pillLabel || !this._container?.visible || !this._config?.islandLyricMarquee ||
+            this._config?.reduceMotion || this._button?.hover || this._button?.pressed)
+            return;
+        const speedPxPerMs = 0.042;
+        const duration = Math.max(1400, Math.round(overflow / speedPxPerMs));
+        this._marqueeTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1100, () => {
+            this._marqueeTimerId = 0;
+            if (this._destroyed || !this._pillLabel || !this._container?.visible || this._button?.hover || this._button?.pressed)
+                return GLib.SOURCE_REMOVE;
+            this._pillLabel.set_position(0, labelY);
+            this._pillLabel.translation_x = 0;
+            this._pillLabel.ease({
+                translation_x: -overflow,
+                duration,
+                mode: Clutter.AnimationMode.LINEAR,
+                onComplete: () => {
+                    if (this._destroyed || !this._pillLabel || !this._container?.visible)
+                        return;
+                    this._marqueeTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 950, () => {
+                        this._marqueeTimerId = 0;
+                        if (this._destroyed || !this._pillLabel)
+                            return GLib.SOURCE_REMOVE;
+                        this._pillLabel.translation_x = 0;
+                        this._runMarqueeCycle(overflow, labelY);
+                        return GLib.SOURCE_REMOVE;
+                    });
+                },
+            });
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _syncPillMarquee() {
+        if (!this._pillLabel || !this._pillViewport || this._destroyed || !this._container?.visible)
+            return;
+        this._stopPillMarquee();
+
+        const viewW = Math.floor(this._pillViewport.get_width() || 0);
+        const [, natW] = this._pillLabel.clutter_text.get_preferred_width(-1);
+        const [, natH] = this._pillLabel.clutter_text.get_preferred_height(-1);
+        const viewH = Math.max(Math.floor(this._pillViewport.get_height() || 0), Math.ceil(natH), 18);
+        if (Math.floor(this._pillViewport.get_height() || 0) < viewH)
+            this._pillViewport.set_height(viewH);
+        const labelY = Math.round(Math.max(0, (viewH - natH) / 2));
+
+        // Wait for notify::allocation when viewport is not yet laid out (avoid idle polling)
+        if (viewW <= 8)
+            return;
+
+        const wantMarquee = this._config?.islandLyricMarquee !== false && !this._config?.reduceMotion;
+        const overflow = Math.ceil(natW) - viewW;
+        if (!wantMarquee || overflow <= 2) {
+            this._pillLabel.clutter_text.ellipsize = !wantMarquee && overflow > 2
+                ? Pango.EllipsizeMode.END
+                : Pango.EllipsizeMode.NONE;
+            const drawW = Math.min(viewW, Math.ceil(natW));
+            this._pillLabel.set_width(Math.max(0, drawW));
+            const centeredX = overflow > 2 ? 0 : Math.round(Math.max(0, (viewW - natW) / 2));
+            this._pillLabel.set_position(centeredX, labelY);
+            this._pillLabel.translation_x = 0;
+            return;
+        }
+
+        this._pillLabel.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+        this._pillLabel.set_width(Math.ceil(natW));
+        this._pillLabel.set_position(0, labelY);
+        this._pillLabel.translation_x = 0;
+        if (this._container?.visible && !this._button?.hover && !this._button?.pressed)
+            this._runMarqueeCycle(overflow, labelY);
+    }
+
     _applyPillUi({config, activity, unreadNotifCount}) {
         if (!activity)
             return;
@@ -1761,9 +1970,12 @@ export class IslandView {
         const isDark = this._isDarkScheme();
 
         const pillText = activity.lyric || activity.title || 'Liquid Shell';
-        if (last.pillText !== pillText) {
+        const marqueeKey = `${config.islandLyricMarquee !== false}:${Boolean(config.reduceMotion)}:${config.islandCompactMaxWidth || 280}:${config.islandPillFontSize || 14}`;
+        if (last.pillText !== pillText || last.marqueeKey !== marqueeKey) {
             last.pillText = pillText;
+            last.marqueeKey = marqueeKey;
             this._pillLabel.clutter_text.set_text(pillText);
+            this._scheduleMarqueeSync();
         }
 
         const wantGlow = Boolean(activity.playing && config.islandPillGlow !== false);
@@ -1779,7 +1991,7 @@ export class IslandView {
             const badgeText = unreadNotifCount > 9 ? '9+' : String(unreadNotifCount);
             if (last.unreadText !== badgeText) {
                 last.unreadText = badgeText;
-                this._unreadBadge.clutter_text.set_text(badgeText);
+                this._unreadBadgeLabel.clutter_text.set_text(badgeText);
             }
         }
 
@@ -1831,14 +2043,18 @@ export class IslandView {
         if (!this._config.islandEnabled || !this._activity) {
             this._toastIds = [];
             this._pendingPillUpdate = null;
-            if (this._mode !== 'closed')
-                this.collapse(true);
             if (this._container)
                 this._container.visible = false;
+            this._stopPillMarquee();
+            if (this._mode !== 'closed')
+                this.collapse(true);
             return;
         }
 
         this._place(this._config.islandPosition, isClockRelocated);
+        this._container.visible = true;
+        if (this._button && this._button.opacity !== 255)
+            this._button.opacity = 255;
 
         const pillPayload = {
             config: this._config,
@@ -1851,10 +2067,6 @@ export class IslandView {
             this._pendingPillUpdate = null;
             this._applyPillUi(pillPayload);
         }
-
-        this._container.visible = true;
-        if (this._button && this._button.opacity !== 255)
-            this._button.opacity = 255;
 
         if (this._mode !== 'closed') {
             const cards = this._cardsForCurrentMode();
@@ -1869,6 +2081,8 @@ export class IslandView {
     }
 
     destroy() {
+        this._destroyed = true;
+        this._stopPillMarquee();
         this.collapse(true);
         if (this._osdTimerId) {
             GLib.source_remove(this._osdTimerId);
