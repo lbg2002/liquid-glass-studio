@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
+import math
 import os
 import stat
 import time
 import uuid
 import zipfile
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 import tempfile
 from typing import Iterable, Optional, Sequence
@@ -15,6 +17,32 @@ from urllib.parse import unquote, urlparse
 
 IMAGE_EXTS = {'.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.svg'}
 VALID_EDGES = {'right', 'left', 'top'}
+PATH_KINDS = {'file', 'image', 'folder'}
+URI_MIMES = ('text/uri-list', 'x-special/gnome-copied-files')
+URI_MAX_BYTES = 4 * 1024 * 1024
+TEXT_MAX_BYTES = 1024 * 1024
+
+
+def safe_display_text(raw: str) -> str:
+    """Convert any string (possibly containing surrogate escapes) to valid UTF-8 for GTK labels."""
+    return (raw or '').encode('utf-8', errors='replace').decode('utf-8')
+
+
+def detect_image_ext(data: bytes) -> str:
+    """Detect real image extension from magic bytes; return '' if invalid."""
+    if not data or len(data) < 6:
+        return ''
+    if data.startswith(b'\x89PNG\r\n\x1a\n'):
+        return '.png'
+    if data.startswith(b'\xff\xd8\xff'):
+        return '.jpg'
+    if len(data) >= 12 and data[:4] == b'RIFF' and data[8:12] == b'WEBP':
+        return '.webp'
+    if data.startswith((b'GIF87a', b'GIF89a')):
+        return '.gif'
+    if data.startswith(b'BM') and len(data) >= 14:
+        return '.bmp'
+    return ''
 
 
 def parse_uri_list(raw: str) -> list[str]:
@@ -31,20 +59,40 @@ def parse_uri_list(raw: str) -> list[str]:
                 parsed = urlparse(item)
                 if parsed.netloc not in ('', 'localhost'):
                     continue
-                decoded = unquote(parsed.path or '')
+                decoded = unquote(parsed.path, errors='surrogateescape')
             except ValueError:
                 continue
-            if decoded and '\x00' not in decoded:
+            if decoded.startswith('/') and '\x00' not in decoded:
                 paths.append(decoded)
         elif item.startswith('/') and os.path.exists(item):
             paths.append(item)
     return paths
 
 
+def decode_drop_bytes(mime_type: str, data: bytes) -> tuple[str, list[str] | bytes | str]:
+    if not data:
+        return 'empty', ''
+    mime = mime_type.partition(';')[0].strip().lower()
+    if mime.startswith('image/'):
+        return ('image', data) if detect_image_ext(data) else ('empty', '')
+    if mime in URI_MIMES and len(data) <= URI_MAX_BYTES:
+        paths = parse_uri_list(data.decode('utf-8', errors='replace'))
+        if paths:
+            return 'paths', paths
+    elif mime == 'text/plain' and len(data) <= TEXT_MAX_BYTES:
+        content = data.decode('utf-8', errors='replace').replace('\x00', '').strip()
+        paths = parse_uri_list(content)
+        if paths:
+            return 'paths', paths
+        if content:
+            return 'text', content
+    return 'empty', ''
+
+
 @dataclass
 class HubItem:
     id: str
-    kind: str  # 'file' | 'image' | 'text'
+    kind: str  # 'file' | 'image' | 'folder' | 'text'
     title: str
     path: str = ''
     text: str = ''
@@ -53,12 +101,56 @@ class HubItem:
     is_temp: bool = False
     selected: bool = False
     added_at: float = field(default_factory=time.time)
+    source_dir: str = ''
+
+    def __post_init__(self) -> None:
+        if self.is_dir and self.kind == 'file':
+            self.kind = 'folder'
+        if self.kind == 'folder':
+            self.is_dir = True
+
+
+def _existing_real_path(path: str) -> str:
+    if not isinstance(path, str) or not path or '\x00' in path:
+        return ''
+    try:
+        real_path = os.path.realpath(path)
+        return real_path if os.path.exists(real_path) else ''
+    except (OSError, ValueError):
+        return ''
+
+
+def build_drag_payloads(items: Sequence[HubItem]) -> dict:
+    item_ids: list[str] = []
+    file_paths: list[str] = []
+    file_kinds: list[str] = []
+    texts: list[str] = []
+    for item in items:
+        if item.kind == 'text' and item.text:
+            texts.append(item.text)
+        elif item.kind in PATH_KINDS and (path := _existing_real_path(item.path)):
+            file_paths.append(path)
+            file_kinds.append(item.kind)
+        else:
+            continue
+        item_ids.append(item.id)
+
+    uris = [Path(path).as_uri() for path in file_paths]
+    return {
+        'item_ids': item_ids,
+        'file_paths': file_paths,
+        'uris': uris,
+        'uri_list_bytes': ('\r\n'.join(uris) + '\r\n').encode('utf-8') if uris else b'',
+        'gnome_copied_bytes': ('copy\n' + '\n'.join(uris)).encode('utf-8') if uris else b'',
+        'text': '\n'.join(texts),
+        'thumb_path': file_paths[0] if file_kinds == ['image'] else '',
+    }
 
 
 def format_size(size_bytes: int, is_dir: bool = False, kind: str = 'file') -> str:
     if kind == 'text':
         return '文本片段'
-    if is_dir:
+    if is_dir or kind == 'folder':
         return '文件夹'
     if size_bytes < 1024:
         return f'{max(0, size_bytes)} B'
@@ -73,20 +165,110 @@ def compute_window_geometry(edge: str) -> tuple[int, int, tuple[int, int, int, i
     """Return (win_w, win_h, (hx, hy, hw, hh)) for the collapsed handle inside transparent window."""
     norm = edge if edge in VALID_EDGES else 'right'
     if norm == 'left':
-        return 316, 440, (0, 162, 18, 116)
+        return 364, 456, (0, 164, 30, 128)
     if norm == 'top':
-        return 440, 292, (158, 0, 124, 18)
-    return 316, 440, (298, 162, 18, 116)
+        return 460, 344, (148, 0, 164, 28)
+    return 364, 456, (334, 164, 30, 128)
 
 
 class HubStore:
-    """In-memory SuperHub staging store with isolated temp-file cleanup."""
+    """SuperHub staging store with session recovery and isolated temp-file cleanup."""
 
     def __init__(self, temp_dir: str | Path, max_items: int = 30):
         self.temp_dir = Path(temp_dir).resolve()
         self.max_items = max(1, int(max_items))
-        self.items: list[HubItem] = []
+        self._state_path = self.temp_dir / 'state.json'
         self._retired_temp_paths: list[str] = []
+        self.items = self.load_state()
+
+    def load_state(self) -> list[HubItem]:
+        try:
+            records = json.loads(self._state_path.read_text(encoding='utf-8'))
+        except (OSError, ValueError, RecursionError):
+            return []
+        if not isinstance(records, list):
+            return []
+
+        items = []
+        ids = set()
+        for record in records:
+            if not isinstance(record, dict):
+                continue
+            item_id = record.get('id')
+            kind = record.get('kind')
+            title = record.get('title')
+            if not isinstance(item_id, str) or not item_id or item_id in ids:
+                continue
+            if not isinstance(kind, str) or kind not in PATH_KINDS | {'text'}:
+                continue
+            if not isinstance(title, str):
+                continue
+            path = record.get('path', '')
+            source_dir = record.get('source_dir', '')
+            note = record.get('text', '')
+            if not all(isinstance(value, str) for value in (path, source_dir, note)):
+                continue
+            is_temp = False
+            is_dir = False
+            if kind == 'text':
+                if not note.strip():
+                    continue
+                path = source_dir = ''
+            else:
+                stored_path = path
+                if not os.path.isabs(stored_path) or not (path := _existing_real_path(stored_path)):
+                    continue
+                is_dir = os.path.isdir(path)
+                if is_dir:
+                    kind = 'folder'
+                is_temp = (
+                    kind == 'image'
+                    and record.get('is_temp') is True
+                    and stored_path == path
+                    and Path(path).parent == self.temp_dir
+                    and Path(path) != self._state_path
+                )
+                if 'source_dir' not in record and not is_temp:
+                    source_dir = os.path.basename(os.path.dirname(path))
+            size = record.get('size_bytes')
+            added_at = record.get('added_at')
+            title_safe = safe_display_text(title)
+            source_dir_safe = safe_display_text(source_dir)
+            if not title_safe:
+                continue
+            items.append(HubItem(
+                id=item_id,
+                kind=kind,
+                title=title_safe,
+                path=path,
+                text=safe_display_text(note) if kind == 'text' else '',
+                size_bytes=max(0, size) if type(size) is int else 0,
+                is_dir=is_dir,
+                is_temp=is_temp,
+                selected=record.get('selected') is True,
+                added_at=added_at if type(added_at) is int or (
+                    type(added_at) is float and math.isfinite(added_at)
+                ) else time.time(),
+                source_dir=source_dir_safe,
+            ))
+            ids.add(item_id)
+            if len(items) == self.max_items:
+                break
+        return items
+
+    def save_state(self) -> None:
+        stream = tempfile.NamedTemporaryFile(
+            mode='w', encoding='utf-8', dir=self._ensure_temp_dir(),
+            prefix='.state-', suffix='.tmp', delete=False,
+        )
+        pending = Path(stream.name)
+        try:
+            with stream:
+                os.fchmod(stream.fileno(), 0o600)
+                json.dump([asdict(item) for item in self.items], stream)
+            os.replace(pending, self._state_path)
+        finally:
+            pending.unlink(missing_ok=True)
 
     def _ensure_temp_dir(self) -> Path:
         self.temp_dir.mkdir(parents=True, exist_ok=True)
@@ -100,11 +282,10 @@ class HubStore:
         if not path_str:
             return
         try:
-            real_p = Path(path_str).resolve()
-            if real_p != self.temp_dir and self.temp_dir in real_p.parents:
-                if real_p.is_file() or real_p.is_symlink():
-                    real_p.unlink(missing_ok=True)
-        except OSError:
+            path = Path(path_str)
+            if path.parent == self.temp_dir and path != self._state_path:
+                path.unlink(missing_ok=True)
+        except (OSError, ValueError):
             pass
 
     def _unlink_if_temp(self, item: HubItem) -> None:
@@ -121,12 +302,8 @@ class HubStore:
         for raw in paths:
             if not raw:
                 continue
-            raw_s = str(raw)
-            try:
-                real_p = os.path.realpath(raw_s)
-            except OSError:
-                continue
-            if not os.path.exists(real_p):
+            real_p = _existing_real_path(str(raw))
+            if not real_p:
                 continue
             if any(it.path == real_p for it in self.items):
                 continue
@@ -138,40 +315,49 @@ class HubStore:
                 except OSError:
                     size_bytes = 0
             ext = os.path.splitext(real_p)[1].lower()
-            kind = 'image' if (not is_dir and ext in IMAGE_EXTS) else 'file'
+            kind = 'folder' if is_dir else ('image' if ext in IMAGE_EXTS else 'file')
             item = HubItem(
                 id=uuid.uuid4().hex[:12],
                 kind=kind,
-                title=os.path.basename(real_p) or real_p,
+                title=safe_display_text(os.path.basename(real_p) or real_p),
                 path=real_p,
                 size_bytes=size_bytes,
                 is_dir=is_dir,
                 is_temp=False,
+                source_dir=safe_display_text(os.path.basename(os.path.dirname(real_p))),
             )
             self.items.insert(0, item)
             added += 1
         self._trim_excess()
+        if added:
+            self.save_state()
         return added
 
-    def add_temp_image_bytes(self, png_bytes: bytes, prefix: str = 'drop-img') -> Optional[HubItem]:
-        if not png_bytes:
+    def add_temp_image_bytes(self, img_bytes: bytes, prefix: str = 'drop-img') -> Optional[HubItem]:
+        ext = detect_image_ext(img_bytes)
+        if not ext:
             return None
         safe_prefix = ''.join(ch for ch in prefix if ch.isalnum() or ch in ('-', '_')) or 'drop-img'
         tdir = self._ensure_temp_dir()
-        filename = f'{safe_prefix}-{int(time.time())}-{uuid.uuid4().hex[:6]}.png'
+        filename = f'{safe_prefix}-{int(time.time())}-{uuid.uuid4().hex[:6]}{ext}'
         out = tdir / filename
-        out.write_bytes(png_bytes)
+        fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            os.write(fd, img_bytes)
+        finally:
+            os.close(fd)
         item = HubItem(
             id=uuid.uuid4().hex[:12],
             kind='image',
             title=filename,
             path=str(out),
-            size_bytes=len(png_bytes),
+            size_bytes=len(img_bytes),
             is_dir=False,
             is_temp=True,
         )
         self.items.insert(0, item)
         self._trim_excess()
+        self.save_state()
         return item
 
     def add_text(self, raw_text: str) -> Optional[HubItem]:
@@ -191,12 +377,15 @@ class HubStore:
         )
         self.items.insert(0, item)
         self._trim_excess()
+        self.save_state()
         return item
 
     def set_selected(self, item_id: str, selected: bool) -> bool:
         for it in self.items:
             if it.id == item_id:
-                it.selected = bool(selected)
+                if it.selected != bool(selected):
+                    it.selected = bool(selected)
+                    self.save_state()
                 return True
         return False
 
@@ -204,12 +393,17 @@ class HubStore:
         for it in self.items:
             if it.id == item_id:
                 it.selected = not it.selected
+                self.save_state()
                 return it.selected
         return False
 
     def select_all(self, selected: bool) -> None:
+        selected = bool(selected)
+        if all(it.selected == selected for it in self.items):
+            return
         for it in self.items:
-            it.selected = bool(selected)
+            it.selected = selected
+        self.save_state()
 
     def selected_count(self) -> int:
         return sum(1 for it in self.items if it.selected)
@@ -241,6 +435,8 @@ class HubStore:
             else:
                 kept.append(it)
         self.items = kept
+        if removed:
+            self.save_state()
         return removed
 
     def clear(self) -> int:
@@ -251,11 +447,14 @@ class HubStore:
             self._unlink_path_if_temp(rp)
         self._retired_temp_paths = []
         self.items = []
+        if count or self._state_path.exists():
+            self.save_state()
         return count
 
     def cleanup(self) -> None:
         self.clear()
         try:
+            self._state_path.unlink(missing_ok=True)
             if self.temp_dir.exists() and not any(self.temp_dir.iterdir()):
                 self.temp_dir.rmdir()
         except OSError:
@@ -270,14 +469,12 @@ def _write_fd_to_zip(zf: zipfile.ZipFile, arcname: str, fd: int) -> bool:
     info.date_time = time.localtime(st.st_mtime)[:6]
     info.compress_type = zipfile.ZIP_DEFLATED
     info.external_attr = (stat.S_IMODE(st.st_mode) & 0o777) << 16
-    chunks = []
-    with os.fdopen(fd, 'rb', closefd=False) as fh:
+    with zf.open(info, 'w') as dst, os.fdopen(fd, 'rb', closefd=False) as fh:
         while True:
             buf = fh.read(64 * 1024)
             if not buf:
                 break
-            chunks.append(buf)
-    zf.writestr(info, b''.join(chunks))
+            dst.write(buf)
     return True
 
 
@@ -348,9 +545,9 @@ def safe_zip_items(items: Sequence[HubItem], out_dir: str | Path) -> Optional[st
                     txt_idx += 1
                     written += 1
                     continue
-                raw_path = item.path
-                if not raw_path or os.path.islink(raw_path):
+                if not item.path or '\x00' in item.path:
                     continue
+                raw_path = os.path.normpath(item.path)
                 fd = None
                 try:
                     fd = os.open(raw_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)

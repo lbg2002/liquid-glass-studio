@@ -5,9 +5,9 @@ import Meta from 'gi://Meta';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 const EDGE_SIZES = {
-    right: {width: 316, height: 440},
-    left: {width: 316, height: 440},
-    top: {width: 440, height: 292},
+    right: {width: 364, height: 456},
+    left: {width: 364, height: 456},
+    top: {width: 460, height: 344},
 };
 const MAX_RESTARTS = 4;
 
