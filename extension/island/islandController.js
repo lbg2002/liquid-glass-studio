@@ -477,6 +477,10 @@ export class IslandController {
             this._copyText(actionId.slice(5));
             return;
         }
+        if (act.id === 'privacy:active' && actionId === 'mute-mic') {
+            this._hardware.toggleMicMute();
+            return;
+        }
         const actionAppId = act.dbusAppId || act.appId;
         this._dbus.emitAction(actionAppId, actionId);
     }

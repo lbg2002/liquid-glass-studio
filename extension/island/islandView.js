@@ -501,8 +501,10 @@ export class IslandView {
         this._privacyDot.visible = want;
         if (!want)
             return;
-        const color = (micActive || screenShareActive) ? '#FF9F0A' : '#30D158';
-        this._privacyDot.set_style(`background-color: ${color};`);
+        const color = screenShareActive
+            ? '#FF453A'
+            : (micActive ? '#FF9F0A' : '#30D158');
+        this._privacyDot.set_style(`background-color: ${color}; box-shadow: 0 0 6px ${color};`);
     }
 
     _place(position, isClockRelocated) {

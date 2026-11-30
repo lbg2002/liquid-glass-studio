@@ -1,8 +1,10 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import Shell from 'gi://Shell';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {buildPrivacyActivity} from '../islandLogic.js';
 import {PROPERTIES, ProviderScope, callBus, gioAsync, property, putCard, removeCard,
     safely, watchObjects, watchProxy} from './providerScope.js';
 
@@ -563,35 +565,129 @@ export class HardwareProvider {
     }
 
     _startPrivacy(scope) {
-        const statusArea = Main.panel?.statusArea;
-        const settings = statusArea?.quickSettings;
-        if (!settings)
-            return;
-        const icons = name => (settings._indicators?.get_children?.() ?? [])
-            .flatMap(item => [item, ...(item.get_children?.() ?? [])]).filter(item => item.icon_name?.includes(name));
-        const mic = settings._volumeInput?._indicator ?? settings._microphone?._indicator ?? settings._microphone;
-        const camera = settings._camera?._indicator ?? settings._camera;
-        const screen = settings._remoteAccess?._indicator;
-        const cameraIcons = camera ? [camera] : icons('camera');
-        const micIcons = mic ? [mic] : icons('microphone');
-        const screenIcons = [statusArea.screenSharing, ...icons('screen-shared')].filter(Boolean);
-        if (!screenIcons.length && screen)
-            screenIcons.push(screen);
+        const bound = new WeakSet();
+        const cameraMonitor = typeof Shell.CameraMonitor === 'function'
+            ? safely(() => new Shell.CameraMonitor())
+            : null;
+        if (cameraMonitor) {
+            scope.connect(cameraMonitor, 'notify::cameras-in-use', () => sync());
+            scope.defer(() => safely(() => {
+                cameraMonitor.run_dispose?.();
+            }));
+        }
+
+        const findByIconName = pattern => {
+            const box = Main.panel?.statusArea?.quickSettings?._indicators;
+            const matched = [];
+            for (const item of box?.get_children?.() ?? []) {
+                const stack = [item, ...(item.get_children?.() ?? [])];
+                for (const node of stack) {
+                    if (typeof node.icon_name === 'string' && pattern.test(node.icon_name))
+                        matched.push(node);
+                }
+            }
+            return matched;
+        };
+
+        const collectTargets = () => {
+            const statusArea = Main.panel?.statusArea;
+            const settings = statusArea?.quickSettings;
+            const volInd = settings?._volumeInput?._indicator ?? null;
+            const legacyMic = settings?._microphone?._indicator ?? settings?._microphone ?? null;
+            const directCam = settings?._camera?._indicator ?? settings?._camera ?? null;
+            const directScreen = settings?._remoteAccess?._indicator ?? null;
+
+            const micActors = new Set([volInd, legacyMic, ...findByIconName(/microphone|audio-input/)].filter(Boolean));
+            const camActors = new Set([directCam, ...findByIconName(/camera/)].filter(Boolean));
+            const screenActors = new Set(
+                [statusArea?.screenSharing, directScreen, ...findByIconName(/screen-shared|media-record/)].filter(Boolean),
+            );
+            return {settings, volInd, micActors, camActors, screenActors};
+        };
+
+        const bindOnce = (obj, signal, handler) => {
+            if (!obj || bound.has(obj))
+                return false;
+            scope.connect(obj, signal, handler);
+            return true;
+        };
+
+        const bindAll = () => {
+            const {settings, micActors, camActors, screenActors} = collectTargets();
+            const indBox = settings?._indicators;
+            if (indBox && !bound.has(indBox)) {
+                bound.add(indBox);
+                scope.connect(indBox, 'child-added', () => {
+                    bindAll();
+                    sync();
+                });
+                scope.connect(indBox, 'child-removed', () => {
+                    bindAll();
+                    sync();
+                });
+            }
+            const inputSlider = settings?._volumeInput?._input;
+            if (inputSlider && !bound.has(inputSlider)) {
+                bound.add(inputSlider);
+                scope.connect(inputSlider, 'stream-updated', () => sync());
+            }
+            for (const actor of new Set([...micActors, ...camActors, ...screenActors])) {
+                if (bound.has(actor))
+                    continue;
+                bound.add(actor);
+                scope.connect(actor, 'notify::visible', () => sync());
+                scope.connect(actor, 'notify::style-class', () => sync());
+            }
+            if (Main.screenshotUI)
+                bindOnce(Main.screenshotUI, 'notify::screencast-in-progress', () => sync()) && bound.add(Main.screenshotUI);
+        };
+
         const sync = () => {
-            const state = {micActive: micIcons.some(item => item.visible &&
-                (!settings._volumeInput || item.has_style_class_name?.('privacy-indicator'))),
-            cameraActive: cameraIcons.some(item => item.visible),
-            screenShareActive: screenIcons.some(item => item.visible)};
+            const {settings, volInd, micActors, camActors, screenActors} = collectTargets();
+            let micActive = false;
+            for (const actor of micActors) {
+                if (!actor?.visible)
+                    continue;
+                if (actor === volInd) {
+                    const isMuted = settings?._volumeInput?._input?.stream?.is_muted;
+                    if (actor.has_style_class_name?.('privacy-indicator') || isMuted === false) {
+                        micActive = true;
+                        break;
+                    }
+                } else {
+                    micActive = true;
+                    break;
+                }
+            }
+            const cameraActive = [...camActors].some(item => item.visible) ||
+                Boolean(cameraMonitor?.cameras_in_use);
+            const screenShareActive = [...screenActors].some(item => item.visible) ||
+                Boolean(Main.screenshotUI?.screencast_in_progress);
+
+            const state = {micActive, cameraActive, screenShareActive};
             if (scope.state && Object.keys(state).every(key => state[key] === scope.state[key]))
                 return;
             scope.state = state;
             this._onPrivacyChanged?.({...state});
-            if (scope.active)
-                this._changed();
+
+            const card = buildPrivacyActivity(state);
+            if (card)
+                putCard(scope, card, 0, () => this._changed());
+            else
+                removeCard(scope, 'privacy:active', () => this._changed());
         };
-        for (const item of new Set([...micIcons, ...cameraIcons, ...screenIcons]))
-            scope.connect(item, 'notify::visible', sync);
-        scope.connect(mic, 'notify::style-class', sync);
+
+        if (Main.layoutManager) {
+            scope.connect(Main.layoutManager, 'startup-complete', () => {
+                bindAll();
+                sync();
+            });
+        }
+        scope.timer('privacy-late-bind', 1500, () => {
+            bindAll();
+            sync();
+        });
+        bindAll();
         sync();
     }
 

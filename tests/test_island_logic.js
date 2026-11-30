@@ -1,4 +1,5 @@
 import {
+    buildPrivacyActivity,
     buildWeatherUrl,
     classifyNotificationApp,
     computePillGlowCss,
@@ -258,5 +259,38 @@ assert(buildWeatherUrl('Tokyo') === 'https://wttr.in/Tokyo?format=j1&lang=zh', '
 assert(buildWeatherUrl('上海') === `https://wttr.in/${encodeURIComponent('上海')}?format=j1&lang=zh`, 'Chinese city URL encoded');
 assert(buildWeatherUrl('New York,US') === 'https://wttr.in/New%20York%2CUS?format=j1&lang=zh', 'City with space and country code');
 assert(buildWeatherUrl('35.68,139.77') === 'https://wttr.in/35.68%2C139.77?format=j1&lang=zh', 'Lat/lon coordinates');
+
+// Privacy indicator activity generation and ranking
+assert(buildPrivacyActivity({micActive: false, cameraActive: false, screenShareActive: false}) === null, 'idle privacy returns null');
+const micPriv = buildPrivacyActivity({micActive: true, cameraActive: false, screenShareActive: false});
+assert(
+    micPriv && micPriv.id === 'privacy:active' && micPriv.accentHex === '#FF9F0A' &&
+    micPriv.iconName === 'audio-input-microphone-symbolic' && micPriv.actions?.[0]?.id === 'mute-mic',
+    'mic privacy activity includes orange accent and mute action',
+);
+const camPriv = buildPrivacyActivity({micActive: false, cameraActive: true, screenShareActive: false});
+assert(
+    camPriv && camPriv.accentHex === '#30D158' && camPriv.iconName === 'camera-web-symbolic' &&
+    camPriv.actions.length === 0,
+    'camera privacy activity uses green accent and no mute action',
+);
+const screenPriv = buildPrivacyActivity({micActive: false, cameraActive: false, screenShareActive: true});
+assert(
+    screenPriv && screenPriv.accentHex === '#FF453A' && screenPriv.iconName === 'media-record-symbolic',
+    'screen share privacy activity uses red accent',
+);
+const comboPriv = buildPrivacyActivity({micActive: true, cameraActive: true, screenShareActive: false});
+assert(
+    comboPriv && comboPriv.title.includes('摄像头') && comboPriv.title.includes('麦克风') &&
+    comboPriv.actions?.[0]?.id === 'mute-mic',
+    'combined mic + camera lists both permissions and retains mute action',
+);
+const mergedIdlePriv = mergeActivities([], [], [], [micPriv]);
+assert(selectPrimaryActivity(mergedIdlePriv, null).current.id === 'privacy:active', 'privacy surfaces when idle');
+const mergedMediaPriv = mergeActivities(mpris, [], [], [micPriv]);
+assert(
+    selectPrimaryActivity(mergedMediaPriv, null).current.id === 'mpris:org.mpris.MediaPlayer2.sodam',
+    'playing media stays primary above privacy activity',
+);
 
 print('ISLAND_LOGIC_OK');

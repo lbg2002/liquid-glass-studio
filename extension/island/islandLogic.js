@@ -590,3 +590,38 @@ export function buildWeatherUrl(city = '') {
         return 'https://wttr.in/?format=j1&lang=zh';
     return `https://wttr.in/${encodeURIComponent(clean)}?format=j1&lang=zh`;
 }
+
+export function buildPrivacyActivity(state = {}) {
+    const micActive = Boolean(state?.micActive);
+    const cameraActive = Boolean(state?.cameraActive);
+    const screenShareActive = Boolean(state?.screenShareActive);
+    if (!micActive && !cameraActive && !screenShareActive)
+        return null;
+
+    const labels = [];
+    if (screenShareActive)
+        labels.push('屏幕共享');
+    if (cameraActive)
+        labels.push('摄像头');
+    if (micActive)
+        labels.push('麦克风');
+
+    return {
+        id: 'privacy:active',
+        kind: 'status',
+        sourceLabel: '隐私保护',
+        title: `${labels.join(' · ')}使用中`,
+        subtitle: micActive ? '敏感权限正在占用 · 展开可快捷静音' : '敏感权限正在被应用占用',
+        iconName: screenShareActive
+            ? 'media-record-symbolic'
+            : (cameraActive ? 'camera-web-symbolic' : 'audio-input-microphone-symbolic'),
+        accentHex: screenShareActive ? '#FF453A' : (micActive ? '#FF9F0A' : '#30D158'),
+        actions: micActive ? [{id: 'mute-mic', label: '静音麦克风'}] : [],
+        priority: 55,
+        playing: false,
+        canControl: false,
+        canSeek: false,
+        canDismiss: false,
+        updatedAtMs: Date.now(),
+    };
+}
