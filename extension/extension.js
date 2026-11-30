@@ -260,6 +260,9 @@ export default class LiquidGlassStudioExtension extends Extension {
             islandEnableQuickTools: s.get_boolean('island-enable-quick-tools'),
             islandEnableCalendar: s.get_boolean('island-enable-calendar'),
             islandEnableWeather: s.get_boolean('island-enable-weather'),
+            islandWeatherCity: s.settings_schema?.has_key?.('island-weather-city')
+                ? s.get_string('island-weather-city')
+                : '',
             islandPillWheelAction: s.get_string('island-pill-wheel-action'),
             panelDoubleClickAction: s.get_string('panel-double-click-action'),
             topBarSmartAdaptive: s.get_boolean('top-bar-smart-adaptive'),

@@ -132,6 +132,40 @@ export default class LiquidShellPreferences extends ExtensionPreferences {
         });
         quickGroup.add(cardStyleRow);
 
+        const weatherRow = new Adw.SwitchRow({
+            title: '灵动岛按需天气与降雨预警',
+            subtitle: '开启后可在灵动岛工具条查看当前温度与天气状态',
+        });
+        settings.bind('island-enable-weather', weatherRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        quickGroup.add(weatherRow);
+
+        if (settings.settings_schema?.has_key?.('island-weather-city')) {
+            const cityRow = new Adw.ActionRow({
+                title: '天气城市（支持全球城市）',
+                subtitle: '支持中英文城市名或经纬度（如 Tokyo、London、北京、35.68,139.77），留空为自动定位',
+            });
+            const cityBox = new Gtk.Box({
+                orientation: Gtk.Orientation.HORIZONTAL,
+                spacing: 6,
+                valign: Gtk.Align.CENTER,
+            });
+            const cityEntry = new Gtk.Entry({
+                placeholder_text: '留空自动定位，或输入城市名',
+                width_chars: 18,
+                text: settings.get_string('island-weather-city') || '',
+            });
+            const applyCity = () => {
+                settings.set_string('island-weather-city', (cityEntry.get_text() || '').trim());
+            };
+            cityEntry.connect('activate', applyCity);
+            const cityBtn = new Gtk.Button({label: '应用'});
+            cityBtn.connect('clicked', applyCity);
+            cityBox.append(cityEntry);
+            cityBox.append(cityBtn);
+            cityRow.add_suffix(cityBox);
+            quickGroup.add(cityRow);
+        }
+
         page.add(quickGroup);
         window.add(page);
     }

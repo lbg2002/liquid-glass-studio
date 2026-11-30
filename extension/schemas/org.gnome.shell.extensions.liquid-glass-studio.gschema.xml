@@ -416,6 +416,10 @@
     <key type="b" name="island-enable-quick-tools"><default>true</default></key>
     <key type="b" name="island-enable-calendar"><default>false</default></key>
     <key type="b" name="island-enable-weather"><default>false</default></key>
+    <key type="s" name="island-weather-city">
+      <default>''</default>
+      <summary>Global city name or lat,lon coordinates for Dynamic Island weather (empty = auto IP location)</summary>
+    </key>
     <key type="s" name="island-pill-wheel-action"><default>'volume'</default></key>
     <key type="s" name="panel-double-click-action"><default>'none'</default></key>
     <key type="b" name="top-bar-smart-adaptive"><default>true</default></key>

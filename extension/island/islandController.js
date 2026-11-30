@@ -94,7 +94,10 @@ export class IslandController {
             },
         });
         this._workflow = new WorkflowProvider({
-            onChanged: () => this._recompute(true),
+            onChanged: () => {
+                this._recompute(true);
+                this._view?.refreshToolPanel?.();
+            },
             onToastActivity: act => this._onProviderToast(act),
             onScreenshotCaptured: () => {},
         });
@@ -147,6 +150,7 @@ export class IslandController {
                 setPowerProfile: p => this._hardware.setPowerProfile(p),
                 setChargeLimit80: en => this._hardware.setChargeLimit80(en),
                 readSysmon: () => this._workflow.readSysmonSnapshot(),
+                refreshWeather: () => this._workflow.refreshWeather(),
                 getRecentDismissed: () => this._notifications.getRecentDismissed(),
                 restoreDismissed: id => this._notifications.restoreDismissed(id),
                 openPath: p => this._openPath(p),
@@ -302,6 +306,7 @@ export class IslandController {
             gsconnect: config.islandEnableGsconnect !== false,
             calendar: Boolean(config.islandEnableCalendar),
             weather: Boolean(config.islandEnableWeather),
+            weatherCity: config.islandWeatherCity || '',
             sysmon: Boolean(config.islandEnableSysmon),
         });
 

@@ -126,6 +126,7 @@ try:
         'island-enable-quick-tools': False,
         'island-enable-calendar': True,
         'island-enable-weather': True,
+        'island-weather-city': 'Tokyo',
         'island-pill-wheel-action': 'track',
         'panel-double-click-action': 'lock',
         'top-bar-smart-adaptive': False,
@@ -173,6 +174,7 @@ finally:
     assert reset['idle-dock-backdrop'] == 'smart-live'
     assert reset['island-enabled'] is True
     assert reset['island-card-style'] == 'liquid-glass'
+    assert reset['island-weather-city'] == ''
     assert reset['island-clock-mode'] == 'auto'
     assert reset['island-position'] == 'center'
     assert reset['island-compact-max-width'] == 280

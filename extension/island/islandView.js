@@ -67,6 +67,8 @@ export class IslandView {
         this._toastLeaveDeadlineMs = 0;
         this._toastHardDeadlineMs = 0;
         this._osdTimerId = 0;
+        this._osdRepositionIdleId = 0;
+        this._osdActive = false;
         this._osdGlassLayer = null;
         this._osdGlassEffect = null;
         this._marqueeTimerId = 0;
@@ -376,7 +378,7 @@ export class IslandView {
 
         Main.layoutManager.addTopChrome(this._overlay, {
             affectsStruts: false,
-            trackFullscreen: true,
+            trackFullscreen: false,
         });
     }
 
@@ -387,6 +389,7 @@ export class IslandView {
             y_align: Clutter.ActorAlign.CENTER,
             reactive: false,
             visible: false,
+            opacity: 0,
         });
         this._osdGlassLayer = new St.Widget({
             style_class: 'ls-island-card-glass',
@@ -428,6 +431,7 @@ export class IslandView {
         this._osdTrack = new St.Widget({
             style_class: 'ls-island-osd-bar-bg',
             x_expand: true,
+            visible: false,
         });
         this._osdFill = new St.Widget({
             style_class: 'ls-island-osd-bar-fg',
@@ -443,8 +447,40 @@ export class IslandView {
 
         Main.layoutManager.addTopChrome(this._osdOverlay, {
             affectsStruts: false,
-            trackFullscreen: true,
+            trackFullscreen: false,
         });
+    }
+
+    _positionOsd() {
+        if (!this._osdOverlay)
+            return;
+        const monitor = Main.layoutManager.primaryMonitor ?? Main.layoutManager.currentMonitor;
+        if (!monitor)
+            return;
+        const panelH = Math.max(28, Math.round(Main.panel?.height || 32));
+        const natW = this._osdOverlay.get_width() > 40 ? this._osdOverlay.get_width() : 320;
+        this._osdOverlay.set_position(
+            Math.round(monitor.x + (monitor.width - natW) / 2),
+            monitor.y + panelH + 6,
+        );
+    }
+
+    _hideOsdImmediate() {
+        if (this._osdTimerId) {
+            GLib.source_remove(this._osdTimerId);
+            this._osdTimerId = 0;
+        }
+        if (this._osdRepositionIdleId) {
+            GLib.source_remove(this._osdRepositionIdleId);
+            this._osdRepositionIdleId = 0;
+        }
+        this._osdActive = false;
+        if (this._osdOverlay) {
+            this._osdOverlay.remove_all_transitions();
+            this._osdOverlay.opacity = 0;
+            this._osdOverlay.visible = false;
+        }
+        this._syncOsdGlass(false);
     }
 
     setPrivacyState(state) {
@@ -1874,20 +1910,20 @@ export class IslandView {
             this._osdVal.clutter_text.set_text('');
         }
 
-        const monitor = Main.layoutManager.primaryMonitor ?? Main.layoutManager.currentMonitor;
-        if (monitor) {
-            const panelH = Math.max(28, Math.round(Main.panel?.height || 32));
-            const w = this._osdOverlay.get_width() > 40 ? this._osdOverlay.get_width() : 280;
-            this._osdOverlay.set_position(
-                Math.round(monitor.x + (monitor.width - w) / 2),
-                monitor.y + panelH + 6,
-            );
-        }
-
+        this._osdActive = true;
+        this._positionOsd();
         this._syncOsdGlass(true);
         this._osdOverlay.remove_all_transitions();
         this._osdOverlay.visible = true;
         this._osdOverlay.opacity = 255;
+        if (this._osdRepositionIdleId)
+            GLib.source_remove(this._osdRepositionIdleId);
+        this._osdRepositionIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            this._osdRepositionIdleId = 0;
+            if (this._osdActive && this._osdOverlay?.visible)
+                this._positionOsd();
+            return GLib.SOURCE_REMOVE;
+        });
         if (this._osdTimerId)
             GLib.source_remove(this._osdTimerId);
         this._osdTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, OSD_HIDE_MS, () => {
@@ -1900,6 +1936,7 @@ export class IslandView {
                 mode: Clutter.AnimationMode.EASE_OUT_QUAD,
                 onComplete: () => {
                     if (this._osdTimerId === 0 && this._osdOverlay) {
+                        this._osdActive = false;
                         this._osdOverlay.visible = false;
                         this._syncOsdGlass(false);
                     }
@@ -1932,14 +1969,7 @@ export class IslandView {
         if (this._mode === 'expanded' && this._overlay?.visible && this._overlay.opacity > 0)
             return;
 
-        if (this._osdTimerId) {
-            GLib.source_remove(this._osdTimerId);
-            this._osdTimerId = 0;
-        }
-        if (this._osdOverlay) {
-            this._osdOverlay.visible = false;
-            this._syncOsdGlass(false);
-        }
+        this._hideOsdImmediate();
 
         const fromToast = this._mode === 'toast' && this._overlay?.visible;
         this._mode = 'expanded';
@@ -2220,8 +2250,12 @@ export class IslandView {
             ? activities
             : (activity ? [activity] : []);
         this._unreadNotifCount = unreadNotifCount || 0;
-        if (this._osdOverlay?.visible)
+        if (this._osdActive && this._osdOverlay?.visible &&
+            this._config.islandEnabled && this._config.islandEnableOsd !== false) {
             this._syncOsdGlass(true);
+        } else if (this._osdOverlay?.visible) {
+            this._hideOsdImmediate();
+        }
 
         if (this._draggingCard) {
             const match = this._activities.find(a => a.id === this._draggingCard.id);
@@ -2280,11 +2314,7 @@ export class IslandView {
         this._destroyed = true;
         this._stopPillMarquee();
         this.collapse(true);
-        if (this._osdTimerId) {
-            GLib.source_remove(this._osdTimerId);
-            this._osdTimerId = 0;
-        }
-        this._syncOsdGlass(false);
+        this._hideOsdImmediate();
         if (this._osdOverlay) {
             Main.layoutManager.removeChrome(this._osdOverlay);
             this._osdOverlay.destroy();

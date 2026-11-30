@@ -59,6 +59,47 @@ PRESET_NOVICE_HINTS = {
     'ultra-eco': '完全关闭 GPU 玻璃渲染，仅保留轻盈半透明描边，最省电',
 }
 
+GLOBAL_WEATHER_CITIES = [
+    ('', '自动定位（按当前网络 IP）'),
+    ('Beijing', '北京 · Beijing'),
+    ('Shanghai', '上海 · Shanghai'),
+    ('Guangzhou', '广州 · Guangzhou'),
+    ('Shenzhen', '深圳 · Shenzhen'),
+    ('Hangzhou', '杭州 · Hangzhou'),
+    ('Chengdu', '成都 · Chengdu'),
+    ('Wuhan', '武汉 · Wuhan'),
+    ('Nanjing', '南京 · Nanjing'),
+    ("Xi'an", "西安 · Xi'an"),
+    ('Chongqing', '重庆 · Chongqing'),
+    ('Hong Kong', '香港 · Hong Kong'),
+    ('Taipei', '台北 · Taipei'),
+    ('Tokyo', '东京 · Tokyo'),
+    ('Osaka', '大阪 · Osaka'),
+    ('Seoul', '首尔 · Seoul'),
+    ('Singapore', '新加坡 · Singapore'),
+    ('Bangkok', '曼谷 · Bangkok'),
+    ('London', '伦敦 · London'),
+    ('Paris', '巴黎 · Paris'),
+    ('Berlin', '柏林 · Berlin'),
+    ('Zurich', '苏黎世 · Zurich'),
+    ('Amsterdam', '阿姆斯特丹 · Amsterdam'),
+    ('Madrid', '马德里 · Madrid'),
+    ('Rome', '罗马 · Rome'),
+    ('Moscow', '莫斯科 · Moscow'),
+    ('Dubai', '迪拜 · Dubai'),
+    ('New York', '纽约 · New York'),
+    ('San Francisco', '旧金山 · San Francisco'),
+    ('Los Angeles', '洛杉矶 · Los Angeles'),
+    ('Seattle', '西雅图 · Seattle'),
+    ('Chicago', '芝加哥 · Chicago'),
+    ('Toronto', '多伦多 · Toronto'),
+    ('Vancouver', '温哥华 · Vancouver'),
+    ('Sydney', '悉尼 · Sydney'),
+    ('Melbourne', '墨尔本 · Melbourne'),
+    ('Auckland', '奥克兰 · Auckland'),
+    ('__custom__', '自定义全球任意城市 / 经纬度…'),
+]
+
 
 def format_slider_value(val: float, is_int: bool, digits: int, as_percent: bool, unit: str) -> str:
     if as_percent:
@@ -739,7 +780,33 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         self._add_switch_row(g_wf, 'island-enable-lan-share', '中转站临时局域网快传（按需启动 HTTP）', '点击“快传”才启动单次本地文件下载链接，传完或超时自动关闭（无常驻服务）')
         self._add_switch_row(g_wf, 'island-enable-quick-tools', '展开底部微工具条（番茄钟 / 计算换算 / 便签 / 取色 / 防息屏 / 护眼）', '集成全能安全表达式计算器、单位换算、屏幕取色、轻量 Markdown 便签与防锁屏')
         self._add_switch_row(g_wf, 'island-enable-calendar', '系统日历会议倒计时提醒', '自动读取 GNOME 日历下场日程，会前 5 分钟通过单次定时器在胶囊浮现倒计时')
-        self._add_switch_row(g_wf, 'island-enable-weather', '按需天气与降雨预警（低频触发）', '仅切网或每 2 小时极低频异步拉取一次，仅在降雨/降温预警时轻弹卡')
+        self._add_switch_row(g_wf, 'island-enable-weather', '按需天气与降雨预警（低频触发）', '仅切网或每 2 小时极低频异步拉取一次，展开微工具可看实时温度，降雨/降温预警轻弹卡')
+
+        weather_model = Gtk.StringList.new([label for _, label in GLOBAL_WEATHER_CITIES])
+        self._weather_city_combo = Adw.ComboRow(
+            title='天气城市（支持全球城市）',
+            subtitle='选择常用全球城市，或选“自定义”后在下方输入任意中/英文城市名或经纬度',
+            model=weather_model,
+        )
+        self._weather_city_combo.connect('notify::selected', self._on_weather_city_combo_changed)
+        g_wf.add(self._weather_city_combo)
+
+        weather_custom_row = Adw.ActionRow(
+            title='自定义全球城市 / 坐标',
+            subtitle='支持中英文城市名或经纬度，如：京都、Kyoto、Boston,US、35.68,139.77（留空即自动定位）',
+        )
+        weather_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, valign=Gtk.Align.CENTER)
+        self._weather_city_entry = Gtk.Entry(
+            placeholder_text='留空自动定位，或输入城市名',
+            width_chars=22,
+        )
+        self._weather_city_entry.connect('activate', self._on_save_weather_city)
+        weather_apply_btn = Gtk.Button(label='应用')
+        weather_apply_btn.connect('clicked', self._on_save_weather_city)
+        weather_box.append(self._weather_city_entry)
+        weather_box.append(weather_apply_btn)
+        weather_custom_row.add_suffix(weather_box)
+        g_wf.add(weather_custom_row)
         box.append(g_wf)
 
         g_dev = Adw.PreferencesGroup(
@@ -1323,6 +1390,17 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
                     self._keywords_entry.set_text(kw_text)
             if hasattr(self, '_g_island_apps'):
                 self._g_island_apps.set_sensitive(island_on)
+            if hasattr(self, '_weather_city_combo') and hasattr(self, '_weather_city_entry'):
+                cur_city = cfg.get('island-weather-city', '')
+                if not self._weather_city_entry.has_focus() and self._weather_city_entry.get_text() != cur_city:
+                    self._weather_city_entry.set_text(cur_city)
+                preset_vals = [v for v, _ in GLOBAL_WEATHER_CITIES]
+                if cur_city in preset_vals and cur_city != '__custom__':
+                    target_idx = preset_vals.index(cur_city)
+                else:
+                    target_idx = len(GLOBAL_WEATHER_CITIES) - 1
+                if self._weather_city_combo.get_selected() != target_idx:
+                    self._weather_city_combo.set_selected(target_idx)
         finally:
             self._syncing_ui = False
 
@@ -1464,6 +1542,29 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         parts = [p.strip() for p in raw.replace('，', ',').split(',') if p.strip()]
         self.bridge.set_value('island-notif-keywords', parts, mark_custom=False)
         self._show_toast(f'已更新 {len(parts)} 个强提醒破冰关键词')
+
+    def _on_weather_city_combo_changed(self, row, _pspec):
+        if getattr(self, '_syncing_ui', False):
+            return
+        idx = row.get_selected()
+        if idx < 0 or idx >= len(GLOBAL_WEATHER_CITIES):
+            return
+        val, label = GLOBAL_WEATHER_CITIES[idx]
+        if val == '__custom__':
+            self._weather_city_entry.grab_focus()
+            return
+        self._syncing_ui = True
+        try:
+            self._weather_city_entry.set_text(val)
+        finally:
+            self._syncing_ui = False
+        self.bridge.set_value('island-weather-city', val, mark_custom=False)
+        self._show_toast('已切换天气位置：自动定位' if not val else f'已设置天气城市：{label}')
+
+    def _on_save_weather_city(self, _widget):
+        city = self._weather_city_entry.get_text().strip()
+        self.bridge.set_value('island-weather-city', city, mark_custom=False)
+        self._show_toast('已设置天气位置：自动定位' if not city else f'已设置天气城市：{city}')
 
     def _on_shell_hook_toggled(self, row, _pspec):
         if getattr(self, '_syncing_ui', False):

@@ -3,6 +3,7 @@ import GLib from 'gi://GLib';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {buildWeatherUrl, sanitizeWeatherCity} from '../islandLogic.js';
 import {PROPERTIES, ProviderScope, callBus, gioAsync, property, putCard, removeCard,
     safely, watchObjects} from './providerScope.js';
 
@@ -46,9 +47,14 @@ export class WorkflowProvider {
         this._onToastActivity = onToastActivity;
         this._onScreenshotCaptured = onScreenshotCaptured;
         this._features = new Map();
+        this._weatherCity = '';
     }
 
     configure(options = {}) {
+        const nextCity = sanitizeWeatherCity(options.weatherCity);
+        const cityChanged = nextCity !== this._weatherCity;
+        this._weatherCity = nextCity;
+
         const starters = {
             downloads: scope => this._watchFiles(scope, false),
             screenshots: scope => this._watchFiles(scope, true),
@@ -71,6 +77,8 @@ export class WorkflowProvider {
                 }
             }
         }
+        if (options.weather && cityChanged && this._features.has('weather'))
+            this._features.get('weather')?.refetch?.();
     }
 
     _stop(name) {
@@ -393,6 +401,24 @@ export class WorkflowProvider {
         scope.defer(() => Gio.bus_unwatch_name(watch));
     }
 
+    _weatherIconFor(description, code, precipitation) {
+        const desc = String(description || '');
+        const c = Number(code) || 0;
+        if (/thunder|storm|雷/i.test(desc) || [200, 386, 389, 392, 395].includes(c))
+            return 'weather-storm-symbolic';
+        if (/snow|sleet|blizzard|雪/i.test(desc) || (c >= 323 && c <= 338) || (c >= 368 && c <= 377))
+            return 'weather-snow-symbolic';
+        if (precipitation || /rain|drizzle|shower|雨/i.test(desc))
+            return 'weather-showers-symbolic';
+        if (/fog|mist|haze|雾|霾/i.test(desc) || [143, 248, 260].includes(c))
+            return 'weather-fog-symbolic';
+        if (/overcast|阴/i.test(desc) || c === 122)
+            return 'weather-overcast-symbolic';
+        if (/cloud|partly|多云/i.test(desc) || [116, 119].includes(c))
+            return 'weather-few-clouds-symbolic';
+        return 'weather-clear-symbolic';
+    }
+
     _startWeather(scope) {
         const monitor = Gio.NetworkMonitor.get_default();
         let online = monitor.get_network_available();
@@ -406,34 +432,71 @@ export class WorkflowProvider {
             if (!scope.active || process || !online)
                 return;
             lastAttempt = GLib.get_monotonic_time();
+            const url = buildWeatherUrl(this._weatherCity);
+            const activeProcess = Gio.Subprocess.new(
+                ['curl', '-fsSL', '--max-time', '8', '--', url],
+                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE,
+            );
+            process = activeProcess;
             try {
-                process = Gio.Subprocess.new(['curl', '-fsS', '--max-time', '4', 'https://wttr.in/?format=j1'],
-                    Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
-                const [, stdout] = await gioAsync(process, 'communicate_utf8_async', 'communicate_utf8_finish',
+                const [, stdout] = await gioAsync(activeProcess, 'communicate_utf8_async', 'communicate_utf8_finish',
                     null, scope.cancellable);
-                if (!scope.active || !process.get_successful())
+                if (!scope.active || !activeProcess.get_successful())
                     return;
                 const data = JSON.parse(stdout);
                 const current = data.current_condition?.[0];
                 if (!current)
                     return;
-                const description = current.weatherDesc?.[0]?.value ?? '';
-                const precipitation = Number(current.precipMM) > 0 || /rain|drizzle|snow|sleet/i.test(description);
+                const enDesc = current.weatherDesc?.[0]?.value ?? '';
+                const zhDesc = current.lang_zh?.[0]?.value ?? '';
+                const description = zhDesc || enDesc;
+                const precipitation = Number(current.precipMM) > 0 || /rain|drizzle|snow|sleet/i.test(enDesc);
                 const alert = Array.isArray(data.weatherAlert) && data.weatherAlert.length > 0;
-                scope.summary = {temperatureC: Number(current.temp_C), description, precipitation, alert};
+                const detectedCity = data.nearest_area?.[0]?.areaName?.[0]?.value ?? '';
+                const city = this._weatherCity || detectedCity || '自动定位';
+                const iconName = this._weatherIconFor(`${enDesc} ${description}`, current.weatherCode, precipitation);
+                const today = data.weather?.[0];
+                scope.summary = {
+                    city,
+                    queryCity: this._weatherCity,
+                    temperatureC: Number(current.temp_C),
+                    feelsLikeC: Number(current.FeelsLikeC),
+                    humidity: Number(current.humidity),
+                    minTempC: today?.mintempC !== undefined ? Number(today.mintempC) : null,
+                    maxTempC: today?.maxtempC !== undefined ? Number(today.maxtempC) : null,
+                    description,
+                    iconName,
+                    precipitation,
+                    alert,
+                    updatedAtMs: Date.now(),
+                };
                 if (precipitation || alert) {
                     this._card(scope, {id: 'weather:alert', kind: 'alert', sourceLabel: '天气',
-                        title: alert ? '天气预警' : '当前有降水', subtitle: `${current.temp_C} °C · ${description}`,
-                        iconName: 'weather-showers-symbolic'}, 12_000);
+                        title: alert ? '天气预警' : '当前有降水',
+                        subtitle: `${city} · ${current.temp_C}°C · ${description}`,
+                        iconName}, 12_000);
                 } else {
                     this._removeCard(scope, 'weather:alert');
-                    this._changed();
                 }
+                this._changed();
             } catch {
                 return;
             } finally {
+                if (process === activeProcess)
+                    process = null;
+            }
+        };
+        scope.refetch = () => {
+            if (process) {
+                try {
+                    process.force_exit();
+                } catch {
+                    // ignore
+                }
                 process = null;
             }
+            lastAttempt = null;
+            fetch();
         };
         scope.connect(monitor, 'network-changed', (_monitor, available) => {
             const restored = available && !online;
@@ -447,6 +510,10 @@ export class WorkflowProvider {
             if (lastAttempt === null || (GLib.get_monotonic_time() - lastAttempt) / 1000 >= WEATHER_INTERVAL)
                 fetch();
         }, true);
+    }
+
+    refreshWeather() {
+        this._features.get('weather')?.refetch?.();
     }
 
     getWeatherSummary() {

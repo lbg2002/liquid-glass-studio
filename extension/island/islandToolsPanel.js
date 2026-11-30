@@ -16,6 +16,7 @@ const TOOL_SPECS = [
     {id: 'caffeine', icon: 'display-brightness-symbolic', tip: '防息屏', check: c => c.islandEnableQuickTools !== false, instant: 'toggleCaffeine'},
     {id: 'nightlight', icon: 'night-light-symbolic', tip: '夜间护眼色温', check: c => c.islandEnableQuickTools !== false, instant: 'toggleNightLight'},
     {id: 'mixer', icon: 'audio-speakers-symbolic', tip: '混音与电源', check: c => c.islandEnableAudioMixer !== false || c.islandEnablePowerEvents !== false},
+    {id: 'weather', icon: 'weather-few-clouds-symbolic', tip: '实时天气', check: c => Boolean(c.islandEnableWeather)},
     {id: 'sysmon', icon: 'utilities-system-monitor-symbolic', tip: '按需性能监控', check: c => Boolean(c.islandEnableSysmon)},
     {id: 'history', icon: 'document-open-recent-symbolic', tip: '最近已关闭通知', check: c => c.islandNotifHistory !== false},
 ];
@@ -191,6 +192,8 @@ export class IslandToolsPanel {
             this._renderScratch();
         else if (this._activeTool === 'mixer')
             this._renderMixerAndPower();
+        else if (this._activeTool === 'weather')
+            this._renderWeather();
         else if (this._activeTool === 'sysmon')
             this._renderSysmon();
         else if (this._activeTool === 'history')
@@ -460,6 +463,41 @@ export class IslandToolsPanel {
             update();
             return GLib.SOURCE_CONTINUE;
         });
+    }
+
+    _renderWeather() {
+        const w = this._handlers.getToolState?.()?.weather;
+        const cityLabel = w?.city || this._config?.islandWeatherCity || '自动定位';
+        this._addHeader('实时天气', new St.Label({text: cityLabel, style_class: 'ls-island-tool-sub'}));
+
+        if (!w) {
+            this._panel.add_child(new St.Label({
+                text: '正在获取天气数据…（需联网，可在设置中选择全球城市）',
+                style_class: 'ls-island-tool-sub',
+            }));
+        } else {
+            const topRow = new St.BoxLayout({style_class: 'ls-island-tool-row', y_align: Clutter.ActorAlign.CENTER});
+            topRow.add_child(new St.Icon({icon_name: w.iconName || 'weather-few-clouds-symbolic', icon_size: 18}));
+            const mainText = `${Number.isFinite(w.temperatureC) ? `${w.temperatureC}°C` : '--'}${w.description ? ` · ${w.description}` : ''}`;
+            topRow.add_child(new St.Label({text: mainText, style_class: 'ls-island-tool-title', x_expand: true}));
+            this._panel.add_child(topRow);
+
+            const details = [];
+            if (Number.isFinite(w.feelsLikeC))
+                details.push(`体感 ${w.feelsLikeC}°C`);
+            if (Number.isFinite(w.humidity))
+                details.push(`湿度 ${w.humidity}%`);
+            if (Number.isFinite(w.minTempC) && Number.isFinite(w.maxTempC))
+                details.push(`今日 ${w.minTempC}°~${w.maxTempC}°C`);
+            if (details.length > 0)
+                this._panel.add_child(new St.Label({text: details.join(' · '), style_class: 'ls-island-tool-sub'}));
+        }
+
+        const btnRow = new St.BoxLayout({style_class: 'ls-island-tool-row'});
+        btnRow.add_child(this._makePill('刷新天气', false, () => {
+            this._handlers.refreshWeather?.();
+        }));
+        this._panel.add_child(btnRow);
     }
 
     _renderHistory() {

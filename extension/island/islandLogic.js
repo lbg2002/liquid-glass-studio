@@ -571,3 +571,22 @@ export function resolveIslandCardStyle(config, effectiveMode = 'touch-only') {
         return 'liquid-glass';
     return config?.islandGlassRefraction === false ? 'frosted-css' : 'liquid-glass';
 }
+
+export function sanitizeWeatherCity(raw = '') {
+    if (typeof raw !== 'string')
+        return '';
+    const cleaned = raw
+        .replace(/[\x00-\x1f\x7f]/g, ' ')
+        .trim()
+        .replace(/^-+/, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    return cleaned.slice(0, 80);
+}
+
+export function buildWeatherUrl(city = '') {
+    const clean = sanitizeWeatherCity(city);
+    if (!clean)
+        return 'https://wttr.in/?format=j1&lang=zh';
+    return `https://wttr.in/${encodeURIComponent(clean)}?format=j1&lang=zh`;
+}

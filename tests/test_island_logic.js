@@ -1,4 +1,5 @@
 import {
+    buildWeatherUrl,
     classifyNotificationApp,
     computePillGlowCss,
     enrichBrowserMedia,
@@ -12,6 +13,7 @@ import {
     pushToastId,
     resolveAutomationOverrides,
     resolveIslandCardStyle,
+    sanitizeWeatherCity,
     selectPrimaryActivity,
     selectToastActivities,
     shouldRelocateClock,
@@ -247,5 +249,14 @@ assert(resolveIslandCardStyle({islandCardStyle: 'frosted-css'}, 'touch-only') ==
 assert(resolveIslandCardStyle({islandCardStyle: 'liquid-glass'}, 'eco-css') === 'frosted-css', 'eco-css forces frosted-css');
 assert(resolveIslandCardStyle({islandCardStyle: 'liquid-glass'}, 'paused') === 'frosted-css', 'paused forces frosted-css');
 assert(resolveIslandCardStyle({islandGlassRefraction: false}, 'touch-only') === 'frosted-css', 'legacy fallback when islandCardStyle absent');
+
+// Global weather city sanitization and URL building
+assert(sanitizeWeatherCity('   ') === '', 'blank weather city collapses to empty');
+assert(sanitizeWeatherCity('--Tokyo\n') === 'Tokyo', 'strips leading dashes and control chars');
+assert(buildWeatherUrl('') === 'https://wttr.in/?format=j1&lang=zh', 'auto IP weather URL');
+assert(buildWeatherUrl('Tokyo') === 'https://wttr.in/Tokyo?format=j1&lang=zh', 'Tokyo URL');
+assert(buildWeatherUrl('上海') === `https://wttr.in/${encodeURIComponent('上海')}?format=j1&lang=zh`, 'Chinese city URL encoded');
+assert(buildWeatherUrl('New York,US') === 'https://wttr.in/New%20York%2CUS?format=j1&lang=zh', 'City with space and country code');
+assert(buildWeatherUrl('35.68,139.77') === 'https://wttr.in/35.68%2C139.77?format=j1&lang=zh', 'Lat/lon coordinates');
 
 print('ISLAND_LOGIC_OK');

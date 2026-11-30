@@ -294,6 +294,7 @@ class SettingsBridge:
             'island-enable-quick-tools': s.get_boolean('island-enable-quick-tools'),
             'island-enable-calendar': s.get_boolean('island-enable-calendar'),
             'island-enable-weather': s.get_boolean('island-enable-weather'),
+            'island-weather-city': s.get_string('island-weather-city'),
             'island-pill-wheel-action': s.get_string('island-pill-wheel-action'),
             'panel-double-click-action': s.get_string('panel-double-click-action'),
             'top-bar-smart-adaptive': s.get_boolean('top-bar-smart-adaptive'),
