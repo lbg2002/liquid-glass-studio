@@ -93,7 +93,10 @@ export default class LiquidGlassStudioExtension extends Extension {
             onAdaptiveTheme: theme => this._applyAdaptiveWallpaperTheme(theme),
             onDayNightSwitch: presetId => this._applyPresetId(presetId),
         });
-        this._dropHub = new DropHubCoordinator(this.path);
+        this._dropHub = new DropHubCoordinator(this.path, edge => {
+            if (this._settings && this._settings.get_string('drop-hub-edge') !== edge)
+                this._settings.set_string('drop-hub-edge', edge);
+        });
         this._powerMonitor = new PowerMonitor(state => {
             this._powerState = state;
             this._scheduleApply(30);

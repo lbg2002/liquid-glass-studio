@@ -37,14 +37,18 @@ SCHEMA_ID = 'org.gnome.shell.extensions.liquid-glass-studio'
 SCHEMA_DIR = ROOT_DIR / 'extension' / 'schemas'
 HUB_APP_ID = 'io.github.lbg2002.LiquidShell.DropHub'
 
-HOVER_EXPAND_IDLE_MS = 60
-HOVER_EXPAND_ACTIVE_MS = 50
+HOVER_EXPAND_IDLE_MS = 110
+HOVER_EXPAND_ACTIVE_MS = 90
 DRAWER_LEAVE_COLLAPSE_MS = 220
 DND_LEAVE_COLLAPSE_MS = 350
 DRAG_OUT_COLLAPSE_MS = 350
 DROP_SUCCESS_COLLAPSE_MS = 1200
 DROP_DUP_COLLAPSE_MS = 900
 PICK_FILES_COLLAPSE_MS = 600
+
+IDLE_STRIP_THICK = 9
+IDLE_STRIP_LEN_TOP = 136
+IDLE_STRIP_LEN_SIDE = 112
 
 HUB_CSS = """
 window.hub-window {
@@ -92,17 +96,19 @@ window.hub-window {
     border: 1px solid rgba(255, 255, 255, 0.34);
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.16);
     padding: 0;
+    min-height: 0;
+    min-width: 0;
 }
 .hub-handle.edge-right.idle-ghost {
-    border-radius: 9px 0 0 9px;
+    border-radius: 8px 0 0 8px;
     border-right: none;
 }
 .hub-handle.edge-left.idle-ghost {
-    border-radius: 0 9px 9px 0;
+    border-radius: 0 8px 8px 0;
     border-left: none;
 }
 .hub-handle.edge-top.idle-ghost {
-    border-radius: 0 0 10px 10px;
+    border-radius: 0 0 8px 8px;
     border-top: none;
 }
 
@@ -137,7 +143,7 @@ window.hub-window {
     border: 1px solid rgba(255, 255, 255, 0.24);
     border-radius: 22px;
     box-shadow: 0 10px 22px rgba(0, 0, 0, 0.36);
-    padding: 14px;
+    padding: 10px 12px;
     color: #F6F9FF;
 }
 .hub-drawer.edge-top {
@@ -176,8 +182,8 @@ window.hub-window {
     border: 1px solid rgba(123, 224, 255, 0.36);
     color: #93E8FF;
     border-radius: 99px;
-    padding: 2px 9px;
-    font-size: 12px;
+    padding: 2px 8px;
+    font-size: 11.5px;
     font-weight: 700;
 }
 .hub-status {
@@ -193,11 +199,11 @@ window.hub-window {
 .hub-icon-btn {
     background: rgba(255, 255, 255, 0.10);
     border: 1px solid rgba(255, 255, 255, 0.15);
-    border-radius: 10px;
-    padding: 4px 8px;
+    border-radius: 99px;
+    padding: 3px 6px;
     color: #EFF4FC;
-    min-height: 26px;
-    min-width: 26px;
+    min-height: 24px;
+    min-width: 24px;
 }
 .hub-icon-btn:hover {
     background: rgba(255, 255, 255, 0.20);
@@ -212,7 +218,7 @@ window.hub-window {
 .hub-empty-box {
     border: 1.5px dashed rgba(255, 255, 255, 0.30);
     border-radius: 16px;
-    padding: 26px 16px;
+    padding: 18px 16px;
     background: rgba(255, 255, 255, 0.05);
 }
 .hub-drawer.dropping .hub-empty-box {
@@ -264,11 +270,11 @@ window.hub-window {
     background: rgba(255, 255, 255, 0.11);
     border: 1px solid rgba(255, 255, 255, 0.16);
     border-radius: 99px;
-    padding: 5px 12px;
-    font-size: 12.5px;
+    padding: 4px 10px;
+    font-size: 12px;
     font-weight: 600;
     color: #F2F6FE;
-    min-height: 28px;
+    min-height: 26px;
 }
 .hub-pill-btn:hover {
     background: rgba(255, 255, 255, 0.20);
@@ -326,6 +332,9 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._drag_over = False
         self._drag_out_active = False
         self._pointer_in_drawer = False
+        self._handle_pressing = False
+        self._handle_dragging = False
+        self._handle_press_xy = (0.0, 0.0)
         self._hover_expand_id = 0
         self._collapse_timer_id = 0
         self._status_timer_id = 0
@@ -457,7 +466,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self.set_child(overlay)
 
         # 1) Expanded drawer container (docked flush against the active edge when expanded)
-        self._drawer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self._drawer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self._drawer.add_css_class('hub-drawer')
         self._drawer.add_css_class(f'edge-{self._edge}')
         self._drawer.set_visible(False)
@@ -465,14 +474,47 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._drawer.set_vexpand(True)
         self._sync_drawer_margins()
 
-        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        hdr_ico = Gtk.Image.new_from_icon_name('folder-download-symbolic')
-        hdr_ico.set_pixel_size(17)
-        title = Gtk.Label(label='文件中转站', xalign=0)
-        title.add_css_class('hub-title')
-        title.set_hexpand(True)
+        self._status_lbl = Gtk.Label(label='', xalign=0)
+        self._status_lbl.add_css_class('hub-status')
+        self._status_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        self._status_lbl.set_visible(False)
+        self._drawer.append(self._status_lbl)
+
+        self._scroll = Gtk.ScrolledWindow()
+        self._scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self._scroll.set_vexpand(True)
+        self._list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self._scroll.set_child(self._list_box)
+        self._drawer.append(self._scroll)
+
+        # Drag-out batch pill + bottom action bar (count, select-all, pin, collapse, clear)
+        self._batch_drag_lbl = Gtk.Label(label='按住拖出全部 (0)')
+        self._batch_drag_pill = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self._batch_drag_pill.add_css_class('hub-drag-pill')
+        self._batch_drag_pill.set_halign(Gtk.Align.CENTER)
+        drag_icon = Gtk.Image.new_from_icon_name('edit-copy-symbolic')
+        drag_icon.set_pixel_size(14)
+        self._batch_drag_pill.append(drag_icon)
+        self._batch_drag_pill.append(self._batch_drag_lbl)
+        self._batch_drag_pill.set_tooltip_text('按住拖向任意应用（文件管理器 / 聊天软件 / 浏览器）')
+        self._dnd.attach_drag_source(self._batch_drag_pill, anchor_id=None)
+
+        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        add_btn = Gtk.Button(label='+ 添加')
+        add_btn.add_css_class('hub-pill-btn')
+        add_btn.connect('clicked', self._on_pick_files)
+
+        zip_btn = Gtk.Button(label='打包')
+        zip_btn.add_css_class('hub-pill-btn')
+        zip_btn.connect('clicked', self._on_zip_clicked)
+
+        self._share_btn = Gtk.Button(label='快传')
+        self._share_btn.add_css_class('hub-pill-btn')
+        self._share_btn.connect('clicked', self._on_lan_share_clicked)
+
         self._count_badge = Gtk.Label(label='0')
         self._count_badge.add_css_class('hub-badge')
+        self._count_badge.set_tooltip_text('暂存文件数量')
 
         self._select_all_btn = Gtk.Button(icon_name='object-select-symbolic')
         self._select_all_btn.set_tooltip_text('全选 / 取消全选')
@@ -492,52 +534,6 @@ class DropHubWindow(Gtk.ApplicationWindow):
         collapse_btn.connect('clicked', lambda *_a: self.set_expanded(False))
         self._collapse_btn = collapse_btn
 
-        header.append(hdr_ico)
-        header.append(title)
-        header.append(self._count_badge)
-        header.append(self._select_all_btn)
-        header.append(self._pin_btn)
-        header.append(collapse_btn)
-        self._drawer.append(header)
-
-        self._status_lbl = Gtk.Label(label='', xalign=0)
-        self._status_lbl.add_css_class('hub-status')
-        self._status_lbl.set_ellipsize(Pango.EllipsizeMode.END)
-        self._status_lbl.set_visible(False)
-        self._drawer.append(self._status_lbl)
-
-        self._scroll = Gtk.ScrolledWindow()
-        self._scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        self._scroll.set_vexpand(True)
-        self._list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        self._scroll.set_child(self._list_box)
-        self._drawer.append(self._scroll)
-
-        # Drag-out batch pill + footer buttons
-        self._batch_drag_lbl = Gtk.Label(label='按住拖出全部 (0)')
-        self._batch_drag_pill = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        self._batch_drag_pill.add_css_class('hub-drag-pill')
-        self._batch_drag_pill.set_halign(Gtk.Align.CENTER)
-        drag_icon = Gtk.Image.new_from_icon_name('edit-copy-symbolic')
-        drag_icon.set_pixel_size(14)
-        self._batch_drag_pill.append(drag_icon)
-        self._batch_drag_pill.append(self._batch_drag_lbl)
-        self._batch_drag_pill.set_tooltip_text('按住拖向任意应用（文件管理器 / 聊天软件 / 浏览器）')
-        self._dnd.attach_drag_source(self._batch_drag_pill, anchor_id=None)
-
-        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        add_btn = Gtk.Button(label='+ 添加')
-        add_btn.add_css_class('hub-pill-btn')
-        add_btn.connect('clicked', self._on_pick_files)
-
-        zip_btn = Gtk.Button(label='打包')
-        zip_btn.add_css_class('hub-pill-btn')
-        zip_btn.connect('clicked', self._on_zip_clicked)
-
-        self._share_btn = Gtk.Button(label='快传')
-        self._share_btn.add_css_class('hub-pill-btn')
-        self._share_btn.connect('clicked', self._on_lan_share_clicked)
-
         clear_btn = Gtk.Button(label='清空')
         clear_btn.add_css_class('hub-pill-btn')
         clear_btn.connect('clicked', self._on_clear_clicked)
@@ -546,6 +542,10 @@ class DropHubWindow(Gtk.ApplicationWindow):
         footer.append(zip_btn)
         footer.append(self._share_btn)
         footer.append(Gtk.Box(hexpand=True))
+        footer.append(self._count_badge)
+        footer.append(self._select_all_btn)
+        footer.append(self._pin_btn)
+        footer.append(collapse_btn)
         footer.append(clear_btn)
 
         self._drawer.append(self._batch_drag_pill)
@@ -613,9 +613,16 @@ class DropHubWindow(Gtk.ApplicationWindow):
         inner.append(self._handle_count)
         self._handle.append(inner)
 
-        handle_click = Gtk.GestureClick()
-        handle_click.connect('pressed', lambda *_a: self.set_expanded(not self._expanded))
-        self._handle.add_controller(handle_click)
+        self._handle.set_tooltip_text('悬停展开 · 按住可拖动吸附到屏幕上/左/右边缘')
+        self._handle.set_cursor_from_name('grab')
+
+        handle_drag = Gtk.GestureDrag()
+        handle_drag.set_button(1)
+        handle_drag.connect('drag-begin', self._on_handle_drag_begin)
+        handle_drag.connect('drag-update', self._on_handle_drag_update)
+        handle_drag.connect('drag-end', self._on_handle_drag_end)
+        handle_drag.connect('cancel', self._on_handle_drag_cancel)
+        self._handle.add_controller(handle_drag)
 
         handle_motion = Gtk.EventControllerMotion()
         handle_motion.connect('enter', self._on_handle_enter)
@@ -643,11 +650,11 @@ class DropHubWindow(Gtk.ApplicationWindow):
             self._handle_title.set_visible(False)
             self._handle_count.set_visible(False)
             if self._edge == 'top':
-                self._handle_grip.set_size_request(46, 3)
-                self._handle.set_size_request(148, 13)
+                self._handle_grip.set_size_request(40, 2)
+                self._handle.set_size_request(IDLE_STRIP_LEN_TOP, IDLE_STRIP_THICK)
             else:
-                self._handle_grip.set_size_request(3, 46)
-                self._handle.set_size_request(13, 124)
+                self._handle_grip.set_size_request(2, 40)
+                self._handle.set_size_request(IDLE_STRIP_THICK, IDLE_STRIP_LEN_SIDE)
         else:
             self._handle.remove_css_class('idle-ghost')
             self._handle_inner.set_visible(True)
@@ -736,7 +743,58 @@ class DropHubWindow(Gtk.ApplicationWindow):
         if not self._pointer_in_drawer:
             self._schedule_collapse(DRAG_OUT_COLLAPSE_MS)
 
+    def _on_handle_drag_begin(self, _gesture: Gtk.GestureDrag, start_x: float, start_y: float) -> None:
+        if self._hover_expand_id:
+            GLib.source_remove(self._hover_expand_id)
+            self._hover_expand_id = 0
+        self._handle_pressing = True
+        self._handle_dragging = False
+        self._handle_press_xy = (float(start_x), float(start_y))
+
+    def _on_handle_drag_update(self, gesture: Gtk.GestureDrag, offset_x: float, offset_y: float) -> None:
+        if self._handle_dragging or self._expanded:
+            return
+        if abs(offset_x) < 6 and abs(offset_y) < 6:
+            return
+        self._handle_dragging = True
+        if self._hover_expand_id:
+            GLib.source_remove(self._hover_expand_id)
+            self._hover_expand_id = 0
+        self._cancel_collapse_timer()
+
+        surface = self.get_surface()
+        if surface is not None and hasattr(surface, 'begin_move'):
+            sx, sy = self._handle_press_xy
+            win_x, win_y = sx, sy
+            ok, bounds = self._handle.compute_bounds(self)
+            if ok:
+                win_x = float(bounds.get_x() + sx)
+                win_y = float(bounds.get_y() + sy)
+            seq = gesture.get_current_sequence()
+            event = gesture.get_last_event(seq) if seq is not None else None
+            device = gesture.get_device() or (event.get_device() if event else None)
+            ts = int(event.get_time()) if event else Gdk.CURRENT_TIME
+            if device is not None:
+                try:
+                    surface.begin_move(device, 1, win_x, win_y, ts)
+                except Exception:
+                    pass
+        gesture.reset()
+
+    def _on_handle_drag_end(self, _gesture: Gtk.GestureDrag, offset_x: float, offset_y: float) -> None:
+        was_click = not self._handle_dragging and abs(offset_x) < 6 and abs(offset_y) < 6
+        self._handle_pressing = False
+        self._handle_dragging = False
+        if was_click:
+            self.set_expanded(not self._expanded)
+
+    def _on_handle_drag_cancel(self, *_args) -> None:
+        self._handle_pressing = False
+        self._handle_dragging = False
+
     def _on_handle_enter(self, *_args) -> None:
+        if self._handle_pressing or self._handle_dragging:
+            return
         if self._hover_expand_id:
             GLib.source_remove(self._hover_expand_id)
         if not self._expanded:
@@ -821,13 +879,11 @@ class DropHubWindow(Gtk.ApplicationWindow):
 
     def _idle_ghost_rect(self) -> tuple[int, int, int, int]:
         if self._edge == 'top':
-            w = 148
-            return (max(0, (self._win_w - w) // 2), 0, w, 13)
-        h = 124
-        y = max(0, (self._win_h - h) // 2)
+            return (max(0, (self._win_w - IDLE_STRIP_LEN_TOP) // 2), 0, IDLE_STRIP_LEN_TOP, IDLE_STRIP_THICK)
+        y = max(0, (self._win_h - IDLE_STRIP_LEN_SIDE) // 2)
         if self._edge == 'left':
-            return (0, y, 13, h)
-        return (max(0, self._win_w - 13), y, 13, h)
+            return (0, y, IDLE_STRIP_THICK, IDLE_STRIP_LEN_SIDE)
+        return (max(0, self._win_w - IDLE_STRIP_THICK), y, IDLE_STRIP_THICK, IDLE_STRIP_LEN_SIDE)
 
     def _update_input_region(self) -> bool:
         if self._closed:

@@ -5,26 +5,32 @@ import Meta from 'gi://Meta';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 const EDGE_SIZES = {
-    right: {width: 364, height: 456},
-    left: {width: 364, height: 456},
-    top: {width: 460, height: 344},
+    right: {width: 440, height: 376},
+    left: {width: 440, height: 376},
+    top: {width: 560, height: 276},
 };
 const MAX_RESTARTS = 4;
 
 export class DropHubCoordinator {
-    constructor(extensionPath = '') {
+    constructor(extensionPath = '', onEdgeChanged = null) {
         this._extensionPath = extensionPath;
+        this._onEdgeChanged = onEdgeChanged;
         this._enabled = false;
         this._edge = 'right';
+        this._edgeOffset = null;
+        this._monitorIndex = -1;
         this._destroyed = false;
         this._stopping = false;
         this._pendingRestart = false;
+        this._draggingWindow = false;
         this._restartCount = 0;
         this._waylandClient = null;
         this._subprocess = null;
         this._window = null;
         this._winSigs = [];
         this._displaySig = 0;
+        this._grabBeginSig = 0;
+        this._grabEndSig = 0;
         this._monitorsSig = 0;
         this._panelHeightSig = 0;
         this._fullscreenSig = 0;
@@ -71,6 +77,8 @@ export class DropHubCoordinator {
 
         if (!this._enabled)
             this._restartCount = 0;
+        if (wantEdge !== this._edge)
+            this._edgeOffset = null;
         this._enabled = true;
         this._edge = wantEdge;
 
@@ -86,6 +94,22 @@ export class DropHubCoordinator {
         if (!this._displaySig && global.display) {
             this._displaySig = global.display.connect('window-created', (_d, win) => {
                 this._onWindowCreated(win);
+            });
+        }
+        if (!this._grabBeginSig && global.display) {
+            this._grabBeginSig = global.display.connect('grab-op-begin', (_d, win, _op) => {
+                if (win && win === this._window) {
+                    this._draggingWindow = true;
+                    this._clearSnapTimers();
+                }
+            });
+        }
+        if (!this._grabEndSig && global.display) {
+            this._grabEndSig = global.display.connect('grab-op-end', (_d, win, _op) => {
+                if (this._draggingWindow && (!win || win === this._window)) {
+                    this._draggingWindow = false;
+                    this._snapAfterDrag(win || this._window);
+                }
             });
         }
         if (!this._monitorsSig && Main.layoutManager) {
@@ -211,11 +235,11 @@ export class DropHubCoordinator {
         }
 
         this._winSigs.push(win.connect('position-changed', () => {
-            if (!this._repositioning)
+            if (!this._repositioning && !this._draggingWindow)
                 this._snapWindow();
         }));
         this._winSigs.push(win.connect('size-changed', () => {
-            if (!this._repositioning)
+            if (!this._repositioning && !this._draggingWindow)
                 this._snapWindow();
         }));
         this._winSigs.push(win.connect('unmanaged', () => {
@@ -224,7 +248,23 @@ export class DropHubCoordinator {
         }));
 
         this._snapWindow();
-        for (const delayMs of [80, 280]) {
+        this._scheduleFollowupSnaps([80, 280]);
+    }
+
+    _clearSnapTimers() {
+        for (const tid of this._snapTimerIds) {
+            try {
+                GLib.source_remove(tid);
+            } catch (_e) {
+                // ignore
+            }
+        }
+        this._snapTimerIds = [];
+    }
+
+    _scheduleFollowupSnaps(delaysMs = [80, 240]) {
+        this._clearSnapTimers();
+        for (const delayMs of delaysMs) {
             const tid = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
                 this._snapTimerIds = this._snapTimerIds.filter(id => id !== tid);
                 this._snapWindow();
@@ -234,27 +274,97 @@ export class DropHubCoordinator {
         }
     }
 
-    _snapWindow() {
-        const win = this._window;
+    _resolveMonitor(px = null, py = null) {
+        const monitors = Main.layoutManager?.monitors || [];
+        if (px !== null && py !== null && monitors.length > 0) {
+            for (let i = 0; i < monitors.length; i++) {
+                const m = monitors[i];
+                if (px >= m.x && px < m.x + m.width && py >= m.y && py < m.y + m.height) {
+                    this._monitorIndex = i;
+                    return m;
+                }
+            }
+        }
+        if (this._monitorIndex >= 0 && this._monitorIndex < monitors.length)
+            return monitors[this._monitorIndex];
+        return Main.layoutManager?.primaryMonitor ?? Main.layoutManager?.currentMonitor ?? null;
+    }
+
+    _panelHeightForMonitor(mon) {
+        if (!mon || mon !== Main.layoutManager?.primaryMonitor)
+            return 0;
+        const panelVisible = Boolean(Main.panel?.visible) && !Boolean(mon.inFullscreen);
+        return panelVisible ? Math.round(Main.panel.height || 32) : 0;
+    }
+
+    _snapAfterDrag(win) {
         if (!win || this._destroyed)
             return;
-        const mon = Main.layoutManager?.primaryMonitor ?? Main.layoutManager?.currentMonitor;
+        const [px, py] = global.get_pointer();
+        const mon = this._resolveMonitor(px, py);
+        if (!mon)
+            return;
+
+        const panelH = this._panelHeightForMonitor(mon);
+        const topY = mon.y + panelH;
+        const distTop = Math.max(0, py - topY);
+        const distLeft = Math.max(0, px - mon.x);
+        const distRight = Math.max(0, (mon.x + mon.width) - px);
+
+        let nextEdge = 'right';
+        if (distTop <= distLeft && distTop <= distRight)
+            nextEdge = 'top';
+        else if (distLeft <= distRight)
+            nextEdge = 'left';
+
+        const size = EDGE_SIZES[nextEdge] || EDGE_SIZES.right;
+        if (nextEdge === 'top') {
+            const centerX = mon.x + mon.width / 2;
+            if (Math.abs(px - centerX) <= 90) {
+                this._edgeOffset = 0.5;
+            } else {
+                const span = Math.max(1, mon.width - size.width);
+                this._edgeOffset = Math.max(0, Math.min(1, (px - mon.x - size.width / 2) / span));
+            }
+        } else {
+            const availH = Math.max(1, (mon.height - panelH) - size.height);
+            this._edgeOffset = Math.max(0, Math.min(1, (py - topY - size.height / 2) / availH));
+        }
+
+        if (nextEdge !== this._edge) {
+            this._edge = nextEdge;
+            try {
+                this._onEdgeChanged?.(nextEdge);
+            } catch (_e) {
+                // ignore
+            }
+        }
+        this._snapWindow();
+        this._scheduleFollowupSnaps([80, 240]);
+    }
+
+    _snapWindow() {
+        const win = this._window;
+        if (!win || this._destroyed || this._draggingWindow)
+            return;
+        const mon = this._resolveMonitor();
         if (!mon)
             return;
         const rect = win.get_frame_rect?.();
         const fallback = EDGE_SIZES[this._edge] || EDGE_SIZES.right;
         const width = (rect?.width > 0) ? rect.width : fallback.width;
         const height = (rect?.height > 0) ? rect.height : fallback.height;
+        const panelH = this._panelHeightForMonitor(mon);
+        const topY = mon.y + panelH;
 
         let x = mon.x + mon.width - width;
-        let y = mon.y + Math.round((mon.height - height) * 0.42);
+        let y = topY + Math.round(Math.max(0, (mon.height - panelH) - height) * (this._edgeOffset ?? 0.42));
         if (this._edge === 'left') {
             x = mon.x;
         } else if (this._edge === 'top') {
-            x = mon.x + Math.round((mon.width - width) / 2);
-            const panelVisible = Boolean(Main.panel?.visible) && !Boolean(mon.inFullscreen);
-            const panelH = panelVisible ? Math.round(Main.panel.height || 32) : 0;
-            y = mon.y + panelH;
+            const frac = this._edgeOffset ?? 0.5;
+            x = mon.x + Math.round(Math.max(0, mon.width - width) * frac);
+            y = topY;
         }
 
         if (rect && rect.x === x && rect.y === y)
@@ -270,14 +380,8 @@ export class DropHubCoordinator {
     }
 
     _detachWindow() {
-        for (const tid of this._snapTimerIds) {
-            try {
-                GLib.source_remove(tid);
-            } catch (_e) {
-                // ignore
-            }
-        }
-        this._snapTimerIds = [];
+        this._draggingWindow = false;
+        this._clearSnapTimers();
         if (this._window) {
             for (const sid of this._winSigs) {
                 try {
@@ -329,6 +433,22 @@ export class DropHubCoordinator {
                 // ignore
             }
             this._displaySig = 0;
+        }
+        if (this._grabBeginSig && global.display) {
+            try {
+                global.display.disconnect(this._grabBeginSig);
+            } catch (_e) {
+                // ignore
+            }
+            this._grabBeginSig = 0;
+        }
+        if (this._grabEndSig && global.display) {
+            try {
+                global.display.disconnect(this._grabEndSig);
+            } catch (_e) {
+                // ignore
+            }
+            this._grabEndSig = 0;
         }
         if (this._monitorsSig && Main.layoutManager) {
             try {

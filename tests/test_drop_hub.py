@@ -156,9 +156,9 @@ class DropHubLogicTests(unittest.TestCase):
             self.assertFalse(any(n.startswith('root-link/') for n in names))
 
     def test_window_geometry_edges(self):
-        self.assertEqual(compute_window_geometry('right'), (364, 456, (334, 164, 30, 128)))
-        self.assertEqual(compute_window_geometry('left'), (364, 456, (0, 164, 30, 128)))
-        self.assertEqual(compute_window_geometry('top'), (460, 344, (148, 0, 164, 28)))
+        self.assertEqual(compute_window_geometry('right'), (440, 376, (414, 134, 26, 108)))
+        self.assertEqual(compute_window_geometry('left'), (440, 376, (0, 134, 26, 108)))
+        self.assertEqual(compute_window_geometry('top'), (560, 276, (198, 0, 164, 24)))
         self.assertEqual(compute_window_geometry('unknown'), compute_window_geometry('right'))
 
     def test_parse_uri_list_and_gnome_copied_files(self):
