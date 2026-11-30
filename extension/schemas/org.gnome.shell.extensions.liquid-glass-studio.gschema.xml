@@ -313,6 +313,14 @@
       <default>true</default>
       <summary>Enable touch-only optical glass refraction on expanded Dynamic Island card</summary>
     </key>
+    <key type="s" name="island-card-style">
+      <choices>
+        <choice value="liquid-glass"/>
+        <choice value="frosted-css"/>
+      </choices>
+      <default>'liquid-glass'</default>
+      <summary>Dynamic Island notification and card surface style: built-in liquid-glass or frosted-css</summary>
+    </key>
     <key type="b" name="island-follow-accent">
       <default>true</default>
       <summary>Allow active media or app payloads to tint the Dynamic Island accent</summary>

@@ -144,6 +144,7 @@ try:
         'island-card-height': 108,
         'island-card-font-size': 16,
         'island-toast-duration-sec': 6,
+        'island-card-style': 'frosted-css',
     }
     for k, v in modular_updates.items():
         bridge.set_value(k, v, mark_custom=False)
@@ -171,6 +172,7 @@ finally:
         assert bridge.settings.get_user_value(key) is None, key
     assert reset['idle-dock-backdrop'] == 'smart-live'
     assert reset['island-enabled'] is True
+    assert reset['island-card-style'] == 'liquid-glass'
     assert reset['island-clock-mode'] == 'auto'
     assert reset['island-position'] == 'center'
     assert reset['island-compact-max-width'] == 280

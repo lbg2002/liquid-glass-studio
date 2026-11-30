@@ -8,12 +8,14 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import { LiquidBackdropGlassEffect } from '../effects/liquidBackdropEffect.js';
 import { LiquidLensOverlayEffect } from '../effects/liquidLensEffect.js';
 import { parseRgbaColor, resolveShimmerColors } from '../shared/presets.js';
 import {
     computePillGlowCss,
     formatMs,
     pushToastId,
+    resolveIslandCardStyle,
     selectToastActivities,
 } from './islandLogic.js';
 import { IslandToolsPanel } from './islandToolsPanel.js';
@@ -24,7 +26,7 @@ const TOAST_LEAVE_MS = 1000;
 const MAX_TOAST_CARDS = 3;
 const MAX_SHADER_CARDS = 4;
 const CARD_CORNER_RADIUS = 24;
-const BMS_OPT_IN_CLASS = 'bms-popup-blur-target';
+const NATIVE_GLASS_CLASS = 'ls-island-native-glass';
 
 export class IslandView {
     constructor(callbacks = {}) {
@@ -65,6 +67,8 @@ export class IslandView {
         this._toastLeaveDeadlineMs = 0;
         this._toastHardDeadlineMs = 0;
         this._osdTimerId = 0;
+        this._osdGlassLayer = null;
+        this._osdGlassEffect = null;
         this._marqueeTimerId = 0;
         this._marqueeIdleId = 0;
         this._repositionIdleId = 0;
@@ -377,11 +381,25 @@ export class IslandView {
     }
 
     _buildOsdOverlay() {
-        this._osdOverlay = new St.BoxLayout({
+        this._osdOverlay = new St.Widget({
             style_class: 'ls-island-osd-card',
+            layout_manager: new Clutter.BinLayout(),
             y_align: Clutter.ActorAlign.CENTER,
             reactive: false,
             visible: false,
+        });
+        this._osdGlassLayer = new St.Widget({
+            style_class: 'ls-island-card-glass',
+            reactive: false,
+            x_expand: true,
+            y_expand: true,
+            x_align: Clutter.ActorAlign.FILL,
+            y_align: Clutter.ActorAlign.FILL,
+        });
+        const osdContent = new St.BoxLayout({
+            style_class: 'ls-island-osd-inner',
+            y_align: Clutter.ActorAlign.CENTER,
+            x_expand: true,
         });
         this._osdIcon = new St.Icon({
             icon_name: 'audio-volume-high-symbolic',
@@ -418,8 +436,10 @@ export class IslandView {
 
         center.add_child(top);
         center.add_child(this._osdTrack);
-        this._osdOverlay.add_child(this._osdIcon);
-        this._osdOverlay.add_child(center);
+        osdContent.add_child(this._osdIcon);
+        osdContent.add_child(center);
+        this._osdOverlay.add_child(this._osdGlassLayer);
+        this._osdOverlay.add_child(osdContent);
 
         Main.layoutManager.addTopChrome(this._osdOverlay, {
             affectsStruts: false,
@@ -549,6 +569,14 @@ export class IslandView {
             reactive: true,
             track_hover: true,
             y_align: Clutter.ActorAlign.CENTER,
+        });
+        const glassLayer = new St.Widget({
+            style_class: 'ls-island-card-glass',
+            reactive: false,
+            x_expand: true,
+            y_expand: true,
+            x_align: Clutter.ActorAlign.FILL,
+            y_align: Clutter.ActorAlign.FILL,
         });
         const contentBox = new St.BoxLayout({
             style_class: 'ls-island-card-inner',
@@ -702,6 +730,7 @@ export class IslandView {
             id: act.id,
             activity: act,
             root,
+            glassLayer,
             contentBox,
             lensLayer,
             iconBtn,
@@ -723,6 +752,7 @@ export class IslandView {
             playBtn: null,
             playIcon: null,
             nextBtn: null,
+            glassEffect: null,
             lensEffect: null,
             last: {},
         };
@@ -766,8 +796,27 @@ export class IslandView {
         contentBox.add_child(iconBtn);
         contentBox.add_child(centerCol);
         contentBox.add_child(rightBox);
+        root.add_child(glassLayer);
         root.add_child(contentBox);
         root.add_child(lensLayer);
+
+        root.connect('notify::hover', () => {
+            if (!rec.lensEffect)
+                return;
+            const hovered = Boolean(root.hover);
+            rec.lensEffect.setHoverTarget(hovered);
+            if (hovered && this._config?.shimmerSweepOnTouch && this._config?.shimmerStyle !== 'none')
+                rec.lensEffect.triggerSweep(this._config?.shimmerSweepDurationMs ?? 380);
+        });
+        root.connect('motion-event', (_actor, event) => {
+            if (!rec.lensEffect || !this._config?.hoverSpecularFollow)
+                return Clutter.EVENT_PROPAGATE;
+            const [sx, sy] = event.get_coords();
+            const [ok, lx, ly] = root.transform_stage_point(sx, sy);
+            if (ok && root.width > 0 && root.height > 0)
+                rec.lensEffect.setPointerNormalized(lx / root.width, ly / root.height);
+            return Clutter.EVENT_PROPAGATE;
+        });
 
         const activateCard = () => {
             const target = rec.activity;
@@ -1211,38 +1260,105 @@ export class IslandView {
         }
     }
 
-    _wantBmsCardBlur() {
-        return Boolean(
-            this._config?.syncBlurMyShell &&
-            this._config?.islandGlassRefraction !== false &&
-            (this._effectiveMode === 'touch-only' || this._effectiveMode === 'adaptive'),
+    _backdropParamsForCard(radius = CARD_CORNER_RADIUS) {
+        const c = this._config || {};
+        const dark = this._isDarkScheme();
+        const rawTintStr = (c.adaptiveThemeTint && dark)
+            ? c.darkModeTintColor
+            : c.tintColor;
+        const parsedTint = parseRgbaColor(
+            rawTintStr,
+            dark ? [0.10, 0.13, 0.19, 0.56] : [0.95, 0.97, 1.0, 0.56],
         );
+        const tintAlpha = dark
+            ? Math.max(0.46, Math.min(0.76, (c.tintStrength ?? 0.28) + 0.34))
+            : Math.max(0.42, Math.min(0.72, (c.tintStrength ?? 0.28) + 0.26));
+        const tintRgb = dark
+            ? [
+                Math.min(0.24, parsedTint[0] * 0.45),
+                Math.min(0.28, parsedTint[1] * 0.45),
+                Math.min(0.36, parsedTint[2] * 0.45),
+            ]
+            : [parsedTint[0], parsedTint[1], parsedTint[2]];
+
+        return {
+            radius,
+            blurRadius: Math.max(12, Math.min(36, (Number(c.blurRadius) || 7) * 2.4 + 4)),
+            strength: Math.max(0.2, Math.min(1.0, Number(c.refractionStrength) ?? 0.92)),
+            bezel: Math.max(12, Math.min(48, Number(c.bezelWidth) || 30)),
+            thickness: Math.max(0.5, Math.min(4.0, Number(c.glassThickness) || 1.5)),
+            rimSpread: Math.max(1.2, Math.min(6.0, Number(c.rimSpread) || 4.4)),
+            snellCurve: Math.max(0.0, Math.min(1.0, Number(c.snellCurve) ?? 0.60)),
+            reach: Math.max(4, Math.min(32, Number(c.refractionReach) || 16)),
+            fringing: Math.max(0.0, Math.min(0.4, Number(c.rgbFringing) ?? 0.08)),
+            fresnel: Math.max(0.0, Math.min(1.0, Number(c.fresnelGloss) ?? 0.85)),
+            angle: Number(c.fresnelAngle) || -15,
+            fresnelWidth: Math.max(0.5, Math.min(4.5, Number(c.fresnelWidth) || 2.1)),
+            specular: Math.max(0.0, Math.min(1.0, Number(c.specularStrength) ?? 0.45)),
+            edgeBorder: Math.max(0.0, Math.min(1.0, Number(c.edgeBorder) ?? 0.45)),
+            edgeGlow: Math.max(0.0, Math.min(1.0, Number(c.edgeGlow) ?? 0.45)),
+            tint: [tintRgb[0], tintRgb[1], tintRgb[2], tintAlpha],
+            frostNoise: Math.max(0.0, Math.min(0.4, Number(c.frostNoise) || 0.0)),
+        };
     }
 
-    _notifyBmsPopup(actor) {
-        if (!actor)
+    _syncOsdGlass(active) {
+        if (!this._osdOverlay || !this._osdGlassLayer)
             return;
-        try {
-            global.blur_my_shell?._popup?.queue_try_blur?.(actor);
-        } catch (_e) {
-            // ignore if Blur my Shell is absent or incompatible
+        const style = resolveIslandCardStyle(this._config, this._effectiveMode);
+        const wantNative = Boolean(active && style === 'liquid-glass');
+
+        if (!wantNative) {
+            this._osdOverlay.remove_style_class_name?.(NATIVE_GLASS_CLASS);
+            if (this._osdGlassEffect) {
+                try {
+                    if (this._osdGlassLayer.get_effect('ls-island-osd-glass'))
+                        this._osdGlassLayer.remove_effect_by_name('ls-island-osd-glass');
+                    this._osdGlassEffect.destroy();
+                } catch (_e) {
+                    // ignore
+                }
+                this._osdGlassEffect = null;
+            }
+            return;
         }
-    }
 
-    _syncOsdBlurClass() {
-        if (!this._osdOverlay)
-            return;
-        if (this._wantBmsCardBlur())
-            this._osdOverlay.add_style_class_name?.(BMS_OPT_IN_CLASS);
+        const params = this._backdropParamsForCard(999);
+        if (!this._osdGlassEffect) {
+            try {
+                const eff = new LiquidBackdropGlassEffect(params, () => {
+                    this._osdOverlay?.remove_style_class_name?.(NATIVE_GLASS_CLASS);
+                });
+                this._osdGlassLayer.add_effect_with_name('ls-island-osd-glass', eff);
+                this._osdGlassEffect = eff;
+            } catch (_e) {
+                this._osdGlassEffect = null;
+            }
+        } else {
+            this._osdGlassEffect.updateParams(params);
+        }
+
+        if (this._osdGlassEffect && !this._osdGlassEffect.isUnsupported)
+            this._osdOverlay.add_style_class_name?.(NATIVE_GLASS_CLASS);
         else
-            this._osdOverlay.remove_style_class_name?.(BMS_OPT_IN_CLASS);
+            this._osdOverlay.remove_style_class_name?.(NATIVE_GLASS_CLASS);
     }
 
-    _detachCardEffects(rec, removeBmsClass = true) {
+    _detachCardEffects(rec, removeNativeClass = true) {
         if (!rec)
             return;
-        if (removeBmsClass)
-            rec.root?.remove_style_class_name?.(BMS_OPT_IN_CLASS);
+        if (removeNativeClass)
+            rec.root?.remove_style_class_name?.(NATIVE_GLASS_CLASS);
+        if (rec.glassEffect) {
+            try {
+                if (rec.glassLayer?.get_effect('ls-island-backdrop-glass'))
+                    rec.glassLayer.remove_effect_by_name('ls-island-backdrop-glass');
+                rec.glassEffect.destroy();
+            } catch (_e) {
+                // ignore
+            }
+            rec.glassEffect = null;
+        }
         if (rec.lensEffect) {
             try {
                 rec.lensEffect.destroy();
@@ -1261,9 +1377,9 @@ export class IslandView {
         }
     }
 
-    _detachAllCardEffects(removeBmsClass = true) {
+    _detachAllCardEffects(removeNativeClass = true) {
         for (const rec of this._cardMap.values())
-            this._detachCardEffects(rec, removeBmsClass);
+            this._detachCardEffects(rec, removeNativeClass);
     }
 
     _lensParamsForCard() {
@@ -1287,52 +1403,64 @@ export class IslandView {
     }
 
     _syncCardEffects() {
-        const wantShaders =
+        const style = resolveIslandCardStyle(this._config, this._effectiveMode);
+        const wantNativeGlass =
             (this._mode === 'expanded' || this._mode === 'toast') &&
-            this._config?.islandGlassRefraction !== false &&
-            this._effectiveMode !== 'eco-css' &&
-            this._effectiveMode !== 'paused';
+            style === 'liquid-glass';
 
-        if (!wantShaders) {
+        if (!wantNativeGlass) {
             this._detachAllCardEffects(true);
             return;
         }
 
-        const wantBms = this._wantBmsCardBlur();
-        const params = this._lensParamsForCard();
+        const backdropParams = this._backdropParamsForCard(CARD_CORNER_RADIUS);
+        const lensParams = this._lensParamsForCard();
         const dur = this._config?.springDurationMs ?? 190;
         let idx = 0;
         for (const rec of this._cardMap.values()) {
-            const targetActor = rec.lensLayer || rec.root;
-            if (idx >= MAX_SHADER_CARDS || !targetActor) {
+            const glassTarget = rec.glassLayer;
+            const lensTarget = rec.lensLayer || rec.root;
+            if (idx >= MAX_SHADER_CARDS || !glassTarget || !lensTarget) {
                 this._detachCardEffects(rec, true);
                 idx++;
                 continue;
             }
-            if (wantBms)
-                rec.root?.add_style_class_name?.(BMS_OPT_IN_CLASS);
+
+            if (!rec.glassEffect) {
+                try {
+                    const glass = new LiquidBackdropGlassEffect(backdropParams, () => {
+                        rec.root?.remove_style_class_name?.(NATIVE_GLASS_CLASS);
+                    });
+                    glassTarget.add_effect_with_name('ls-island-backdrop-glass', glass);
+                    rec.glassEffect = glass;
+                } catch (_e) {
+                    rec.glassEffect = null;
+                }
+            } else {
+                rec.glassEffect.updateParams(backdropParams);
+            }
+
+            if (rec.glassEffect && !rec.glassEffect.isUnsupported)
+                rec.root?.add_style_class_name?.(NATIVE_GLASS_CLASS);
             else
-                rec.root?.remove_style_class_name?.(BMS_OPT_IN_CLASS);
+                rec.root?.remove_style_class_name?.(NATIVE_GLASS_CLASS);
 
             if (!rec.lensEffect) {
                 try {
-                    const lens = new LiquidLensOverlayEffect(params);
+                    const lens = new LiquidLensOverlayEffect(lensParams);
                     lens.setDurationMs(dur);
-                    targetActor.add_effect_with_name('ls-island-lens', lens);
-                    lens.setHoverTarget(true);
+                    lensTarget.add_effect_with_name('ls-island-lens', lens);
+                    lens.setHoverTarget(Boolean(rec.root?.hover));
                     rec.lensEffect = lens;
                 } catch (_e) {
                     rec.lensEffect = null;
                 }
             } else {
-                rec.lensEffect.updateParams(params);
+                rec.lensEffect.updateParams(lensParams);
                 rec.lensEffect.setDurationMs(dur);
             }
             idx++;
         }
-
-        if (wantBms && this._cardMap.size > 0 && this._overlay)
-            this._notifyBmsPopup(this._overlay);
     }
 
     _reconcileCards(cards) {
@@ -1680,8 +1808,6 @@ export class IslandView {
         this._overlay.remove_all_transitions();
         this._setOverlayInteractive(true);
         this._overlay.visible = true;
-        if (this._wantBmsCardBlur())
-            this._notifyBmsPopup(this._overlay);
 
         if (wasClosed) {
             this._overlay.set_pivot_point(0.5, 0.0);
@@ -1758,12 +1884,10 @@ export class IslandView {
             );
         }
 
-        this._syncOsdBlurClass();
+        this._syncOsdGlass(true);
         this._osdOverlay.remove_all_transitions();
         this._osdOverlay.visible = true;
         this._osdOverlay.opacity = 255;
-        if (this._wantBmsCardBlur())
-            this._notifyBmsPopup(this._osdOverlay);
         if (this._osdTimerId)
             GLib.source_remove(this._osdTimerId);
         this._osdTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, OSD_HIDE_MS, () => {
@@ -1775,8 +1899,10 @@ export class IslandView {
                 duration: 160,
                 mode: Clutter.AnimationMode.EASE_OUT_QUAD,
                 onComplete: () => {
-                    if (this._osdTimerId === 0 && this._osdOverlay)
+                    if (this._osdTimerId === 0 && this._osdOverlay) {
                         this._osdOverlay.visible = false;
+                        this._syncOsdGlass(false);
+                    }
                 },
             });
             return GLib.SOURCE_REMOVE;
@@ -1810,8 +1936,10 @@ export class IslandView {
             GLib.source_remove(this._osdTimerId);
             this._osdTimerId = 0;
         }
-        if (this._osdOverlay)
+        if (this._osdOverlay) {
             this._osdOverlay.visible = false;
+            this._syncOsdGlass(false);
+        }
 
         const fromToast = this._mode === 'toast' && this._overlay?.visible;
         this._mode = 'expanded';
@@ -1825,8 +1953,6 @@ export class IslandView {
         this._overlay.remove_all_transitions();
         this._setOverlayInteractive(true);
         this._overlay.visible = true;
-        if (this._wantBmsCardBlur())
-            this._notifyBmsPopup(this._overlay);
         this._overlay.set_pivot_point(0.5, 0.0);
 
         if (fromToast) {
@@ -1881,7 +2007,12 @@ export class IslandView {
         }
         this._disconnectStageEvents();
         this._releaseModal();
-        this._detachAllCardEffects(immediate);
+        if (immediate) {
+            this._detachAllCardEffects(true);
+        } else {
+            for (const rec of this._cardMap.values())
+                rec.lensEffect?.setHoverTarget(false);
+        }
 
         if (!this._overlay) {
             if (prevMode !== 'closed')
@@ -2089,7 +2220,8 @@ export class IslandView {
             ? activities
             : (activity ? [activity] : []);
         this._unreadNotifCount = unreadNotifCount || 0;
-        this._syncOsdBlurClass();
+        if (this._osdOverlay?.visible)
+            this._syncOsdGlass(true);
 
         if (this._draggingCard) {
             const match = this._activities.find(a => a.id === this._draggingCard.id);
@@ -2152,11 +2284,14 @@ export class IslandView {
             GLib.source_remove(this._osdTimerId);
             this._osdTimerId = 0;
         }
+        this._syncOsdGlass(false);
         if (this._osdOverlay) {
             Main.layoutManager.removeChrome(this._osdOverlay);
             this._osdOverlay.destroy();
             this._osdOverlay = null;
         }
+        this._osdGlassLayer = null;
+        this._osdGlassEffect = null;
         this._tools?.destroy();
         this._tools = null;
         if (this._overviewSigId && Main.overview) {

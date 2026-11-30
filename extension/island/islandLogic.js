@@ -561,3 +561,13 @@ export function selectToastActivities(activities = [], toastIds = []) {
     }
     return {cards, activeToastIds};
 }
+
+export function resolveIslandCardStyle(config, effectiveMode = 'touch-only') {
+    if (effectiveMode === 'paused' || effectiveMode === 'eco-css')
+        return 'frosted-css';
+    if (config?.islandCardStyle === 'frosted-css')
+        return 'frosted-css';
+    if (config?.islandCardStyle === 'liquid-glass')
+        return 'liquid-glass';
+    return config?.islandGlassRefraction === false ? 'frosted-css' : 'liquid-glass';
+}

@@ -218,6 +218,7 @@ export default class LiquidGlassStudioExtension extends Extension {
             islandEnableMpris: s.get_boolean('island-enable-mpris'),
             islandEnableDbusApi: s.get_boolean('island-enable-dbus-api'),
             islandGlassRefraction: s.get_boolean('island-glass-refraction'),
+            islandCardStyle: s.get_string('island-card-style'),
             islandFollowAccent: s.get_boolean('island-follow-accent'),
             islandCompactMaxWidth: s.get_int('island-compact-max-width'),
             islandPillHeight: s.get_int('island-pill-height'),
@@ -368,6 +369,7 @@ export default class LiquidGlassStudioExtension extends Extension {
             ...baseConfig,
             islandCompactMaxWidth: auto.compactMaxWidth ?? baseConfig.islandCompactMaxWidth,
             islandGlassRefraction: baseConfig.islandGlassRefraction && (auto.effectiveRefraction !== false),
+            islandCardStyle: auto.effectiveRefraction === false ? 'frosted-css' : baseConfig.islandCardStyle,
             suppressNonCriticalToast: Boolean(auto.suppressNonCriticalToast),
             springDurationMs: baseConfig.reduceMotion ? 0 : baseConfig.springDurationMs,
         };

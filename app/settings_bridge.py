@@ -256,6 +256,7 @@ class SettingsBridge:
             'island-enable-mpris': s.get_boolean('island-enable-mpris'),
             'island-enable-dbus-api': s.get_boolean('island-enable-dbus-api'),
             'island-glass-refraction': s.get_boolean('island-glass-refraction'),
+            'island-card-style': s.get_string('island-card-style'),
             'island-follow-accent': s.get_boolean('island-follow-accent'),
             'island-compact-max-width': s.get_int('island-compact-max-width'),
             'island-pill-height': s.get_int('island-pill-height'),

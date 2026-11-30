@@ -11,6 +11,7 @@ import {
     normalizeAppRuleKey,
     pushToastId,
     resolveAutomationOverrides,
+    resolveIslandCardStyle,
     selectPrimaryActivity,
     selectToastActivities,
     shouldRelocateClock,
@@ -238,5 +239,13 @@ const disabled = resolveAutomationOverrides({islandEnableAutomation: false}, {ha
 assert(!disabled.suppressNonCriticalToast && disabled.effectiveRefraction && disabled.compactMaxWidth === 280, 'automation opt-out');
 assert(!resolveAutomationOverrides({}, {onBattery: true}).effectiveRefraction, 'battery disables refraction');
 assert(resolveAutomationOverrides({islandCompactMaxWidth: 460}, {monitorWidth: 2560}).compactMaxWidth === 480, 'wide display cap');
+
+// Island card surface style resolution (independent of external plugins)
+assert(resolveIslandCardStyle({syncBlurMyShell: false}, 'touch-only') === 'liquid-glass', 'defaults to built-in liquid-glass even without BMS');
+assert(resolveIslandCardStyle({islandCardStyle: 'liquid-glass', syncBlurMyShell: false}, 'adaptive') === 'liquid-glass', 'explicit liquid-glass in adaptive mode');
+assert(resolveIslandCardStyle({islandCardStyle: 'frosted-css'}, 'touch-only') === 'frosted-css', 'explicit frosted-css respected');
+assert(resolveIslandCardStyle({islandCardStyle: 'liquid-glass'}, 'eco-css') === 'frosted-css', 'eco-css forces frosted-css');
+assert(resolveIslandCardStyle({islandCardStyle: 'liquid-glass'}, 'paused') === 'frosted-css', 'paused forces frosted-css');
+assert(resolveIslandCardStyle({islandGlassRefraction: false}, 'touch-only') === 'frosted-css', 'legacy fallback when islandCardStyle absent');
 
 print('ISLAND_LOGIC_OK');

@@ -112,6 +112,26 @@ export default class LiquidShellPreferences extends ExtensionPreferences {
         settings.bind('island-enabled', islandRow, 'active', Gio.SettingsBindFlags.DEFAULT);
         quickGroup.add(islandRow);
 
+        const cardStyles = [
+            ['liquid-glass', '原生液态玻璃折射（默认 · 独立内置）'],
+            ['frosted-css', '半透明磨砂 CSS 底色（超低功耗）'],
+        ];
+        const cardStyleModel = Gtk.StringList.new(cardStyles.map(m => m[1]));
+        const cardStyleRow = new Adw.ComboRow({
+            title: '通知与卡片背景样式',
+            subtitle: '由灵动岛独立渲染背景折射，不依赖其他第三方扩展',
+            model: cardStyleModel,
+        });
+        const curCardStyle = settings.get_string('island-card-style');
+        const cardStyleIdx = Math.max(0, cardStyles.findIndex(m => m[0] === curCardStyle));
+        cardStyleRow.set_selected(cardStyleIdx);
+        cardStyleRow.connect('notify::selected', () => {
+            const chosen = cardStyles[cardStyleRow.get_selected()];
+            if (chosen)
+                settings.set_string('island-card-style', chosen[0]);
+        });
+        quickGroup.add(cardStyleRow);
+
         page.add(quickGroup);
         window.add(page);
     }

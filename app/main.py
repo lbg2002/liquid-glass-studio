@@ -600,6 +600,16 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             g_look, 'island-pill-glow', '播放时胶囊彩光渐变背景（低功耗）',
             '随当前歌曲/活动主题色显示柔和边缘彩光，无常驻动画唤醒',
         )
+        self._row_island_card_style = self._add_combo_row(
+            g_look,
+            'island-card-style',
+            '通知与卡片背景样式',
+            '默认由灵动岛内置液态玻璃引擎独立渲染，无需依赖其他扩展；可切换为半透明磨砂 CSS 底色',
+            [
+                ('liquid-glass', '原生液态玻璃折射（默认 · 独立内置）'),
+                ('frosted-css', '半透明磨砂 CSS 底色（超低功耗）'),
+            ],
+        )
         self._row_island_refract = self._add_switch_row(
             g_look, 'island-glass-refraction', '展开卡片启用实时液态折射与模糊',
             '受电源/低电量模式自动管理；切为纯 CSS 省电模式时自动关闭着色器',

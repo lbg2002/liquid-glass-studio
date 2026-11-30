@@ -69,8 +69,8 @@ export class DynamicStyle {
             ? (dark ? 'rgba(28, 34, 46, 0.97)' : 'rgba(255, 255, 255, 0.98)')
             : (dark ? 'rgba(28, 34, 48, 0.92)' : 'rgba(255, 255, 255, 0.94)');
         const cardBg = paused
-            ? (dark ? 'rgba(20, 25, 36, 0.97)' : 'rgba(250, 252, 255, 0.98)')
-            : (dark ? 'rgba(22, 27, 38, 0.88)' : 'rgba(248, 251, 255, 0.91)');
+            ? (dark ? 'rgba(20, 25, 36, 0.96)' : 'rgba(250, 252, 255, 0.97)')
+            : (dark ? 'rgba(20, 26, 38, 0.78)' : 'rgba(244, 248, 255, 0.80)');
         const fgPrimary = dark ? '#F7F9FC' : '#141923';
         const fgMuted = dark ? 'rgba(232, 238, 248, 0.82)' : 'rgba(26, 34, 48, 0.78)';
         const chipBg = dark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(18, 24, 36, 0.10)';
@@ -216,18 +216,16 @@ export class DynamicStyle {
     transition-duration: ${durationMs}ms;
 }
 
-.ls-island-card-item.bms-popup-blurred,
-.ls-island-osd-card.bms-popup-blurred {
-    background-color: transparent !important;
+.ls-island-card-glass {
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
 }
 
-.ls-island-card-item.bms-popup-liquid-glass,
-.ls-island-osd-card.bms-popup-liquid-glass {
-    border-top: 1px solid ${rimHighlight} !important;
-    border-left: 1px solid ${rimSide} !important;
-    border-right: 1px solid ${rimSide} !important;
-    border-bottom: 1px solid ${rimBottom} !important;
-    box-shadow: inset 0 1px 0 0 ${rimHighlight} !important;
+.ls-island-card-item.ls-island-native-glass,
+.ls-island-osd-card.ls-island-native-glass {
+    background-color: transparent;
+    border: none;
 }
 
 .ls-island-card-inner {
@@ -442,8 +440,7 @@ export class DynamicStyle {
 
 .ls-island-osd-card {
     min-width: 320px;
-    padding: 10px 18px;
-    spacing: 12px;
+    padding: 0;
     border-radius: 999px;
     background-color: ${cardBg};
     border-top: 1px solid ${rimHighlight};
@@ -452,6 +449,12 @@ export class DynamicStyle {
     border-bottom: 1px solid ${rimBottom};
     box-shadow: ${shadowCard};
     color: ${fgPrimary};
+}
+
+.ls-island-osd-inner {
+    padding: 10px 18px;
+    spacing: 12px;
+    background-color: transparent;
 }
 
 .ls-island-osd-label {
