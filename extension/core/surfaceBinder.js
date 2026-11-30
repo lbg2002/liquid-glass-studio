@@ -277,6 +277,7 @@ export class SurfaceBinder {
                 actor.add_style_class_name('lgs-panel-static-solid');
             else
                 actor.remove_style_class_name('lgs-panel-static-solid');
+            actor.queue_relayout?.();
         } else if (kind === 'panel-btn') {
             actor.add_style_class_name('lgs-panel-button');
         } else if (kind === 'system-osd' || kind === 'system-switcher') {
@@ -706,12 +707,17 @@ export class SurfaceBinder {
             }));
         }
 
-        if (!this._config.topBarTouchLiquid)
-            return;
-
         const boxes = [Main.panel._leftBox, Main.panel._centerBox, Main.panel._rightBox].filter(Boolean);
         for (const box of boxes) {
-            this._watchContainer(box, child => this._bindPanelButtonCandidate(child));
+            if (this._config.topBarTouchLiquid) {
+                for (const child of box.get_children())
+                    this._bindPanelButtonCandidate(child);
+            }
+            this._watchContainerFuture(box, child => {
+                this._watchPanelMenus();
+                if (this._config?.applyTopBar && this._config?.topBarTouchLiquid)
+                    this._bindPanelButtonCandidate(child);
+            });
         }
     }
 

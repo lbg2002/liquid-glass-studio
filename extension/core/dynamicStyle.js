@@ -10,7 +10,27 @@ export class DynamicStyle {
         this._cacheDir = GLib.build_filenamev([GLib.get_user_cache_dir(), 'liquid-glass-studio']);
         this._cssPath = GLib.build_filenamev([this._cacheDir, 'dynamic.css']);
         this._loadedFile = null;
+        this._loadedTheme = null;
+        this._lastConfig = null;
+        this._lastEffectiveMode = 'touch-only';
+        this._applying = false;
         this._interfaceSettings = new Gio.Settings({ schema_id: 'org.gnome.desktop.interface' });
+        this._themeContext = St.ThemeContext.get_for_stage(global.stage);
+        this._themeChangedId = this._themeContext.connect('changed', () => {
+            if (this._applying || !this._lastConfig)
+                return;
+            if (this._lastEffectiveMode === 'paused' && this._lastConfig.islandEnabled === false)
+                return;
+            const curTheme = this._themeContext.get_theme();
+            if (curTheme && curTheme !== this._loadedTheme) {
+                this.apply(this._lastConfig, this._lastEffectiveMode);
+                Main.panel?.queue_relayout?.();
+            }
+        });
+        this._schemeChangedId = this._interfaceSettings.connect('changed::color-scheme', () => {
+            if (!this._applying && this._lastConfig)
+                this.apply(this._lastConfig, this._lastEffectiveMode);
+        });
     }
 
     _isDarkMode() {
@@ -50,7 +70,7 @@ export class DynamicStyle {
             : (dark ? 'rgba(28, 34, 48, 0.92)' : 'rgba(255, 255, 255, 0.94)');
         const cardBg = paused
             ? (dark ? 'rgba(20, 25, 36, 0.97)' : 'rgba(250, 252, 255, 0.98)')
-            : (dark ? 'rgba(22, 27, 38, 0.91)' : 'rgba(248, 251, 255, 0.93)');
+            : (dark ? 'rgba(22, 27, 38, 0.88)' : 'rgba(248, 251, 255, 0.91)');
         const fgPrimary = dark ? '#F7F9FC' : '#141923';
         const fgMuted = dark ? 'rgba(232, 238, 248, 0.82)' : 'rgba(26, 34, 48, 0.78)';
         const chipBg = dark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(18, 24, 36, 0.10)';
@@ -194,6 +214,20 @@ export class DynamicStyle {
     box-shadow: ${shadowCard};
     color: ${fgPrimary};
     transition-duration: ${durationMs}ms;
+}
+
+.ls-island-card-item.bms-popup-blurred,
+.ls-island-osd-card.bms-popup-blurred {
+    background-color: transparent !important;
+}
+
+.ls-island-card-item.bms-popup-liquid-glass,
+.ls-island-osd-card.bms-popup-liquid-glass {
+    border-top: 1px solid ${rimHighlight} !important;
+    border-left: 1px solid ${rimSide} !important;
+    border-right: 1px solid ${rimSide} !important;
+    border-bottom: 1px solid ${rimBottom} !important;
+    box-shadow: inset 0 1px 0 0 ${rimHighlight} !important;
 }
 
 .ls-island-card-inner {
@@ -853,39 +887,70 @@ ${islandCss}
     }
 
     apply(config, effectiveMode) {
-        const theme = St.ThemeContext.get_for_stage(global.stage).get_theme();
-        this._unload(theme);
+        this._lastConfig = config;
+        this._lastEffectiveMode = effectiveMode;
+        const theme = this._themeContext?.get_theme() ?? St.ThemeContext.get_for_stage(global.stage).get_theme();
 
-        if (effectiveMode === 'paused' && config.islandEnabled === false)
-            return;
-
-        GLib.mkdir_with_parents(this._cacheDir, 0o755);
-        const css = this._buildCss(config, effectiveMode);
-        GLib.file_set_contents(this._cssPath, css);
-
-        const file = Gio.File.new_for_path(this._cssPath);
+        this._applying = true;
         try {
-            theme.load_stylesheet(file);
-            this._loadedFile = file;
-        } catch (_err) {
-            this._loadedFile = null;
+            this._unload(this._loadedTheme ?? theme);
+
+            if (effectiveMode === 'paused' && config.islandEnabled === false)
+                return;
+
+            GLib.mkdir_with_parents(this._cacheDir, 0o755);
+            const css = this._buildCss(config, effectiveMode);
+            GLib.file_set_contents(this._cssPath, css);
+
+            const file = Gio.File.new_for_path(this._cssPath);
+            try {
+                theme.load_stylesheet(file);
+                this._loadedFile = file;
+                this._loadedTheme = theme;
+            } catch (_err) {
+                this._loadedFile = null;
+                this._loadedTheme = null;
+            }
+        } finally {
+            this._applying = false;
         }
     }
 
     _unload(theme) {
-        if (!this._loadedFile)
+        if (!this._loadedFile) {
+            this._loadedTheme = null;
             return;
+        }
         try {
-            theme.unload_stylesheet(this._loadedFile);
+            theme?.unload_stylesheet(this._loadedFile);
         } catch (_e) {
             // Ignore already unloaded stylesheet
         }
         this._loadedFile = null;
+        this._loadedTheme = null;
     }
 
     destroy() {
-        const theme = St.ThemeContext.get_for_stage(global.stage).get_theme();
+        if (this._themeChangedId && this._themeContext) {
+            try {
+                this._themeContext.disconnect(this._themeChangedId);
+            } catch (_e) {
+                // ignore
+            }
+            this._themeChangedId = 0;
+        }
+        if (this._schemeChangedId && this._interfaceSettings) {
+            try {
+                this._interfaceSettings.disconnect(this._schemeChangedId);
+            } catch (_e) {
+                // ignore
+            }
+            this._schemeChangedId = 0;
+        }
+        const theme = this._loadedTheme ?? this._themeContext?.get_theme() ?? St.ThemeContext.get_for_stage(global.stage).get_theme();
         this._unload(theme);
+        this._themeContext = null;
+        this._lastConfig = null;
         this._interfaceSettings = null;
     }
 }

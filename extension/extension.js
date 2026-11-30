@@ -52,6 +52,8 @@ export default class LiquidGlassStudioExtension extends Extension {
         this._settings = this.getSettings();
         this._settingsSigId = 0;
         this._syncTimerId = 0;
+        this._startupCompleteSigId = 0;
+        this._postStartupTimerId = 0;
         this._dbusImpl = null;
         this._dbusNameId = 0;
         this._powerState = {
@@ -116,6 +118,34 @@ export default class LiquidGlassStudioExtension extends Extension {
         this._binder.start();
         this._applyAll();
         this._exportDbus();
+
+        if (Main.layoutManager?._startingUp) {
+            this._startupCompleteSigId = Main.layoutManager.connect('startup-complete', () => {
+                if (this._startupCompleteSigId && Main.layoutManager) {
+                    Main.layoutManager.disconnect(this._startupCompleteSigId);
+                    this._startupCompleteSigId = 0;
+                }
+                this._scheduleApply(120);
+                Main.panel?.queue_relayout?.();
+                this._schedulePostStartupRefresh(900);
+            });
+        } else {
+            this._schedulePostStartupRefresh(400);
+        }
+    }
+
+    _schedulePostStartupRefresh(delayMs = 800) {
+        if (this._postStartupTimerId) {
+            GLib.source_remove(this._postStartupTimerId);
+            this._postStartupTimerId = 0;
+        }
+        this._postStartupTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
+            this._postStartupTimerId = 0;
+            this._applyAll();
+            Main.panel?.queue_relayout?.();
+            Main.panel?.queue_redraw?.();
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     _readConfig() {
@@ -542,6 +572,18 @@ export default class LiquidGlassStudioExtension extends Extension {
     }
 
     disable() {
+        if (this._startupCompleteSigId && Main.layoutManager) {
+            try {
+                Main.layoutManager.disconnect(this._startupCompleteSigId);
+            } catch (_e) {
+                // ignore
+            }
+            this._startupCompleteSigId = 0;
+        }
+        if (this._postStartupTimerId) {
+            GLib.source_remove(this._postStartupTimerId);
+            this._postStartupTimerId = 0;
+        }
         if (this._syncTimerId) {
             GLib.source_remove(this._syncTimerId);
             this._syncTimerId = 0;

@@ -6,6 +6,9 @@ import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 import {
     classifyNotificationApp, extractOtpCode, groupNotificationsByApp, matchesBreakthroughKeyword,
 } from '../islandLogic.js';
+import {
+    installBannerGuard, syncBannerSuppression, uninstallBannerGuard,
+} from '../bannerGuard.js';
 
 const FRESH_MS = 6500;
 const PINNED_FRESH_MS = 12000;
@@ -35,8 +38,36 @@ export class NotificationProvider {
         this._items = new Map();         // notifId -> record
         this._nextId = 1;
         this._freshTimerId = 0;
+        this._bannerGuard = null;
         this._savedBannerBlocked = false;
         this._hasSavedBannerBlocked = false;
+    }
+
+    _applyBannerSuppression(tray) {
+        if (!tray)
+            return;
+        const suppress = this._running && this._suppressBanner;
+        if (suppress) {
+            if (!this._bannerGuard)
+                this._bannerGuard = installBannerGuard(tray, () => this._running && this._suppressBanner);
+            if (this._bannerGuard) {
+                syncBannerSuppression(this._bannerGuard, true);
+            } else if ('bannerBlocked' in tray) {
+                if (!this._hasSavedBannerBlocked) {
+                    this._savedBannerBlocked = Boolean(tray._bannerBlocked);
+                    this._hasSavedBannerBlocked = true;
+                }
+                tray.bannerBlocked = true;
+            }
+        } else {
+            if (this._bannerGuard) {
+                syncBannerSuppression(this._bannerGuard, false);
+                this._bannerGuard = null;
+            } else if (this._hasSavedBannerBlocked && 'bannerBlocked' in tray) {
+                tray.bannerBlocked = this._savedBannerBlocked;
+            }
+            this._hasSavedBannerBlocked = false;
+        }
     }
 
     start({suppressBanner = true} = {}) {
@@ -49,13 +80,7 @@ export class NotificationProvider {
         if (!tray)
             return;
 
-        if ('bannerBlocked' in tray) {
-            if (!this._hasSavedBannerBlocked) {
-                this._savedBannerBlocked = Boolean(tray._bannerBlocked);
-                this._hasSavedBannerBlocked = true;
-            }
-            tray.bannerBlocked = this._suppressBanner ? true : this._savedBannerBlocked;
-        }
+        this._applyBannerSuppression(tray);
 
         this._traySignals.push(
             tray.connect('source-added', (_t, source) => this._attachSource(source)),
@@ -69,9 +94,8 @@ export class NotificationProvider {
     setSuppressBanner(enabled) {
         this._suppressBanner = Boolean(enabled);
         const tray = Main.messageTray;
-        if (this._running && tray && 'bannerBlocked' in tray) {
-            tray.bannerBlocked = this._suppressBanner ? true : this._savedBannerBlocked;
-        }
+        if (this._running && tray)
+            this._applyBannerSuppression(tray);
     }
 
     setAppRules({pinnedApps = [], mutedApps = []} = {}) {
@@ -600,8 +624,10 @@ export class NotificationProvider {
         if (tray) {
             for (const sid of this._traySignals)
                 tray.disconnect(sid);
-            if (this._hasSavedBannerBlocked && 'bannerBlocked' in tray)
-                tray.bannerBlocked = this._savedBannerBlocked;
+            this._applyBannerSuppression(tray);
+        } else if (this._bannerGuard) {
+            uninstallBannerGuard(this._bannerGuard);
+            this._bannerGuard = null;
         }
         this._hasSavedBannerBlocked = false;
         this._traySignals = [];

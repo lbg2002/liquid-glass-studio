@@ -413,12 +413,13 @@ export class BmsCoordinator {
                 this._bmsDock.set_boolean('blur', false);
         }
 
-        // 2. Popups (ALL top-bar menus, DateMenu, AppsMenu, QuickSettings, Notifications, Hover Preview)
+        // 2. Popups (ALL top-bar menus, DateMenu, AppsMenu, QuickSettings, Notifications, Hover Preview, Island Cards)
         const anyPopupEnabled = config.applyNotifications
             || config.applyNotificationCenter
             || config.applyQuickSettings
             || config.applyDockPreview
-            || config.applyPanelMenus;
+            || config.applyPanelMenus
+            || (config.islandEnabled && config.islandGlassRefraction);
 
         if (anyPopupEnabled && isActiveShaderMode) {
             const useLivePopup = isDynamic || Boolean(config.popupLiveBackdrop);

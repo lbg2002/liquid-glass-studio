@@ -24,6 +24,7 @@ const TOAST_LEAVE_MS = 1000;
 const MAX_TOAST_CARDS = 3;
 const MAX_SHADER_CARDS = 4;
 const CARD_CORNER_RADIUS = 24;
+const BMS_OPT_IN_CLASS = 'bms-popup-blur-target';
 
 export class IslandView {
     constructor(callbacks = {}) {
@@ -1210,9 +1211,38 @@ export class IslandView {
         }
     }
 
-    _detachCardEffects(rec) {
+    _wantBmsCardBlur() {
+        return Boolean(
+            this._config?.syncBlurMyShell &&
+            this._config?.islandGlassRefraction !== false &&
+            (this._effectiveMode === 'touch-only' || this._effectiveMode === 'adaptive'),
+        );
+    }
+
+    _notifyBmsPopup(actor) {
+        if (!actor)
+            return;
+        try {
+            global.blur_my_shell?._popup?.queue_try_blur?.(actor);
+        } catch (_e) {
+            // ignore if Blur my Shell is absent or incompatible
+        }
+    }
+
+    _syncOsdBlurClass() {
+        if (!this._osdOverlay)
+            return;
+        if (this._wantBmsCardBlur())
+            this._osdOverlay.add_style_class_name?.(BMS_OPT_IN_CLASS);
+        else
+            this._osdOverlay.remove_style_class_name?.(BMS_OPT_IN_CLASS);
+    }
+
+    _detachCardEffects(rec, removeBmsClass = true) {
         if (!rec)
             return;
+        if (removeBmsClass)
+            rec.root?.remove_style_class_name?.(BMS_OPT_IN_CLASS);
         if (rec.lensEffect) {
             try {
                 rec.lensEffect.destroy();
@@ -1231,9 +1261,9 @@ export class IslandView {
         }
     }
 
-    _detachAllCardEffects() {
+    _detachAllCardEffects(removeBmsClass = true) {
         for (const rec of this._cardMap.values())
-            this._detachCardEffects(rec);
+            this._detachCardEffects(rec, removeBmsClass);
     }
 
     _lensParamsForCard() {
@@ -1264,20 +1294,26 @@ export class IslandView {
             this._effectiveMode !== 'paused';
 
         if (!wantShaders) {
-            this._detachAllCardEffects();
+            this._detachAllCardEffects(true);
             return;
         }
 
+        const wantBms = this._wantBmsCardBlur();
         const params = this._lensParamsForCard();
         const dur = this._config?.springDurationMs ?? 190;
         let idx = 0;
         for (const rec of this._cardMap.values()) {
             const targetActor = rec.lensLayer || rec.root;
             if (idx >= MAX_SHADER_CARDS || !targetActor) {
-                this._detachCardEffects(rec);
+                this._detachCardEffects(rec, true);
                 idx++;
                 continue;
             }
+            if (wantBms)
+                rec.root?.add_style_class_name?.(BMS_OPT_IN_CLASS);
+            else
+                rec.root?.remove_style_class_name?.(BMS_OPT_IN_CLASS);
+
             if (!rec.lensEffect) {
                 try {
                     const lens = new LiquidLensOverlayEffect(params);
@@ -1294,6 +1330,9 @@ export class IslandView {
             }
             idx++;
         }
+
+        if (wantBms && this._cardMap.size > 0 && this._overlay)
+            this._notifyBmsPopup(this._overlay);
     }
 
     _reconcileCards(cards) {
@@ -1641,6 +1680,8 @@ export class IslandView {
         this._overlay.remove_all_transitions();
         this._setOverlayInteractive(true);
         this._overlay.visible = true;
+        if (this._wantBmsCardBlur())
+            this._notifyBmsPopup(this._overlay);
 
         if (wasClosed) {
             this._overlay.set_pivot_point(0.5, 0.0);
@@ -1717,9 +1758,12 @@ export class IslandView {
             );
         }
 
+        this._syncOsdBlurClass();
         this._osdOverlay.remove_all_transitions();
         this._osdOverlay.visible = true;
         this._osdOverlay.opacity = 255;
+        if (this._wantBmsCardBlur())
+            this._notifyBmsPopup(this._osdOverlay);
         if (this._osdTimerId)
             GLib.source_remove(this._osdTimerId);
         this._osdTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, OSD_HIDE_MS, () => {
@@ -1781,6 +1825,8 @@ export class IslandView {
         this._overlay.remove_all_transitions();
         this._setOverlayInteractive(true);
         this._overlay.visible = true;
+        if (this._wantBmsCardBlur())
+            this._notifyBmsPopup(this._overlay);
         this._overlay.set_pivot_point(0.5, 0.0);
 
         if (fromToast) {
@@ -1835,7 +1881,7 @@ export class IslandView {
         }
         this._disconnectStageEvents();
         this._releaseModal();
-        this._detachAllCardEffects();
+        this._detachAllCardEffects(immediate);
 
         if (!this._overlay) {
             if (prevMode !== 'closed')
@@ -2043,6 +2089,7 @@ export class IslandView {
             ? activities
             : (activity ? [activity] : []);
         this._unreadNotifCount = unreadNotifCount || 0;
+        this._syncOsdBlurClass();
 
         if (this._draggingCard) {
             const match = this._activities.find(a => a.id === this._draggingCard.id);
