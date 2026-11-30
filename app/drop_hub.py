@@ -37,6 +37,15 @@ SCHEMA_ID = 'org.gnome.shell.extensions.liquid-glass-studio'
 SCHEMA_DIR = ROOT_DIR / 'extension' / 'schemas'
 HUB_APP_ID = 'io.github.lbg2002.LiquidShell.DropHub'
 
+HOVER_EXPAND_IDLE_MS = 60
+HOVER_EXPAND_ACTIVE_MS = 50
+DRAWER_LEAVE_COLLAPSE_MS = 220
+DND_LEAVE_COLLAPSE_MS = 350
+DRAG_OUT_COLLAPSE_MS = 350
+DROP_SUCCESS_COLLAPSE_MS = 1200
+DROP_DUP_COLLAPSE_MS = 900
+PICK_FILES_COLLAPSE_MS = 600
+
 HUB_CSS = """
 window.hub-window {
     background-color: transparent;
@@ -127,13 +136,34 @@ window.hub-window {
     background: linear-gradient(160deg, rgba(30, 37, 54, 0.92), rgba(20, 25, 38, 0.95));
     border: 1px solid rgba(255, 255, 255, 0.24);
     border-radius: 22px;
-    box-shadow: 0 16px 38px rgba(0, 0, 0, 0.46);
+    box-shadow: 0 10px 22px rgba(0, 0, 0, 0.36);
     padding: 14px;
     color: #F6F9FF;
+}
+.hub-drawer.edge-top {
+    border-radius: 0 0 22px 22px;
+    border-top: none;
+}
+.hub-drawer.edge-left {
+    border-radius: 0 22px 22px 0;
+    border-left: none;
+}
+.hub-drawer.edge-right {
+    border-radius: 22px 0 0 22px;
+    border-right: none;
 }
 .hub-drawer.dropping {
     border: 2px solid #7BE0FF;
     background: linear-gradient(160deg, rgba(34, 54, 78, 0.95), rgba(22, 34, 52, 0.97));
+}
+.hub-drawer.dropping.edge-top {
+    border-top: none;
+}
+.hub-drawer.dropping.edge-left {
+    border-left: none;
+}
+.hub-drawer.dropping.edge-right {
+    border-right: none;
 }
 
 .hub-title {
@@ -295,6 +325,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._dialog_open = False
         self._drag_over = False
         self._drag_out_active = False
+        self._pointer_in_drawer = False
         self._hover_expand_id = 0
         self._collapse_timer_id = 0
         self._status_timer_id = 0
@@ -367,10 +398,21 @@ class DropHubWindow(Gtk.ApplicationWindow):
             self._rebuild_list()
 
     def _sync_drawer_margins(self) -> None:
-        self._drawer.set_margin_top(34 if self._edge == 'top' else 0)
-        self._drawer.set_margin_start(36 if self._edge == 'left' else 0)
-        self._drawer.set_margin_end(36 if self._edge == 'right' else 0)
-        self._drawer.set_margin_bottom(0)
+        if self._edge == 'top':
+            self._drawer.set_margin_top(0)
+            self._drawer.set_margin_start(10)
+            self._drawer.set_margin_end(10)
+            self._drawer.set_margin_bottom(14)
+        elif self._edge == 'left':
+            self._drawer.set_margin_top(10)
+            self._drawer.set_margin_start(0)
+            self._drawer.set_margin_end(14)
+            self._drawer.set_margin_bottom(10)
+        else:
+            self._drawer.set_margin_top(10)
+            self._drawer.set_margin_start(14)
+            self._drawer.set_margin_end(0)
+            self._drawer.set_margin_bottom(10)
 
     def _apply_edge_layout(self, edge: str) -> None:
         self._edge = edge
@@ -382,7 +424,9 @@ class DropHubWindow(Gtk.ApplicationWindow):
 
         for cls in ('edge-right', 'edge-left', 'edge-top'):
             self._handle.remove_css_class(cls)
+            self._drawer.remove_css_class(cls)
         self._handle.add_css_class(f'edge-{edge}')
+        self._drawer.add_css_class(f'edge-{edge}')
         if edge in ('left', 'right'):
             self._handle_inner.set_orientation(Gtk.Orientation.VERTICAL)
             self._handle.set_halign(Gtk.Align.END if edge == 'right' else Gtk.Align.START)
@@ -412,9 +456,10 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._dnd.attach_drop_target(overlay)
         self.set_child(overlay)
 
-        # 1) Expanded drawer container (offset neatly beside the persistent Edge Tab)
+        # 1) Expanded drawer container (docked flush against the active edge when expanded)
         self._drawer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self._drawer.add_css_class('hub-drawer')
+        self._drawer.add_css_class(f'edge-{self._edge}')
         self._drawer.set_visible(False)
         self._drawer.set_hexpand(True)
         self._drawer.set_vexpand(True)
@@ -614,6 +659,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
             else:
                 self._handle_grip.set_size_request(4, 42)
             self._handle.set_size_request(hw, hh)
+        self._handle.set_visible(not self._expanded)
 
     def _on_dnd_hover(self, active: bool) -> None:
         if active:
@@ -631,7 +677,8 @@ class DropHubWindow(Gtk.ApplicationWindow):
             if not self._status_timer_id:
                 self._status_lbl.set_visible(False)
             self._sync_handle_visibility_mode()
-            self._schedule_collapse(1400)
+            if not self._pointer_in_drawer:
+                self._schedule_collapse(DND_LEAVE_COLLAPSE_MS)
 
     def _on_drop_paths(self, paths: list[str]) -> int:
         added = self.store.add_paths(paths)
@@ -639,7 +686,8 @@ class DropHubWindow(Gtk.ApplicationWindow):
             self._rebuild_list()
             self.set_expanded(True)
             self._set_status(f'已存入 {added} 项 · 直接按住列表条目拖向其他应用', 3600)
-            self._schedule_collapse(2600)
+            if not self._pointer_in_drawer:
+                self._schedule_collapse(DROP_SUCCESS_COLLAPSE_MS)
             return added
         real_set = set()
         for raw in paths:
@@ -650,7 +698,8 @@ class DropHubWindow(Gtk.ApplicationWindow):
         if any(it.path in real_set for it in self.store.items):
             self.set_expanded(True)
             self._set_status('该文件已在中转站中 · 可直接拖往其他应用', 2600)
-            self._schedule_collapse(1800)
+            if not self._pointer_in_drawer:
+                self._schedule_collapse(DROP_DUP_COLLAPSE_MS)
             return 1
         return 0
 
@@ -661,7 +710,8 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._rebuild_list()
         self.set_expanded(True)
         self._set_status('已存入图片 · 可直接拖往聊天窗或文件夹', 3600)
-        self._schedule_collapse(2600)
+        if not self._pointer_in_drawer:
+            self._schedule_collapse(DROP_SUCCESS_COLLAPSE_MS)
         return 1
 
     def _on_drop_text(self, text: str) -> int:
@@ -671,7 +721,8 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._rebuild_list()
         self.set_expanded(True)
         self._set_status('已存入文本片段 · 可直接拖往其他应用', 3600)
-        self._schedule_collapse(2600)
+        if not self._pointer_in_drawer:
+            self._schedule_collapse(DROP_SUCCESS_COLLAPSE_MS)
         return 1
 
     def _on_drag_out_state(self, active: bool, ids: list[str], cancelled: bool) -> None:
@@ -682,13 +733,14 @@ class DropHubWindow(Gtk.ApplicationWindow):
         if not cancelled and self._auto_remove and ids:
             self.store.remove_ids(ids, keep_temp_until_cleanup=True)
             self._rebuild_list()
-        self._schedule_collapse(900)
+        if not self._pointer_in_drawer:
+            self._schedule_collapse(DRAG_OUT_COLLAPSE_MS)
 
     def _on_handle_enter(self, *_args) -> None:
         if self._hover_expand_id:
             GLib.source_remove(self._hover_expand_id)
         if not self._expanded:
-            delay = 200 if self._is_idle_ghost() else 160
+            delay = HOVER_EXPAND_IDLE_MS if self._is_idle_ghost() else HOVER_EXPAND_ACTIVE_MS
             self._hover_expand_id = GLib.timeout_add(delay, self._finish_hover_expand)
         else:
             self._cancel_collapse_timer()
@@ -697,8 +749,6 @@ class DropHubWindow(Gtk.ApplicationWindow):
         if self._hover_expand_id:
             GLib.source_remove(self._hover_expand_id)
             self._hover_expand_id = 0
-        if self._expanded:
-            self._schedule_collapse(700)
 
     def _finish_hover_expand(self) -> bool:
         self._hover_expand_id = 0
@@ -706,10 +756,13 @@ class DropHubWindow(Gtk.ApplicationWindow):
         return GLib.SOURCE_REMOVE
 
     def _on_drawer_enter(self, *_args) -> None:
+        self._pointer_in_drawer = True
         self._cancel_collapse_timer()
 
     def _on_drawer_leave(self, *_args) -> None:
-        self._schedule_collapse(650)
+        self._pointer_in_drawer = False
+        if self._expanded:
+            self._schedule_collapse(DRAWER_LEAVE_COLLAPSE_MS)
 
     def _cancel_collapse_timer(self) -> None:
         if self._collapse_timer_id:
@@ -747,14 +800,20 @@ class DropHubWindow(Gtk.ApplicationWindow):
     def set_expanded(self, expanded: bool) -> None:
         if self._expanded == expanded:
             return
+        if self._hover_expand_id:
+            GLib.source_remove(self._hover_expand_id)
+            self._hover_expand_id = 0
+        self._cancel_collapse_timer()
         self._expanded = expanded
         if expanded:
-            self._cancel_collapse_timer()
+            self._handle.set_visible(False)
+            self._handle.remove_css_class('expanded')
             self._drawer.set_visible(True)
-            self._handle.add_css_class('expanded')
         else:
+            self._pointer_in_drawer = False
             self._drawer.set_visible(False)
             self._handle.remove_css_class('expanded')
+            self._handle.set_visible(True)
         self._sync_handle_visibility_mode()
         self._update_input_region()
         self.queue_draw()
@@ -793,18 +852,19 @@ class DropHubWindow(Gtk.ApplicationWindow):
             return None
 
         rects: list[cairo.RectangleInt] = []
-        hr = widget_rect(self._handle)
-        if hr is not None:
-            rects.append(cairo.RectangleInt(*hr))
-        else:
-            fallback_rect = self._idle_ghost_rect() if self._is_idle_ghost() else self._handle_rect
-            rects.append(cairo.RectangleInt(*fallback_rect))
         if self._expanded:
             dr = widget_rect(self._drawer)
             if dr is not None:
                 rects.append(cairo.RectangleInt(*dr))
             else:
                 rects.append(cairo.RectangleInt(0, 0, sw, sh))
+        else:
+            hr = widget_rect(self._handle)
+            if hr is not None:
+                rects.append(cairo.RectangleInt(*hr))
+            else:
+                fallback_rect = self._idle_ghost_rect() if self._is_idle_ghost() else self._handle_rect
+                rects.append(cairo.RectangleInt(*fallback_rect))
         region = cairo.Region(rects) if len(rects) > 1 else cairo.Region(rects[0])
         try:
             surface.set_input_region(region)
@@ -989,7 +1049,8 @@ class DropHubWindow(Gtk.ApplicationWindow):
                 self._set_status(f'已加入 {added} 个文件 · 直接拖向其他应用即可')
         except Exception:
             pass
-        self._schedule_collapse(1200)
+        if not self._pointer_in_drawer:
+            self._schedule_collapse(PICK_FILES_COLLAPSE_MS)
 
     def _open_path(self, path: str) -> None:
         try:

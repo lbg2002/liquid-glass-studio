@@ -226,6 +226,11 @@ export class DynamicStyle {
 .ls-island-osd-card.ls-island-native-glass {
     background-color: transparent;
     border: none;
+    border-top: none;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    box-shadow: none;
 }
 
 .ls-island-card-inner {

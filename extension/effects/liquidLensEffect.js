@@ -2,6 +2,7 @@ import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
+import St from 'gi://St';
 
 const SHARED_TEXTURE_CACHE = new WeakMap();
 const SHARED_BOX = new Clutter.ActorBox();
@@ -131,7 +132,11 @@ function getSharedSnippet() {
             SHADER_DECLARATIONS,
             null
         );
-        sharedSnippet.set_replace('cogl_color_out = lgs_liquid_lens();');
+        sharedSnippet.set_replace(
+            'vec4 _lgs_lens_out = lgs_liquid_lens();\n' +
+            'if (_lgs_lens_out.a <= 0.001) discard;\n' +
+            'cogl_color_out = _lgs_lens_out;'
+        );
     }
     return sharedSnippet;
 }
@@ -318,6 +323,7 @@ export const LiquidLensOverlayEffect = GObject.registerClass({
             const pipeline = Cogl.Pipeline.new(context);
             pipeline.set_layer_texture(0, getSharedTexture(context));
             pipeline.set_layer_filters(0, Cogl.PipelineFilter.NEAREST, Cogl.PipelineFilter.NEAREST);
+            pipeline.set_blend('RGBA = ADD(SRC_COLOR, DST_COLOR*(1-SRC_COLOR[A]))');
             pipeline.add_snippet(getSharedSnippet());
 
             const uniformNames = [
@@ -364,9 +370,18 @@ export const LiquidLensOverlayEffect = GObject.registerClass({
         const pressBoost = this._params.pressBoost ?? 0.35;
         const boostedSpecular = Math.min(1.0, (this._params.specular ?? 0.26) + this._press * pressBoost);
 
+        let sf = 1;
+        try {
+            const factor = St.ThemeContext.get_for_stage(global.stage)?.scale_factor;
+            if (typeof factor === 'number' && factor > 0)
+                sf = factor;
+        } catch (_e) {
+            sf = 1;
+        }
+
         set1f('u_size_x', Math.max(2, actor.width));
         set1f('u_size_y', Math.max(2, actor.height));
-        set1f('u_radius', this._params.radius ?? 18);
+        set1f('u_radius', (this._params.radius ?? 18) * sf);
         set1f('u_pointer_x', this._pointerX);
         set1f('u_pointer_y', this._pointerY);
         set1f('u_hover', this._hover);

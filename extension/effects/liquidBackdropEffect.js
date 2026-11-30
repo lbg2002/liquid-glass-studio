@@ -1,6 +1,7 @@
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import GObject from 'gi://GObject';
+import St from 'gi://St';
 
 const SHARED_BOX = new Clutter.ActorBox();
 
@@ -353,7 +354,11 @@ function getGlassSnippet() {
             GLASS_DECLARATIONS,
             null,
         );
-        sharedGlassSnippet.set_replace('cogl_color_out = lgs_backdrop_glass();');
+        sharedGlassSnippet.set_replace(
+            'vec4 _lgs_glass_out = lgs_backdrop_glass();\n' +
+            'if (_lgs_glass_out.a <= 0.001) discard;\n' +
+            'cogl_color_out = _lgs_glass_out;',
+        );
     }
     return sharedGlassSnippet;
 }
@@ -467,6 +472,7 @@ export const LiquidBackdropGlassEffect = GObject.registerClass({
         pipeline.set_layer_texture(0, texture);
         pipeline.set_layer_filters(0, Cogl.PipelineFilter.LINEAR, Cogl.PipelineFilter.LINEAR);
         pipeline.set_layer_wrap_mode(0, Cogl.PipelineWrapMode.CLAMP_TO_EDGE);
+        pipeline.set_blend('RGBA = ADD(SRC_COLOR, DST_COLOR*(1-SRC_COLOR[A]))');
         pipeline.add_snippet(getGlassSnippet());
         const names = [
             'u_size_x', 'u_size_y', 'u_radius', 'u_tex_u', 'u_tex_v', 'u_opacity',
@@ -525,6 +531,15 @@ export const LiquidBackdropGlassEffect = GObject.registerClass({
         this._context = null;
     }
 
+    _getScaleFactor() {
+        try {
+            const factor = St.ThemeContext.get_for_stage(global.stage)?.scale_factor;
+            return (typeof factor === 'number' && factor > 0) ? factor : 1;
+        } catch (_e) {
+            return 1;
+        }
+    }
+
     _uploadGlassUniforms(actor, opacity, texU, texV) {
         const p = this._glassPipeline;
         const l = this._glassLocs;
@@ -532,20 +547,21 @@ export const LiquidBackdropGlassEffect = GObject.registerClass({
             return;
 
         const cfg = this._params;
+        const sf = this._getScaleFactor();
         const tint = cfg.tint || [0.10, 0.13, 0.19, 0.52];
         setUniform1f(p, l, 'u_size_x', Math.max(2, actor.width));
         setUniform1f(p, l, 'u_size_y', Math.max(2, actor.height));
-        setUniform1f(p, l, 'u_radius', cfg.radius ?? 24);
+        setUniform1f(p, l, 'u_radius', (cfg.radius ?? 24) * sf);
         setUniform1f(p, l, 'u_tex_u', texU);
         setUniform1f(p, l, 'u_tex_v', texV);
         setUniform1f(p, l, 'u_opacity', opacity);
 
         setUniform1f(p, l, 'u_strength', cfg.strength ?? 0.92);
-        setUniform1f(p, l, 'u_bezel', cfg.bezel ?? 30);
+        setUniform1f(p, l, 'u_bezel', (cfg.bezel ?? 30) * sf);
         setUniform1f(p, l, 'u_thickness', cfg.thickness ?? 1.5);
         setUniform1f(p, l, 'u_rim_spread', cfg.rimSpread ?? 4.4);
         setUniform1f(p, l, 'u_snell_curve', cfg.snellCurve ?? 0.60);
-        setUniform1f(p, l, 'u_reach', cfg.reach ?? 18);
+        setUniform1f(p, l, 'u_reach', (cfg.reach ?? 18) * sf);
         setUniform1f(p, l, 'u_fringing', cfg.fringing ?? 0.08);
         setUniform1f(p, l, 'u_fresnel', cfg.fresnel ?? 0.88);
         setUniform1f(p, l, 'u_angle', cfg.angle ?? -15);
