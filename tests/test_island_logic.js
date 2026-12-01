@@ -8,6 +8,7 @@ import {
     extractOtpCode,
     formatMs,
     groupNotificationsByApp,
+    isMeetingContext,
     matchesBreakthroughKeyword,
     mergeActivities,
     normalizeAppRuleKey,
@@ -18,6 +19,7 @@ import {
     selectPrimaryActivity,
     selectToastActivities,
     shouldRelocateClock,
+    shouldToastDbusActivity,
 } from '../extension/island/islandLogic.js';
 
 function assert(cond, msg) {
@@ -292,5 +294,23 @@ assert(
     selectPrimaryActivity(mergedMediaPriv, null).current.id === 'mpris:org.mpris.MediaPlayer2.sodam',
     'playing media stays primary above privacy activity',
 );
+
+// Strict meeting context checks & D-Bus toast eligibility
+assert(isMeetingContext('zoom.us Zoom Workplace') === true, 'detects real zoom.us meeting');
+assert(isMeetingContext('wemeetapp') === true, 'detects wemeet');
+assert(isMeetingContext('Google Meet - 团队同步') === true, 'detects Google Meet');
+assert(isMeetingContext('腾讯会议') === true, 'detects Chinese meeting title');
+assert(isMeetingContext('obs-studio') === true, 'detects obs-studio');
+assert(isMeetingContext('firefox How to meet deadlines') === false, 'does not false-trigger on word meet');
+assert(isMeetingContext('code teams.json') === false, 'does not false-trigger on word teams');
+assert(isMeetingContext('antigravity zoom level settings') === false, 'does not false-trigger on word zoom');
+
+const dbusRec1 = {title: '构建完成', body: '耗时 18s', mprisBusName: ''};
+const dbusRec2 = {title: '构建完成', body: '耗时 19s', mprisBusName: ''};
+assert(shouldToastDbusActivity(null, dbusRec1, {}) === true, 'toasts newly pushed standalone D-Bus activity');
+assert(shouldToastDbusActivity(dbusRec1, dbusRec1, {progress: 0.5}) === false, 'skips toast on progress-only update');
+assert(shouldToastDbusActivity(dbusRec1, dbusRec2, {}) === true, 'toasts when D-Bus activity title/body changes');
+assert(shouldToastDbusActivity(null, dbusRec1, {silent: true}) === false, 'respects explicit silent flag');
+assert(shouldToastDbusActivity(null, {...dbusRec1, mprisBusName: 'org.mpris.MediaPlayer2.vlc'}, {}) === false, 'skips toast for MPRIS enrichment');
 
 print('ISLAND_LOGIC_OK');

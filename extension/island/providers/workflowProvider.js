@@ -142,8 +142,10 @@ export class WorkflowProvider {
             }
             if (screenshots && !info.get_size())
                 return;
-            const first = !entry.published;
             entry.published = true;
+            const shouldToast = !entry.temporary && !entry.toasted;
+            if (shouldToast)
+                entry.toasted = true;
             const filename = file.get_basename();
             const card = screenshots ? {
                 id: entry.id, kind: 'status', sourceLabel: '截图', title: '新截图', subtitle: filename,
@@ -160,7 +162,7 @@ export class WorkflowProvider {
                     Gio.content_type_get_generic_icon_name(info.get_content_type() ?? 'application/octet-stream'),
                 actions: [{id: 'open-file', label: '打开'}, {id: 'open-folder', label: '目录'}],
             };
-            this._card(scope, card, 0, first && !entry.temporary);
+            this._card(scope, card, 0, shouldToast);
             if (screenshots && first && scope.active)
                 this._onScreenshotCaptured?.(card);
             if (!entry.temporary) {

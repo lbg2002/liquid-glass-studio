@@ -1,6 +1,8 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
+import {shouldToastDbusActivity} from '../islandLogic.js';
+
 const ISLAND_BUS_NAME = 'io.github.lbg2002.LiquidShell';
 const ISLAND_DBUS_PATH = '/io/github/lbg2002/LiquidShell/Island';
 
@@ -53,8 +55,14 @@ const ISLAND_IFACE_XML = `
 const VALID_KINDS = new Set(['media', 'status', 'progress', 'timer', 'alert']);
 
 export class DbusActivityProvider {
-    constructor(onChanged) {
-        this._onChanged = onChanged;
+    constructor(onChangedOrOpts) {
+        if (typeof onChangedOrOpts === 'function') {
+            this._onChanged = onChangedOrOpts;
+            this._onToastActivity = null;
+        } else {
+            this._onChanged = onChangedOrOpts?.onChanged ?? null;
+            this._onToastActivity = onChangedOrOpts?.onToastActivity ?? null;
+        }
         this._running = false;
         this._activities = new Map(); // appId -> record
         this._ttlTimers = new Map();  // appId -> sourceId
@@ -277,6 +285,7 @@ export class DbusActivityProvider {
                 : Date.now(),
             priority: Number.isFinite(payload.priority) ? Number(payload.priority) : undefined,
         };
+        const prev = this._activities.get(appId) || null;
         this._activities.set(appId, rec);
 
         if (hasTtl) {
@@ -291,6 +300,8 @@ export class DbusActivityProvider {
         this._emit();
         if (rec.kind === 'alert' && (rec.title || rec.body))
             this._emitAlertSignal(rec.sourceLabel || rec.appId, rec.title, rec.body);
+        if (shouldToastDbusActivity(prev, rec, payload))
+            this._onToastActivity?.({id: `dbus:${appId}`, ...rec});
         return true;
     }
 

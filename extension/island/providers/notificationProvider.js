@@ -4,7 +4,8 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 
 import {
-    classifyNotificationApp, extractOtpCode, groupNotificationsByApp, matchesBreakthroughKeyword,
+    classifyNotificationApp, extractOtpCode, groupNotificationsByApp, isMeetingContext,
+    matchesBreakthroughKeyword,
 } from '../islandLogic.js';
 import {
     installBannerGuard, syncBannerSuppression, uninstallBannerGuard,
@@ -14,7 +15,6 @@ const FRESH_MS = 6500;
 const PINNED_FRESH_MS = 12000;
 const MAX_HISTORY = 15;
 const DEFAULT_KEYWORDS = ['紧急', '取件码', '验证码', '@所有人'];
-const MEETING_APP = /(?:^|[^a-z0-9])(?:zoom(?:us)?|tencent(?:meeting)?|voov(?:meeting)?|feishu[-_. ]?meeting|(?:google[-_. ]?)?meet|(?:ms)?teams(?:-for-linux)?|obs(?:-studio)?|wemeet)(?:$|[^a-z0-9])/i;
 
 export class NotificationProvider {
     constructor({onChanged, onIncomingNotification, onActivateWindow} = {}) {
@@ -133,8 +133,7 @@ export class NotificationProvider {
 
     isFocusQuietActive() {
         const {hasFullscreen, activeMeetingApp} = this._focusQuietContext;
-        return this._features.focusAutoQuiet && (Boolean(hasFullscreen) || activeMeetingApp === true ||
-            (typeof activeMeetingApp === 'string' && MEETING_APP.test(activeMeetingApp)));
+        return this._features.focusAutoQuiet && (Boolean(hasFullscreen) || isMeetingContext(activeMeetingApp));
     }
 
     _isKeywordBreakthrough(rec) {
@@ -158,14 +157,6 @@ export class NotificationProvider {
         const Urgency = MessageTray.Urgency;
         const critical = Urgency && notif?.urgency === Urgency.CRITICAL;
         if (this.isFocusQuietActive() && !critical)
-            return false;
-        if (!notif)
-            return true;
-        const urgency = notif.urgency;
-        if (Urgency && urgency === Urgency.LOW)
-            return false;
-        const sourceShowBanners = rec.source?.policy?.showBanners;
-        if (sourceShowBanners === false && !critical)
             return false;
         return true;
     }
@@ -277,9 +268,29 @@ export class NotificationProvider {
         const syncFromNotification = () => {
             if (!this._items.has(id) && !this._snoozed.has(id))
                 return;
-            Object.assign(rec, readNotif());
-            if (this._items.has(id))
-                this._emit();
+            const prevTitle = rec.title;
+            const prevBody = rec.body;
+            const next = readNotif();
+            Object.assign(rec, next);
+            if (!this._items.has(id))
+                return;
+            const contentChanged = (next.title !== prevTitle || next.body !== prevBody) &&
+                Boolean(next.title || next.body);
+            if (contentChanged) {
+                const rule = this._ruleForRecord(rec);
+                const nowMs = Date.now();
+                if (this._isBannerEligible(rec, rule) && (nowMs - (rec.bannerAtMs || 0)) > 400) {
+                    rec.timestamp = nowMs;
+                    rec.freshUntilMs = nowMs + (rule === 'pinned' ? PINNED_FRESH_MS : FRESH_MS);
+                    rec.bannerShown = true;
+                    rec.bannerAtMs = nowMs;
+                    this._rescheduleFreshTimer();
+                    this._emit();
+                    this._onIncomingNotification?.(id);
+                    return;
+                }
+            }
+            this._emit();
         };
 
         rec.sigIds.push(
@@ -319,7 +330,7 @@ export class NotificationProvider {
             rec.freshUntilMs = now + winMs;
             this._rescheduleFreshTimer();
             this._emit();
-            if (!rec.bannerShown || (now - (rec.bannerAtMs || 0) > 250 && !notification.acknowledged)) {
+            if (!rec.bannerShown || (now - (rec.bannerAtMs || 0) > 250)) {
                 rec.bannerShown = true;
                 rec.bannerAtMs = now;
                 this._onIncomingNotification?.(id);

@@ -76,7 +76,10 @@ export class IslandController {
         this._clock = new ClockRelocator();
         this._catalog = new AppCatalog();
         this._mpris = new MprisProvider(() => this._recompute(true));
-        this._dbus = new DbusActivityProvider(() => this._recompute(true));
+        this._dbus = new DbusActivityProvider({
+            onChanged: () => this._recompute(true),
+            onToastActivity: act => this._onProviderToast(act),
+        });
         this._notifications = new NotificationProvider({
             onChanged: () => this._recompute(true),
             onIncomingNotification: notifId => this._onIncomingNotification(notifId),

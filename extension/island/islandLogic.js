@@ -625,3 +625,21 @@ export function buildPrivacyActivity(state = {}) {
         updatedAtMs: Date.now(),
     };
 }
+
+const STRICT_MEETING_RE = /(?:^|[^a-z0-9])(?:zoom\.us|us\.zoom\.zoom|zoom[-_. ]?(?:workplace|meeting)|wemeet(?:app)?|tencent[-_. ]?meeting|voov[-_. ]?meeting|feishu[-_. ]?meeting|google[-_. ]?meet|microsoft[-_. ]?teams|teams-for-linux|obs-studio|com\.obsproject\.studio)(?:$|[^a-z0-9])|腾讯会议|飞书会议|钉钉会议/i;
+
+export function isMeetingContext(activeMeetingApp = '') {
+    if (activeMeetingApp === true)
+        return true;
+    return typeof activeMeetingApp === 'string' && STRICT_MEETING_RE.test(activeMeetingApp);
+}
+
+export function shouldToastDbusActivity(prevRec, nextRec, payload = {}) {
+    if (!nextRec || payload?.silent === true || nextRec.mprisBusName)
+        return false;
+    if (!(nextRec.title || nextRec.body))
+        return false;
+    if (!prevRec)
+        return true;
+    return prevRec.title !== nextRec.title || prevRec.body !== nextRec.body;
+}
