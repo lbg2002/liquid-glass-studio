@@ -55,7 +55,9 @@ def _drop_action(drop: Gdk.Drop) -> Gdk.DragAction:
 
 def _drop_attempts(formats: Gdk.ContentFormats):
     # Check actual MIME offers before asking GDK to deserialize anything; tag category to avoid limit bypass.
-    typed_formats = formats.union_deserialize_gtypes()
+    # Avoid union_deserialize_gtypes(): it consumes a boxed ContentFormats
+    # reference and can crash under PyGObject/GTK 4.14. Match the MIME and
+    # native GType offers directly; keep portal and registered image fallback.
     has_raw_uri = False
     for mime in URI_MIMES:
         if formats.contain_mime_type(mime):
@@ -64,18 +66,24 @@ def _drop_attempts(formats: Gdk.ContentFormats):
             yield mime, URI_MAX_BYTES, 'uri'
     if not has_raw_uri:
         portal_offered = any(formats.contain_mime_type(mime) for mime in PORTAL_MIMES)
-        if portal_offered or typed_formats.contain_gtype(FILE_LIST_TYPE) or formats.contain_gtype(FILE_LIST_TYPE):
+        if portal_offered or formats.contain_gtype(FILE_LIST_TYPE):
             yield FILE_LIST_TYPE, 0, 'uri_typed'
             yield FILE_TYPE, 0, 'uri_typed'
-        elif typed_formats.contain_gtype(FILE_TYPE) or formats.contain_gtype(FILE_TYPE):
+        elif formats.contain_gtype(FILE_TYPE):
             yield FILE_TYPE, 0, 'uri_typed'
     has_raw_img = False
     for mime in IMAGE_MIMES:
         if formats.contain_mime_type(mime):
             has_raw_img = True
             yield mime, IMAGE_MAX_BYTES, 'image'
-    if not has_raw_img and typed_formats.contain_gtype(TEXTURE_TYPE):
-        yield TEXTURE_TYPE, 0, 'image_typed'
+    if not has_raw_img:
+        native_texture = formats.contain_gtype(TEXTURE_TYPE)
+        if not native_texture:
+            offered = set(formats.get_mime_types())
+            native_texture = any(offered.intersection(fmt.get_mime_types())
+                                 for fmt in GdkPixbuf.Pixbuf.get_formats())
+        if native_texture:
+            yield TEXTURE_TYPE, 0, 'image_typed'
     has_raw_txt = False
     for mime in TEXT_MIMES:
         if formats.contain_mime_type(mime):
@@ -285,7 +293,7 @@ class DropHubDndController:
     def _accept(self, target: Gtk.DropTargetAsync, drop: Gdk.Drop) -> bool:
         if self._is_dragging_out() or not _drop_action(drop):
             return False
-        return target.get_formats().match(drop.get_formats().union_deserialize_gtypes())
+        return next(_drop_attempts(drop.get_formats()), None) is not None
 
     def _drag_enter(self, _target, drop: Gdk.Drop, _x: float, _y: float) -> Gdk.DragAction:
         self._on_drag_hover(True)

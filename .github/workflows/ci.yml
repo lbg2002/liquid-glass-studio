@@ -26,3 +26,12 @@ jobs:
           /usr/bin/python3 tests/test_app_bridge.py
           /usr/bin/python3 tests/test_liquid_ctl.py
           dbus-run-session -- xvfb-run -a /usr/bin/python3 -X faulthandler tests/test_drop_hub.py
+      - name: Package verified candidate source
+        run: |
+          mkdir -p dist
+          git archive --format=tar.gz --prefix=liquid-glass-studio/ -o dist/liquid-shell-2.1.0-rc.1.tar.gz HEAD
+      - name: Upload candidate (not a stable release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: liquid-shell-2.1.0-rc.1
+          path: dist/liquid-shell-2.1.0-rc.1.tar.gz

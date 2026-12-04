@@ -14,3 +14,5 @@ Status: desktop integration and weather network benchmarks are not run in the co
 
 ## CI notes
 The first CI run passed strict schema, JS/Python syntax, island logic, banner guard, power policy, settings bridge and CLI tests. The Drop Hub GTK test crashed in the headless environment; rerun the same test under Xvfb and an isolated session bus, without removing or weakening assertions.
+
+The Xvfb rerun also crashed in the existing Drop Hub `_accept()` call to `union_deserialize_gtypes()` (GTK 4.14/PyGObject). Replace the consuming boxed-type operation with explicit MIME/native GType matching and retain the raw/portal/image priority. Keep the original assertions and add portal/image acceptance tests. The GTK 4.14 fix still needs GNOME 50 Wayland live drag/drop validation.
