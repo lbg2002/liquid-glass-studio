@@ -166,6 +166,28 @@ export default class LiquidShellPreferences extends ExtensionPreferences {
             quickGroup.add(cityRow);
         }
 
+        const islandOptions = [["island-idle-style","无活动待机样式",[["fish","微型鱼缸"],["weather","表情＋天气"],["wave","呼吸律动"],["minimal","极简"],["hidden","隐藏（原行为）"]]],["island-expand-trigger","通知展开方式",[["hover","鼠标悬浮"],["click","鼠标点击"]]],["island-animation-style","过渡动画",[["spring","弹性展开"],["smooth","平滑伸缩"],["fade","柔和渐变"],["none","无动画"]]],["island-weather-source","天气数据源",[["auto","自动选择"],["open-meteo","Open-Meteo"],["wttr","wttr.in"]]]];
+        for (const [key, title, options] of islandOptions) {
+            const row = new Adw.ComboRow({title, model: Gtk.StringList.new(options.map(o => o[1]))});
+            row.selected = Math.max(0, options.findIndex(o => o[0] === settings.get_string(key)));
+            row.connect('notify::selected', () => {
+                const option = options[row.selected];
+                if (option)
+                    settings.set_string(key, option[0]);
+            });
+            quickGroup.add(row);
+        }
+        for (const [key, title, min, max, step] of [
+            ['island-animation-duration-ms', '展开动画时长（ms）', 150, 600, 50],
+            ['island-weather-interval-min', '天气刷新间隔（分钟）', 5, 120, 5],
+        ]) {
+            const row = new Adw.SpinRow({title, adjustment: new Gtk.Adjustment({
+                lower: min, upper: max, step_increment: step, page_increment: step,
+                value: settings.get_int(key),
+            }), digits: 0});
+            row.connect('notify::value', () => settings.set_int(key, Math.round(row.value)));
+            quickGroup.add(row);
+        }
         page.add(quickGroup);
         window.add(page);
     }

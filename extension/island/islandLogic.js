@@ -523,6 +523,28 @@ export function mergeActivities(mprisActivities = [], dbusActivities = [], notif
     return combined;
 }
 
+export function idlePillActivity(config = {}, weather = null) {
+    const style = config.islandIdleStyle || 'fish';
+    if (style === 'hidden')
+        return null;
+    const activity = {kind: 'idle', id: 'idle:pill', iconName: 'weather-clear-symbolic', title: 'Liquid Shell'};
+    if (style === 'weather') {
+        const valid = weather && Number.isFinite(weather.temperatureC);
+        activity.title = valid ? `☻  ${Math.round(weather.temperatureC)}°C  ${weather.description || ''}` : '☻  天气待更新';
+        activity.iconName = weather?.iconName || 'weather-few-clouds-symbolic';
+    } else if (style === 'fish') {
+        activity.title = '🐟';
+        activity.iconName = 'emblem-favorite-symbolic';
+    } else if (style === 'wave') {
+        activity.title = '·  ◦  ●  ◦  ·';
+        activity.iconName = 'weather-clear-symbolic';
+    } else {
+        activity.title = 'Liquid Shell';
+        activity.iconName = 'emblem-ok-symbolic';
+    }
+    return activity;
+}
+
 export function selectPrimaryActivity(activities = [], preferredId = null) {
     if (!activities.length)
         return {current: null, list: [], index: -1};
@@ -547,16 +569,19 @@ export function selectToastActivities(activities = [], toastIds = []) {
         return {cards: [], activeToastIds: []};
     const byId = new Map();
     for (const act of activities) {
-        if (act?.id)
+        if (act?.id) {
             byId.set(act.id, act);
+            for (const alias of act.groupedIds || [])
+                byId.set(alias, act);
+        }
     }
     const cards = [];
     const activeToastIds = [];
     for (const id of toastIds) {
         const match = byId.get(id);
-        if (match) {
+        if (match && !activeToastIds.includes(match.id)) {
             cards.push(match);
-            activeToastIds.push(id);
+            activeToastIds.push(match.id);
         }
     }
     return {cards, activeToastIds};

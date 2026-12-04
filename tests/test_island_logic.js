@@ -16,6 +16,7 @@ import {
     resolveAutomationOverrides,
     resolveIslandCardStyle,
     sanitizeWeatherCity,
+    idlePillActivity,
     selectPrimaryActivity,
     selectToastActivities,
     shouldRelocateClock,
@@ -314,3 +315,11 @@ assert(shouldToastDbusActivity(null, dbusRec1, {silent: true}) === false, 'respe
 assert(shouldToastDbusActivity(null, {...dbusRec1, mprisBusName: 'org.mpris.MediaPlayer2.vlc'}, {}) === false, 'skips toast for MPRIS enrichment');
 
 print('ISLAND_LOGIC_OK');
+
+// Idle display is not a real activity and must not displace notifications or media.
+assert(idlePillActivity({islandIdleStyle:'hidden'}) === null, 'hidden idle preserves old behavior');
+assert(idlePillActivity({}).kind === 'idle', 'idle fallback is visible');
+assert(idlePillActivity({islandIdleStyle:'weather'}, {temperatureC:18, description:'多云'}).title.includes('18°C'), 'weather idle uses cached summary');
+const groupedToast = {id:'notif:new', groupedIds:['notif:new','notif:old'], kind:'notification'};
+const groupedToastResult = selectToastActivities([groupedToast], ['notif:old','notif:new']);
+assert(groupedToastResult.cards.length === 1 && groupedToastResult.activeToastIds[0] === 'notif:new', 'group lead changes do not drop or duplicate toast');

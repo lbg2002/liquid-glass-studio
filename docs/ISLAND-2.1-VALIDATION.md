@@ -1,0 +1,13 @@
+# Liquid Shell 2.1 candidate
+This branch keeps the existing card actors, lens/backdrop shaders, media controls, native notification actions, app rules, D-Bus APIs and Drop Hub. The new idle presentation is a view-only fallback, not an activity.
+ 
+Defaults: fish idle, hover expansion, spring-style 300 ms animation, weather auto source and 15-minute refresh. The weather provider uses Open-Meteo with a configured location and existing wttr.in IP lookup for empty city; auto mode falls back to wttr.in. Open-Meteo conditions are model-derived, not official severe-weather warnings. Existing wttr.in warnings remain available in wttr mode. Set weather source to wttr.in if that feature is required. No precise desktop location permission is requested.
+ 
+## Required validation before release
+- All existing tests, strict schemas, JS and Python syntax checks, packaging.
+- GNOME Shell 50 Wayland: no activity, first eligible toast, successive/grouped notifications, notification DND and muted/pinned rules, auto collapse, rapidly entering/leaving, wheel volume, middle/right click, media scrubbing, quick reply and tools, Escape, clicking another app, lock/unlock, overview, sleep/wake, disable/re-enable.
+- Check the original glass lens/refraction and shadow visually, including low-power CSS and dual-monitor positions.
+- Weather: offline startup, restoration, retries, repeated intervals, city changes while requesting, explicit and auto sources, invalid city, retained cached results and disabled feature.
+- Measure idle resource use, reduced motion, pause when unmapped/locked; verify no duplicate timeouts or stale callbacks.
+ 
+Status: desktop integration and weather network benchmarks are not run in the connector environment. Do not mark the candidate as stable before these checks.

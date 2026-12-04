@@ -420,6 +420,12 @@
       <default>''</default>
       <summary>Global city name or lat,lon coordinates for Dynamic Island weather (empty = auto IP location)</summary>
     </key>
+    <key type="s" name="island-idle-style"><default>'fish'</default></key>
+    <key type="s" name="island-expand-trigger"><default>'hover'</default></key>
+    <key type="s" name="island-animation-style"><default>'spring'</default></key>
+    <key type="i" name="island-animation-duration-ms"><default>300</default><range min="150" max="600"/></key>
+    <key type="s" name="island-weather-source"><default>'auto'</default></key>
+    <key type="i" name="island-weather-interval-min"><default>15</default><range min="5" max="120"/></key>
     <key type="s" name="island-pill-wheel-action"><default>'volume'</default></key>
     <key type="s" name="panel-double-click-action"><default>'none'</default></key>
     <key type="b" name="top-bar-smart-adaptive"><default>true</default></key>

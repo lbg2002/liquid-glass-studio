@@ -41,6 +41,9 @@ export class IslandView {
         // View state: 'closed' | 'toast' | 'expanded'
         this._mode = 'closed';
         this._toastIds = [];
+        this._hoverOpened = false;
+        this._hoverCloseId = 0;
+        this._idleAnimationKey = '';
         this._pendingPillUpdate = null;
         this._replyTarget = null;
         this._lastWheelMs = 0;
@@ -119,14 +122,19 @@ export class IslandView {
     _connectShellLifecycle() {
         if (Main.overview) {
             this._overviewSigId = Main.overview.connect('showing', () => {
+                this._stopIdleAnimation();
+                this._cancelHoverClose();
                 if (this._mode !== 'closed')
                     this.collapse(true);
             });
+            this._overviewHiddenSigId = Main.overview.connect('hidden', () => this._syncIdleAnimation());
         }
         if (Main.sessionMode) {
             this._sessionSigId = Main.sessionMode.connect('updated', () => {
+                this._cancelHoverClose();
                 if (this._mode !== 'closed')
                     this.collapse(true);
+                this._syncIdleAnimation();
             });
         }
     }
@@ -166,11 +174,15 @@ export class IslandView {
             layout_manager: new Clutter.FixedLayout(),
         });
         this._pillViewport.add_child(this._pillLabel);
+        this._idleDecoration = new St.Label({text: '', visible: false, reactive: false,
+            y_align: Clutter.ActorAlign.CENTER});
+        this._pillViewport.add_child(this._idleDecoration);
         this._pillViewport.connect('notify::allocation', () => {
             const w = Math.round(this._pillViewport?.get_width?.() || 0);
             if (w > 8 && w !== this._lastViewportW) {
                 this._lastViewportW = w;
                 this._scheduleMarqueeSync();
+                this._syncIdleAnimation();
             }
         });
 
@@ -262,7 +274,18 @@ export class IslandView {
             }
             this._scheduleMarqueeSync();
         });
-        this._button.connect('notify::hover', () => this._scheduleMarqueeSync());
+        this._button.connect('notify::hover', () => {
+            this._scheduleMarqueeSync();
+            this._syncHoverExpansion();
+        });
+        this._button.connect('notify::mapped', () => {
+            if (!this._button.mapped) {
+                this._cancelHoverClose();
+                this._stopIdleAnimation();
+            } else {
+                this._syncIdleAnimation();
+            }
+        });
         this._button.connect('notify::allocation', () => {
             if (this._mode !== 'closed' && this._overlay?.visible)
                 this._positionOverlay();
@@ -285,6 +308,10 @@ export class IslandView {
         });
 
         this._overlay.connect('notify::hover', () => {
+            if (this._mode === 'expanded') {
+                this._syncHoverExpansion();
+                return;
+            }
             if (this._mode !== 'toast')
                 return;
             if (this._overlay.hover) {
@@ -1793,12 +1820,103 @@ export class IslandView {
                     return Clutter.EVENT_STOP;
                 }
                 if (!this._overlay?.contains(targetActor)) {
+                    const hoverOpened = this._hoverOpened;
                     this.collapse(false);
-                    return Clutter.EVENT_STOP;
+                    return hoverOpened ? Clutter.EVENT_PROPAGATE : Clutter.EVENT_STOP;
                 }
             }
             return Clutter.EVENT_PROPAGATE;
         });
+    }
+
+    _cancelHoverClose() {
+        if (this._hoverCloseId) {
+            GLib.Source.remove(this._hoverCloseId);
+            this._hoverCloseId = 0;
+        }
+    }
+
+    _syncHoverExpansion() {
+        this._cancelHoverClose();
+        if (this._destroyed || this._config?.islandExpandTrigger === 'click' ||
+            !this._config?.islandEnabled || Main.overview?.visible || Main.sessionMode?.isLocked)
+            return;
+        if (this._button?.hover) {
+            if (this._mode === 'closed' && this._activities.length)
+                this.expand(false, true);
+            return;
+        }
+        if (this._mode !== 'expanded' || !this._hoverOpened || this._overlay?.hover)
+            return;
+        this._hoverCloseId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 320, () => {
+            this._hoverCloseId = 0;
+            if (this._mode === 'expanded' && this._hoverOpened &&
+                !this._button?.hover && !this._overlay?.hover && !this._isPointerInsideOverlay() &&
+                !this._draggingCard && !this._replyTarget && !this._tools?.activeTool)
+                this.collapse(false);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _animationSpec(opening) {
+        const style = this._config?.islandAnimationStyle || 'spring';
+        const disabled = this._config?.reduceMotion || style === 'none';
+        const duration = disabled ? 0 : Math.max(150, Math.min(600, Number(this._config?.islandAnimationDurationMs) || 300));
+        const mode = style === 'spring' && opening ? Clutter.AnimationMode.EASE_OUT_BACK :
+            opening ? Clutter.AnimationMode.EASE_OUT_CUBIC : Clutter.AnimationMode.EASE_IN_CUBIC;
+        const fade = style === 'fade' || disabled;
+        return {duration: opening ? duration : Math.round(duration * 0.75), mode,
+            scaleX: fade ? 1 : opening ? 0.90 : 0.94,
+            scaleY: fade ? 1 : opening ? 0.78 : 0.86,
+            offset: fade ? 0 : -10};
+    }
+
+    _stopIdleAnimation() {
+        this._idleAnimationKey = '';
+        if (!this._idleDecoration)
+            return;
+        this._idleDecoration.remove_all_transitions();
+        this._idleDecoration.translation_x = 0;
+        this._idleDecoration.opacity = 255;
+        this._idleDecoration.visible = false;
+        if (this._pillLabel)
+            this._pillLabel.visible = true;
+    }
+
+    _syncIdleAnimation() {
+        const style = this._config?.islandIdleStyle || 'fish';
+        const animate = this._config?.islandEnabled && !this._activity && this._mode === 'closed' &&
+            this._button?.mapped && !Main.overview?.visible && !Main.sessionMode?.isLocked &&
+            !this._config?.reduceMotion && !['paused', 'eco-css'].includes(this._effectiveMode) &&
+            ['fish', 'wave'].includes(style);
+        const width = Math.round(this._pillViewport?.get_width() || 0);
+        if (!animate || width < 45) {
+            this._stopIdleAnimation();
+            return;
+        }
+        const key = style + ':' + width;
+        if (this._idleAnimationKey === key)
+            return;
+        this._stopIdleAnimation();
+        this._stopPillMarquee();
+        this._idleAnimationKey = key;
+        this._pillLabel.visible = false;
+        const actor = this._idleDecoration;
+        actor.text = style === 'fish' ? '🐟  🫧' : '·  ◦  ●  ◦  ·';
+        actor.visible = true;
+        const [, naturalWidth] = actor.get_preferred_width(-1);
+        const distance = Math.max(0, width - naturalWidth - 4);
+        actor.set_position(0, Math.max(0, Math.round((this._pillViewport.height - actor.get_preferred_height(-1)[1]) / 2)));
+        const cycle = forward => {
+            if (this._destroyed || this._idleAnimationKey !== key)
+                return;
+            actor.ease({translation_x: forward ? distance : 0,
+                opacity: style === 'wave' && !forward ? 125 : 255,
+                duration: style === 'fish' ? 6500 : 3000,
+                mode: Clutter.AnimationMode.EASE_IN_OUT_SINE,
+                onComplete: () => cycle(!forward)});
+        };
+        cycle(true);
     }
 
     toggleExpanded() {
@@ -1831,6 +1949,8 @@ export class IslandView {
 
         const wasClosed = this._mode === 'closed';
         this._mode = 'toast';
+        this._stopIdleAnimation();
+        this._cancelHoverClose();
         this._disconnectStageEvents();
         this._releaseModal();
 
@@ -1849,16 +1969,17 @@ export class IslandView {
 
         if (wasClosed) {
             this._overlay.set_pivot_point(0.5, 0.0);
-            this._overlay.set_scale(0.94, 0.88);
-            this._overlay.translation_y = -12;
+            const spec = this._animationSpec(true);
+            this._overlay.set_scale(spec.scaleX, spec.scaleY);
+            this._overlay.translation_y = spec.offset;
             this._overlay.opacity = 0;
             this._overlay.ease({
                 scale_x: 1.0,
                 scale_y: 1.0,
                 translation_y: 0,
                 opacity: 255,
-                duration: 210,
-                mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                duration: spec.duration,
+                mode: spec.mode,
             });
         } else {
             this._overlay.set_scale(1.0, 1.0);
@@ -1965,7 +2086,7 @@ export class IslandView {
         this._tools?.showPinnedScreenshot(filePath);
     }
 
-    expand(allowEmpty = false) {
+    expand(allowEmpty = false, hoverOpened = false) {
         if (!this._activities.length && !allowEmpty && !this._tools?.activeTool)
             return;
         if (this._mode === 'expanded' && this._overlay?.visible && this._overlay.opacity > 0)
@@ -1974,7 +2095,11 @@ export class IslandView {
         this._hideOsdImmediate();
 
         const fromToast = this._mode === 'toast' && this._overlay?.visible;
+        const reversing = this._mode === 'closed' && this._overlay?.visible;
         this._mode = 'expanded';
+        this._hoverOpened = hoverOpened;
+        this._cancelHoverClose();
+        this._stopIdleAnimation();
         this._toastIds = [];
         this._cancelToastTimer();
         this._callbacks.onExpandRefresh?.();
@@ -1992,16 +2117,19 @@ export class IslandView {
             this._overlay.translation_y = 0;
             this._overlay.opacity = 255;
         } else {
-            this._overlay.set_scale(0.90, 0.78);
-            this._overlay.translation_y = -10;
-            this._overlay.opacity = 0;
+            const spec = this._animationSpec(true);
+            if (!reversing) {
+                this._overlay.set_scale(spec.scaleX, spec.scaleY);
+                this._overlay.translation_y = spec.offset;
+                this._overlay.opacity = 0;
+            }
             this._overlay.ease({
                 scale_x: 1.0,
                 scale_y: 1.0,
                 translation_y: 0,
                 opacity: 255,
-                duration: 210,
-                mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                duration: spec.duration,
+                mode: spec.mode,
                 onComplete: () => {
                     if (this._mode === 'expanded')
                         this._updateAllCardProgress();
@@ -2009,7 +2137,8 @@ export class IslandView {
             });
         }
 
-        this._acquireModal();
+        if (!hoverOpened)
+            this._acquireModal();
         this._connectStageEvents();
         this._schedulePostLayoutReposition();
         this._syncProgressTimer();
@@ -2019,6 +2148,8 @@ export class IslandView {
     collapse(immediate = false) {
         const prevMode = this._mode;
         this._mode = 'closed';
+        this._hoverOpened = false;
+        this._cancelHoverClose();
         this._toastIds = [];
         this._draggingCard = null;
         this._replyTarget = null;
@@ -2061,24 +2192,27 @@ export class IslandView {
             this._overlay.translation_y = 0;
             this._overlay.set_scale(1.0, 1.0);
             this._reconcileCards([]);
+            this._syncIdleAnimation();
             if (prevMode !== 'closed')
                 this._callbacks.onViewModeChanged?.();
             return;
         }
 
+        const spec = this._animationSpec(false);
         this._overlay.ease({
-            scale_x: 0.94,
-            scale_y: 0.86,
-            translation_y: -10,
+            scale_x: spec.scaleX,
+            scale_y: spec.scaleY,
+            translation_y: spec.offset,
             opacity: 0,
-            duration: 150,
-            mode: Clutter.AnimationMode.EASE_IN_CUBIC,
+            duration: spec.duration,
+            mode: spec.mode,
             onComplete: () => {
                 if (this._mode === 'closed' && this._overlay) {
                     this._overlay.visible = false;
                     this._overlay.translation_y = 0;
                     this._overlay.set_scale(1.0, 1.0);
                     this._reconcileCards([]);
+                    this._syncIdleAnimation();
                 }
             },
         });
@@ -2149,6 +2283,8 @@ export class IslandView {
     }
 
     _syncPillMarquee() {
+        if (this._idleAnimationKey)
+            return;
         if (!this._pillLabel || !this._pillViewport || this._destroyed || !this._container?.visible)
             return;
         this._stopPillMarquee();
@@ -2244,7 +2380,7 @@ export class IslandView {
         this._syncPrivacyDot();
     }
 
-    render({config, effectiveMode, activity, activities, unreadNotifCount, isClockRelocated}) {
+    render({config, effectiveMode, activity, idleActivity = null, activities, unreadNotifCount, isClockRelocated}) {
         this._config = config || {};
         this._effectiveMode = effectiveMode || 'touch-only';
         this._activity = activity || null;
@@ -2272,7 +2408,10 @@ export class IslandView {
                 this._finishScrub(false);
         }
 
-        if (!this._config.islandEnabled || !this._activity) {
+        const pillActivity = this._activity || idleActivity;
+        if (!this._config.islandEnabled || !pillActivity) {
+            this._stopIdleAnimation();
+            this._cancelHoverClose();
             this._toastIds = [];
             this._pendingPillUpdate = null;
             if (this._container)
@@ -2290,7 +2429,7 @@ export class IslandView {
 
         const pillPayload = {
             config: this._config,
-            activity: this._activity,
+            activity: pillActivity,
             unreadNotifCount: this._unreadNotifCount,
         };
         if (this._button?.pressed) {
@@ -2300,6 +2439,7 @@ export class IslandView {
             this._applyPillUi(pillPayload);
         }
 
+        this._syncIdleAnimation();
         if (this._mode !== 'closed') {
             const cards = this._cardsForCurrentMode();
             if (cards.length === 0 && !(this._mode === 'expanded' && this._tools?.activeTool)) {
@@ -2314,6 +2454,8 @@ export class IslandView {
 
     destroy() {
         this._destroyed = true;
+        this._cancelHoverClose();
+        this._stopIdleAnimation();
         this._stopPillMarquee();
         this.collapse(true);
         this._hideOsdImmediate();
@@ -2326,6 +2468,10 @@ export class IslandView {
         this._osdGlassEffect = null;
         this._tools?.destroy();
         this._tools = null;
+        if (this._overviewHiddenSigId && Main.overview) {
+            Main.overview.disconnect(this._overviewHiddenSigId);
+            this._overviewHiddenSigId = 0;
+        }
         if (this._overviewSigId && Main.overview) {
             Main.overview.disconnect(this._overviewSigId);
             this._overviewSigId = 0;

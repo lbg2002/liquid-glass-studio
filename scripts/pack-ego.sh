@@ -14,6 +14,7 @@ gnome-extensions pack "${EXT_DIR}" \
     --out-dir="${OUT_DIR}" \
     --extra-source=core \
     --extra-source=effects \
+    --extra-source=island \
     --extra-source=shared \
     --schema="schemas/org.gnome.shell.extensions.liquid-glass-studio.gschema.xml"
 

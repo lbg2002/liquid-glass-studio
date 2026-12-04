@@ -557,6 +557,14 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
                 ('none', '关闭滚轮手势'),
             ],
         )
+        self._add_combo_row(g_main, 'island-idle-style', '无活动待机样式', '不影响现有通知、媒体及硬件活动', [['fish','微型鱼缸'],['weather','表情＋天气'],['wave','呼吸律动'],['minimal','极简'],['hidden','隐藏（原行为）']])
+        self._add_combo_row(g_main, 'island-expand-trigger', '通知展开方式', '悬浮展开不抢占桌面输入，点击模式保留原行为', [['hover','鼠标悬浮'],['click','鼠标点击']])
+        self._add_combo_row(g_main, 'island-animation-style', '过渡动画', '保留原有液态玻璃与磨砂渲染', [['spring','弹性展开'],['smooth','平滑伸缩'],['fade','柔和渐变'],['none','无动画']])
+        self._add_combo_row(g_main, 'island-weather-source', '天气数据源', '自动选择优先 Open-Meteo（城市/坐标），保留 wttr.in 备用', [['auto','自动选择'],['open-meteo','Open-Meteo'],['wttr','wttr.in']])
+        self._add_slider_row(g_main, 'island-animation-duration-ms', '展开动画时长',
+            '使用系统减少动态效果设置时自动关闭动画', 150, 600, 50, is_int=True, unit='ms', mark_custom=False)
+        self._add_slider_row(g_main, 'island-weather-interval-min', '天气自动刷新间隔',
+            '失败自动重试；关闭天气功能且不使用天气待机时停止', 5, 120, 5, is_int=True, unit='分钟', mark_custom=False)
         self._row_panel_dbl = self._add_combo_row(
             g_main,
             'panel-double-click-action',
