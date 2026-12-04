@@ -16,3 +16,6 @@ Status: desktop integration and weather network benchmarks are not run in the co
 The first CI run passed strict schema, JS/Python syntax, island logic, banner guard, power policy, settings bridge and CLI tests. The Drop Hub GTK test crashed in the headless environment; rerun the same test under Xvfb and an isolated session bus, without removing or weakening assertions.
 
 The Xvfb rerun also crashed in the existing Drop Hub `_accept()` call to `union_deserialize_gtypes()` (GTK 4.14/PyGObject). Replace the consuming boxed-type operation with explicit MIME/native GType matching and retain the raw/portal/image priority. Keep the original assertions and add portal/image acceptance tests. The GTK 4.14 fix still needs GNOME 50 Wayland live drag/drop validation.
+
+## RC2 feedback
+Original colored SVG whale (no external asset or trademark copy), 10 Hz position updates, 46-second default continuous clipped path, reduced-motion/power-policy static fallback. Weather icon uses condition-dependent color without face. Signature with color and weight controls. Overlay visibility initialized before mapping, single deferred reveal with cancellation token, bounded opacity, preserved ongoing toast transitions and hover grace. Existing glass effects untouched. Desktop flicker and power still require live GNOME 50 confirmation.

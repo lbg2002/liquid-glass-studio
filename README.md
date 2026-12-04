@@ -214,3 +214,6 @@ gjs -m tests/test_power_policy.js
 ## 开源协议
 
 本项目基于 **GNU General Public License v3.0 (GPL-3.0)** 发布，详见 [LICENSE](LICENSE)。
+
+### 2.1 候选版待机样式
+鲸游（原 fish 设置兼容）、彩色天气（无表情）、个性签名（文字、颜色、粗体）、律动、极简和隐藏。鲸游默认 46 秒完整周期、10 Hz 位置更新，支持 30–90 秒；减少动态效果或省电时静态显示。通知玻璃样式保持不变。

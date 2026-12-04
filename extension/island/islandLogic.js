@@ -523,21 +523,57 @@ export function mergeActivities(mprisActivities = [], dbusActivities = [], notif
     return combined;
 }
 
+export function normalizeIdleStyle(style) {
+    return style === 'fish' || !style ? 'whale' : style;
+}
+
+export function idleSignatureColor(value) {
+    const raw = String(value || '').trim();
+    if (/^#[0-9a-f]{6}$/i.test(raw))
+        return raw;
+    const m = raw.match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*(?:0(?:\.\d+)?|1(?:\.0+)?))?\s*\)$/i);
+    if (m && m.slice(1,4).every(n => Number(n) <= 255))
+        return '#' + m.slice(1,4).map(n => Number(n).toString(16).padStart(2,'0')).join('');
+    return '#8EDBFF';
+}
+
+export function idleWeatherColor(icon = '') {
+    if (icon.includes('night')) return '#A8B9FF';
+    if (icon.includes('storm')) return '#C4A1FA';
+    if (icon.includes('snow')) return '#B8E8FF';
+    if (icon.includes('showers')) return '#71B9FF';
+    if (icon.includes('clear') || icon.includes('few-clouds')) return '#FFC66D';
+    return '#B8CDDF';
+}
+
+// A continuous closed path: facing changes only when fully outside the clip.
+export function whaleFrame(elapsedMs, width, height, actorW = 36, actorH = 22, periodSec = 46) {
+    const t = Math.max(0, elapsedMs) / (Math.max(30, periodSec) * 1000) * Math.PI * 2;
+    const x = width / 2 - (width / 2 + actorW / 2 + 8) * Math.cos(t) - actorW / 2;
+    const y = (height - actorH) / 2 + (height * 0.48 + actorH * 0.18) * Math.sin(2 * t);
+    return {x, y, facing: Math.sin(t) >= 0 ? 1 : -1};
+}
+
 export function idlePillActivity(config = {}, weather = null) {
-    const style = config.islandIdleStyle || 'fish';
+    const style = normalizeIdleStyle(config.islandIdleStyle);
     if (style === 'hidden')
         return null;
-    const activity = {kind: 'idle', id: 'idle:pill', iconName: 'weather-clear-symbolic', title: 'Liquid Shell'};
+    const activity = {kind: 'idle', id: 'idle:pill', idleStyle: style, iconName: 'weather-clear-symbolic', title: 'Liquid Shell'};
     if (style === 'weather') {
         const valid = weather && Number.isFinite(weather.temperatureC);
-        activity.title = valid ? `☻  ${Math.round(weather.temperatureC)}°C  ${weather.description || ''}` : '☻  天气待更新';
+        activity.title = valid ? [`${Math.round(weather.temperatureC)}°C`, config.islandWeatherCompact ? '' : weather.description || '', config.islandWeatherShowCity ? weather.city || '' : ''].filter(Boolean).join('  ') : '天气待更新';
         activity.iconName = weather?.iconName || 'weather-few-clouds-symbolic';
-    } else if (style === 'fish') {
-        activity.title = '🐟';
-        activity.iconName = 'emblem-favorite-symbolic';
+        activity.iconColor = idleWeatherColor(activity.iconName);
+    } else if (style === 'whale') {
+        activity.title = '鲸游';
+        activity.iconName = 'emblem-ok-symbolic';
+    } else if (style === 'signature') {
+        activity.title = String(config.islandSignatureText || '').replace(/\s+/g, ' ').trim().slice(0, 120) || 'Stay curious';
+        activity.textColor = idleSignatureColor(config.islandSignatureColor);
+        activity.bold = Boolean(config.islandSignatureBold);
     } else if (style === 'wave') {
         activity.title = '·  ◦  ●  ◦  ·';
-        activity.iconName = 'weather-clear-symbolic';
+        activity.iconColor = '#78D9EC';
     } else {
         activity.title = 'Liquid Shell';
         activity.iconName = 'emblem-ok-symbolic';

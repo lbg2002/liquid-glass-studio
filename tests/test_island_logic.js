@@ -17,6 +17,8 @@ import {
     resolveIslandCardStyle,
     sanitizeWeatherCity,
     idlePillActivity,
+    whaleFrame,
+    idleSignatureColor,
     selectPrimaryActivity,
     selectToastActivities,
     shouldRelocateClock,
@@ -323,3 +325,15 @@ assert(idlePillActivity({islandIdleStyle:'weather'}, {temperatureC:18, descripti
 const groupedToast = {id:'notif:new', groupedIds:['notif:new','notif:old'], kind:'notification'};
 const groupedToastResult = selectToastActivities([groupedToast], ['notif:old','notif:new']);
 assert(groupedToastResult.cards.length === 1 && groupedToastResult.activeToastIds[0] === 'notif:new', 'group lead changes do not drop or duplicate toast');
+
+const colorful = idlePillActivity({islandIdleStyle:'weather'}, {temperatureC:20, description:'Sunny', iconName:'weather-clear-symbolic'});
+assert(colorful.title === '20°C  Sunny' && colorful.iconColor === '#FFC66D', 'weather removes face and colors icon');
+assert(idlePillActivity({islandIdleStyle:'weather',islandWeatherCompact:true},{temperatureC:20,description:'Sunny'}).title === '20°C','compact weather');
+assert(idlePillActivity({islandIdleStyle:'signature',islandSignatureText:'  Hello  World ',islandSignatureColor:'#AB1234',islandSignatureBold:true}).title === 'Hello World','signature');
+assert(idleSignatureColor('rgba(10,20,30,1)') === '#0a141e','GTK color serialization');
+assert(idleSignatureColor('red; padding:20px') === '#8EDBFF','reject unsafe color');
+assert(idlePillActivity({islandIdleStyle:'fish'}).idleStyle === 'whale','legacy mode migrates');
+const a = whaleFrame(0,280,25), b = whaleFrame(23000,280,25), c = whaleFrame(46000,280,25);
+assert(a.x+36<0 && b.x>280 && Math.abs(a.x-c.x)<0.001,'whale turns fully outside both sides');
+assert(whaleFrame(5750,280,25).y+22>25 && whaleFrame(17250,280,25).y<0,'vertical clipping');
+assert(Math.abs(whaleFrame(22999,280,25).x-whaleFrame(23001,280,25).x)<0.01,'continuous turning point');

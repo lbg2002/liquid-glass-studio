@@ -557,7 +557,17 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
                 ('none', '关闭滚轮手势'),
             ],
         )
-        self._add_combo_row(g_main, 'island-idle-style', '无活动待机样式', '不影响现有通知、媒体及硬件活动', [['fish','微型鱼缸'],['weather','表情＋天气'],['wave','呼吸律动'],['minimal','极简'],['hidden','隐藏（原行为）']])
+        self._add_combo_row(g_main, 'island-idle-style', '无活动待机样式', '不影响现有通知、媒体及硬件活动', [['whale','鲸游'],['weather','彩色天气'],['signature','个性签名'],['wave','呼吸律动'],['minimal','极简'],['hidden','隐藏（原行为）']])
+        signature_row = Adw.ActionRow(title='个性签名', subtitle='最多显示 120 字符；仅签名模式生效')
+        signature_entry = Gtk.Entry(text=self.bridge.settings.get_string('island-signature-text'), max_length=120, valign=Gtk.Align.CENTER)
+        signature_entry.connect('changed', lambda entry: self.bridge.set_value('island-signature-text', entry.get_text(), mark_custom=False))
+        signature_row.add_suffix(signature_entry)
+        self._attach_row(g_main, signature_row)
+        self._add_color_row(g_main, 'island-signature-color', '签名颜色', '自定义签名文字颜色', mark_custom=False)
+        self._add_switch_row(g_main, 'island-signature-bold', '签名粗体', '仅签名模式生效')
+        self._add_slider_row(g_main, 'island-whale-period-sec', '鲸游周期', '越长游动越慢，固定 10 次/秒位置更新', 30, 90, 2, is_int=True, unit='秒', mark_custom=False)
+        self._add_switch_row(g_main, 'island-weather-compact', '天气极简显示', '仅图标和温度')
+        self._add_switch_row(g_main, 'island-weather-show-city', '天气显示城市', '天气模式下显示城市名')
         self._add_combo_row(g_main, 'island-expand-trigger', '通知展开方式', '悬浮展开不抢占桌面输入，点击模式保留原行为', [['hover','鼠标悬浮'],['click','鼠标点击']])
         self._add_combo_row(g_main, 'island-animation-style', '过渡动画', '保留原有液态玻璃与磨砂渲染', [['spring','弹性展开'],['smooth','平滑伸缩'],['fade','柔和渐变'],['none','无动画']])
         self._add_combo_row(g_main, 'island-weather-source', '天气数据源', '自动选择优先 Open-Meteo（城市/坐标），保留 wttr.in 备用', [['auto','自动选择'],['open-meteo','Open-Meteo'],['wttr','wttr.in']])
