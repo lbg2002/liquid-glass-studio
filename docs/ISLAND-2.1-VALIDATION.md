@@ -11,3 +11,6 @@ Defaults: fish idle, hover expansion, spring-style 300 ms animation, weather aut
 - Measure idle resource use, reduced motion, pause when unmapped/locked; verify no duplicate timeouts or stale callbacks.
  
 Status: desktop integration and weather network benchmarks are not run in the connector environment. Do not mark the candidate as stable before these checks.
+
+## CI notes
+The first CI run passed strict schema, JS/Python syntax, island logic, banner guard, power policy, settings bridge and CLI tests. The Drop Hub GTK test crashed in the headless environment; rerun the same test under Xvfb and an isolated session bus, without removing or weakening assertions.

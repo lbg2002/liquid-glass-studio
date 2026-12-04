@@ -1885,7 +1885,7 @@ export class IslandView {
 
     _syncIdleAnimation() {
         const style = this._config?.islandIdleStyle || 'fish';
-        const animate = this._config?.islandEnabled && !this._activity && this._mode === 'closed' &&
+        const animate = !this._destroyed && this._config?.islandEnabled && !this._activity && this._mode === 'closed' &&
             this._button?.mapped && !Main.overview?.visible && !Main.sessionMode?.isLocked &&
             !this._config?.reduceMotion && !['paused', 'eco-css'].includes(this._effectiveMode) &&
             ['fish', 'wave'].includes(style);
