@@ -420,6 +420,18 @@
       <default>''</default>
       <summary>Global city name or lat,lon coordinates for Dynamic Island weather (empty = auto IP location)</summary>
     </key>
+    <key type="s" name="island-idle-style"><default>'whale'</default></key>
+    <key type="s" name="island-signature-text"><default>'Stay curious'</default></key>
+    <key type="s" name="island-signature-color"><default>'#8EDBFF'</default></key>
+    <key type="b" name="island-signature-bold"><default>false</default></key>
+    <key type="i" name="island-whale-period-sec"><default>46</default><range min="30" max="90"/></key>
+    <key type="b" name="island-weather-compact"><default>false</default></key>
+    <key type="b" name="island-weather-show-city"><default>false</default></key>
+    <key type="s" name="island-expand-trigger"><default>'hover'</default></key>
+    <key type="s" name="island-animation-style"><default>'spring'</default></key>
+    <key type="i" name="island-animation-duration-ms"><default>300</default><range min="150" max="600"/></key>
+    <key type="s" name="island-weather-source"><default>'auto'</default></key>
+    <key type="i" name="island-weather-interval-min"><default>15</default><range min="5" max="120"/></key>
     <key type="s" name="island-pill-wheel-action"><default>'volume'</default></key>
     <key type="s" name="panel-double-click-action"><default>'none'</default></key>
     <key type="b" name="top-bar-smart-adaptive"><default>true</default></key>

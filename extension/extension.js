@@ -263,6 +263,18 @@ export default class LiquidGlassStudioExtension extends Extension {
             islandWeatherCity: s.settings_schema?.has_key?.('island-weather-city')
                 ? s.get_string('island-weather-city')
                 : '',
+            islandIdleStyle: s.get_string('island-idle-style') === 'fish' ? 'whale' : s.get_string('island-idle-style'),
+            islandSignatureText: s.get_string('island-signature-text'),
+            islandSignatureColor: s.get_string('island-signature-color'),
+            islandSignatureBold: s.get_boolean('island-signature-bold'),
+            islandWhalePeriodSec: s.get_int('island-whale-period-sec'),
+            islandWeatherCompact: s.get_boolean('island-weather-compact'),
+            islandWeatherShowCity: s.get_boolean('island-weather-show-city'),
+            islandExpandTrigger: s.get_string('island-expand-trigger'),
+            islandAnimationStyle: s.get_string('island-animation-style'),
+            islandAnimationDurationMs: s.get_int('island-animation-duration-ms'),
+            islandWeatherSource: s.get_string('island-weather-source'),
+            islandWeatherIntervalMin: s.get_int('island-weather-interval-min'),
             islandPillWheelAction: s.get_string('island-pill-wheel-action'),
             panelDoubleClickAction: s.get_string('panel-double-click-action'),
             topBarSmartAdaptive: s.get_boolean('top-bar-smart-adaptive'),

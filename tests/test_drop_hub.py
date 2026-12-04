@@ -341,6 +341,8 @@ class DropHubDndTests(unittest.TestCase):
         uri = {'text/uri-list': b'file:///example'}
         self.assertFalse(self.controller._accept(self.target, _TestDrop(uri, actions=Gdk.DragAction.MOVE)))
         self.assertFalse(self.controller._accept(self.target, _TestDrop({'unknown/type': b''})))
+        self.assertTrue(self.controller._accept(self.target, _TestDrop({'application/vnd.portal.filetransfer': b'portal'})))
+        self.assertTrue(self.controller._accept(self.target, _TestDrop({'image/png': VALID_PNG})))
         self.assertTrue(self.controller._accept(self.target, _TestDrop(uri)))
         self.dragging_out = True
         self.assertFalse(self.controller._accept(self.target, _TestDrop(uri)))

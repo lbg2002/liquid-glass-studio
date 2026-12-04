@@ -10,7 +10,7 @@ import {
     mergeActivities,
     normalizeAppRuleKey,
     selectPrimaryActivity,
-    shouldRelocateClock,
+    idlePillActivity, shouldRelocateClock,
 } from './islandLogic.js';
 import {IslandView} from './islandView.js';
 import {DbusActivityProvider} from './providers/dbusActivityProvider.js';
@@ -308,8 +308,11 @@ export class IslandController {
             screenshots: config.islandEnableScreenshotCard !== false,
             gsconnect: config.islandEnableGsconnect !== false,
             calendar: Boolean(config.islandEnableCalendar),
-            weather: Boolean(config.islandEnableWeather),
+            weather: Boolean(config.islandEnableWeather) || config.islandIdleStyle === 'weather',
+            weatherAlerts: Boolean(config.islandEnableWeather),
             weatherCity: config.islandWeatherCity || '',
+            weatherSource: config.islandWeatherSource || 'auto',
+            weatherIntervalMin: config.islandWeatherIntervalMin || 15,
             sysmon: Boolean(config.islandEnableSysmon),
         });
 
@@ -389,7 +392,8 @@ export class IslandController {
         if (!current)
             this._preferredId = null;
 
-        const relocate = shouldRelocateClock(this._config, Boolean(current));
+        const idle = current ? null : idlePillActivity(this._config, this._workflow.getWeatherSummary());
+        const relocate = shouldRelocateClock(this._config, Boolean(current || idle));
         if (relocate)
             this._clock.sync(true);
 
@@ -397,6 +401,7 @@ export class IslandController {
             config: this._config,
             effectiveMode: this._effectiveMode,
             activity: current,
+            idleActivity: idle,
             activities: list,
             unreadNotifCount: this._notifications.getUnreadCount(),
             isClockRelocated: relocate,

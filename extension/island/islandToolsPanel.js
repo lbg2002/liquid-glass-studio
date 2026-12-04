@@ -491,6 +491,15 @@ export class IslandToolsPanel {
                 details.push(`今日 ${w.minTempC}°~${w.maxTempC}°C`);
             if (details.length > 0)
                 this._panel.add_child(new St.Label({text: details.join(' · '), style_class: 'ls-island-tool-sub'}));
+            if (w.updatedAtMs) {
+                const ageMin = Math.max(0, Math.floor((Date.now() - w.updatedAtMs) / 60000));
+                const interval = this._config?.islandWeatherIntervalMin || 15;
+                const age = ageMin === 0 ? '刚刚更新' : ageMin + ' 分钟前更新';
+                this._panel.add_child(new St.Label({
+                    text: (w.source || '天气服务') + ' · ' + age + (ageMin >= interval * 2 ? '（缓存）' : ''),
+                    style_class: 'ls-island-tool-sub',
+                }));
+            }
         }
 
         const btnRow = new St.BoxLayout({style_class: 'ls-island-tool-row'});

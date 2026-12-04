@@ -10,7 +10,7 @@ import {PROPERTIES, ProviderScope, callBus, gioAsync, property, putCard, removeC
 const GSCONNECT = 'org.gnome.Shell.Extensions.GSConnect';
 const CALENDAR = 'org.gnome.Shell.CalendarServer';
 const CALENDAR_PATH = '/org/gnome/Shell/CalendarServer';
-const WEATHER_INTERVAL = 2 * 60 * 60 * 1000;
+const WEATHER_RETRY_MS = 60 * 1000;
 const TEMP_SUFFIX = /\.(crdownload|part|tmp)$/i;
 const IMAGE_SUFFIX = /\.(png|jpe?g|webp)$/i;
 const FILE_EVENTS = Gio.FileMonitorEvent;
@@ -48,12 +48,22 @@ export class WorkflowProvider {
         this._onScreenshotCaptured = onScreenshotCaptured;
         this._features = new Map();
         this._weatherCity = '';
+        this._weatherSource = 'auto';
+        this._weatherIntervalMs = 15 * 60 * 1000;
+        this._weatherAlerts = true;
     }
 
     configure(options = {}) {
         const nextCity = sanitizeWeatherCity(options.weatherCity);
-        const cityChanged = nextCity !== this._weatherCity;
+        const nextSource = ['auto', 'open-meteo', 'wttr'].includes(options.weatherSource) ? options.weatherSource : 'auto';
+        const nextInterval = Math.max(5, Math.min(120, Number(options.weatherIntervalMin) || 15)) * 60 * 1000;
+        const nextAlerts = options.weatherAlerts !== false;
+        const cityChanged = nextCity !== this._weatherCity || nextSource !== this._weatherSource ||
+            nextInterval !== this._weatherIntervalMs || nextAlerts !== this._weatherAlerts;
         this._weatherCity = nextCity;
+        this._weatherSource = nextSource;
+        this._weatherIntervalMs = nextInterval;
+        this._weatherAlerts = nextAlerts;
 
         const starters = {
             downloads: scope => this._watchFiles(scope, false),
@@ -142,6 +152,7 @@ export class WorkflowProvider {
             }
             if (screenshots && !info.get_size())
                 return;
+            const first = !entry.published;
             entry.published = true;
             const shouldToast = !entry.temporary && !entry.toasted;
             if (shouldToast)
@@ -425,93 +436,187 @@ export class WorkflowProvider {
         const monitor = Gio.NetworkMonitor.get_default();
         let online = monitor.get_network_available();
         let process = null;
-        let lastAttempt = null;
+        let running = false;
+        let generation = 0;
+        let retryDelay = WEATHER_RETRY_MS;
+        let cachedLocation = null;
+        let lastAlertKey = '';
         scope.defer(() => {
             if (process)
-                process.force_exit();
+                safely(() => process.force_exit());
         });
-        const fetch = async () => {
-            if (!scope.active || process || !online)
-                return;
-            lastAttempt = GLib.get_monotonic_time();
-            const url = buildWeatherUrl(this._weatherCity);
-            const activeProcess = Gio.Subprocess.new(
-                ['curl', '-fsSL', '--max-time', '8', '--', url],
-                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE,
-            );
-            process = activeProcess;
+
+        const request = async (url, token) => {
+            if (!scope.active || token !== generation)
+                throw new Error('stale weather request');
+            const child = Gio.Subprocess.new(
+                ['curl', '-fsSL', '--connect-timeout', '4', '--max-time', '8', '--', url],
+                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
+            process = child;
             try {
-                const [, stdout] = await gioAsync(activeProcess, 'communicate_utf8_async', 'communicate_utf8_finish',
+                const [, stdout] = await gioAsync(child, 'communicate_utf8_async', 'communicate_utf8_finish',
                     null, scope.cancellable);
-                if (!scope.active || !activeProcess.get_successful())
-                    return;
-                const data = JSON.parse(stdout);
-                const current = data.current_condition?.[0];
-                if (!current)
-                    return;
-                const enDesc = current.weatherDesc?.[0]?.value ?? '';
-                const zhDesc = current.lang_zh?.[0]?.value ?? '';
-                const description = zhDesc || enDesc;
-                const precipitation = Number(current.precipMM) > 0 || /rain|drizzle|snow|sleet/i.test(enDesc);
-                const alert = Array.isArray(data.weatherAlert) && data.weatherAlert.length > 0;
-                const detectedCity = data.nearest_area?.[0]?.areaName?.[0]?.value ?? '';
-                const city = this._weatherCity || detectedCity || '自动定位';
-                const iconName = this._weatherIconFor(`${enDesc} ${description}`, current.weatherCode, precipitation);
-                const today = data.weather?.[0];
-                scope.summary = {
-                    city,
-                    queryCity: this._weatherCity,
-                    temperatureC: Number(current.temp_C),
-                    feelsLikeC: Number(current.FeelsLikeC),
-                    humidity: Number(current.humidity),
-                    minTempC: today?.mintempC !== undefined ? Number(today.mintempC) : null,
-                    maxTempC: today?.maxtempC !== undefined ? Number(today.maxtempC) : null,
-                    description,
-                    iconName,
-                    precipitation,
-                    alert,
-                    updatedAtMs: Date.now(),
-                };
-                if (precipitation || alert) {
-                    this._card(scope, {id: 'weather:alert', kind: 'alert', sourceLabel: '天气',
-                        title: alert ? '天气预警' : '当前有降水',
-                        subtitle: `${city} · ${current.temp_C}°C · ${description}`,
-                        iconName}, 12_000);
-                } else {
-                    this._removeCard(scope, 'weather:alert');
-                }
-                this._changed();
-            } catch {
-                return;
+                if (!scope.active || token !== generation || !child.get_successful())
+                    throw new Error('weather request failed');
+                return JSON.parse(stdout);
             } finally {
-                if (process === activeProcess)
+                if (process === child)
                     process = null;
             }
         };
-        scope.refetch = () => {
-            if (process) {
-                try {
-                    process.force_exit();
-                } catch {
-                    // ignore
+        const coords = (latitude, longitude, city) => {
+            if (latitude === null || longitude === null || latitude === undefined || longitude === undefined ||
+                String(latitude).trim() === '' || String(longitude).trim() === '')
+                return null;
+            const lat = Number(latitude), lon = Number(longitude);
+            return Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180
+                ? {lat, lon, city} : null;
+        };
+        const number = value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value))
+            ? Number(value) : null;
+        const wttr = async (city, token) => {
+            const data = await request(buildWeatherUrl(city), token);
+            const current = data.current_condition?.[0];
+            if (!current || number(current.temp_C) === null)
+                throw new Error('invalid wttr weather');
+            const enDesc = current.weatherDesc?.[0]?.value ?? '';
+            const description = current.lang_zh?.[0]?.value || enDesc;
+            const precipitation = Number(current.precipMM) > 0 || /rain|drizzle|snow|sleet/i.test(enDesc);
+            const alert = Array.isArray(data.weatherAlert) && data.weatherAlert.length > 0;
+            const area = data.nearest_area?.[0];
+            const detected = area?.areaName?.[0]?.value || '自动定位';
+            cachedLocation = coords(area?.latitude, area?.longitude, city || detected);
+            const today = data.weather?.[0];
+            return {city: city || detected, queryCity: city, source: 'wttr.in',
+                temperatureC: number(current.temp_C), feelsLikeC: number(current.FeelsLikeC),
+                humidity: number(current.humidity), minTempC: number(today?.mintempC),
+                maxTempC: number(today?.maxtempC), description,
+                iconName: this._weatherIconFor(enDesc + ' ' + description, current.weatherCode, precipitation),
+                precipitation, alert, updatedAtMs: Date.now()};
+        };
+        const meteo = async (city, token) => {
+            let location = cachedLocation;
+            if (!location && city) {
+                const pair = city.match(/^([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)$/);
+                if (pair)
+                    location = coords(pair[1], pair[2], city);
+                else {
+                    const data = await request('https://geocoding-api.open-meteo.com/v1/search?count=1&language=zh&name=' + encodeURIComponent(city), token);
+                    const result = data.results?.[0];
+                    location = coords(result?.latitude, result?.longitude, result?.name || city);
                 }
-                process = null;
             }
-            lastAttempt = null;
-            fetch();
+            if (!location)
+                throw new Error('Open-Meteo requires a city or coordinates');
+            cachedLocation = location;
+            const data = await request('https://api.open-meteo.com/v1/forecast?latitude=' + location.lat +
+                '&longitude=' + location.lon + '&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,precipitation,is_day' +
+                '&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1', token);
+            const current = data.current;
+            if (!current || number(current.temperature_2m) === null)
+                throw new Error('invalid Open-Meteo weather');
+            const code = number(current.weather_code);
+            const conditions = code === 0 ? ['晴', current.is_day === 0 ? 'weather-clear-night-symbolic' : 'weather-clear-symbolic'] :
+                code === 1 || code === 2 ? ['少云', 'weather-few-clouds-symbolic'] :
+                code === 3 ? ['阴', 'weather-overcast-symbolic'] :
+                code === 45 || code === 48 ? ['雾', 'weather-fog-symbolic'] :
+                code >= 95 ? ['雷雨', 'weather-storm-symbolic'] :
+                [71,73,75,77,85,86].includes(code) ? ['雪', 'weather-snow-symbolic'] :
+                code >= 51 ? ['降雨', 'weather-showers-symbolic'] : ['未知', 'weather-severe-alert-symbolic'];
+            return {city: location.city, queryCity: city, source: 'Open-Meteo',
+                temperatureC: number(current.temperature_2m), feelsLikeC: number(current.apparent_temperature),
+                humidity: number(current.relative_humidity_2m), minTempC: number(data.daily?.temperature_2m_min?.[0]),
+                maxTempC: number(data.daily?.temperature_2m_max?.[0]), description: conditions[0], iconName: conditions[1],
+                precipitation: Number(current.precipitation) > 0 || (code !== null && code >= 51),
+                alert: false, updatedAtMs: Date.now()};
+        };
+        const schedule = delay => scope.timer('weather-refresh', delay, () => fetchWeather(), true);
+        const fetchWeather = async () => {
+            if (!scope.active || running || !online)
+                return;
+            scope.clearTimer('weather-refresh');
+            running = true;
+            const token = generation;
+            const city = this._weatherCity;
+            let ok = false;
+            try {
+                let summary;
+                if (this._weatherSource === 'wttr' || (!city && !cachedLocation)) {
+                    summary = await wttr(city, token);
+                } else {
+                    try {
+                        summary = await meteo(city, token);
+                    } catch (error) {
+                        if (this._weatherSource === 'open-meteo' || token !== generation)
+                            throw error;
+                        summary = await wttr(city, token);
+                    }
+                }
+                if (!scope.active || token !== generation)
+                    return;
+                scope.summary = summary;
+                ok = true;
+                retryDelay = WEATHER_RETRY_MS;
+                const alertKey = summary.alert ? 'alert:' + summary.city :
+                    summary.precipitation ? 'precipitation:' + summary.city : '';
+                if (this._weatherAlerts && alertKey && alertKey !== lastAlertKey) {
+                    this._card(scope, {id: 'weather:alert', kind: 'alert', sourceLabel: '天气',
+                        title: summary.alert ? '天气预警' : '当前有降水',
+                        subtitle: summary.city + ' · ' + summary.temperatureC + '°C · ' + summary.description,
+                        iconName: summary.iconName}, 12_000);
+                } else if (!this._weatherAlerts || !alertKey) {
+                    this._removeCard(scope, 'weather:alert');
+                }
+                lastAlertKey = this._weatherAlerts ? alertKey : '';
+                this._changed();
+            } catch {
+                // Retain the last successful summary; retry rather than wait for the normal interval.
+            } finally {
+                running = false;
+                if (scope.active && online) {
+                    if (token !== generation)
+                        schedule(1);
+                    else if (ok)
+                        schedule(this._weatherIntervalMs);
+                    else {
+                        schedule(Math.min(retryDelay, this._weatherIntervalMs));
+                        retryDelay = Math.min(retryDelay * 2, 15 * 60 * 1000);
+                    }
+                }
+            }
+        };
+        let locationKey = this._weatherCity + ':' + this._weatherSource;
+        scope.refetch = () => {
+            const nextKey = this._weatherCity + ':' + this._weatherSource;
+            if (locationKey !== nextKey) {
+                locationKey = nextKey;
+                cachedLocation = null;
+                scope.summary = null;
+                lastAlertKey = '';
+                this._removeCard(scope, 'weather:alert');
+                this._changed();
+            }
+            generation++;
+            retryDelay = WEATHER_RETRY_MS;
+            scope.clearTimer('weather-refresh');
+            if (process)
+                safely(() => process.force_exit());
+            if (!running)
+                fetchWeather();
         };
         scope.connect(monitor, 'network-changed', (_monitor, available) => {
             const restored = available && !online;
             online = available;
-            if (restored && (lastAttempt === null ||
-                (GLib.get_monotonic_time() - lastAttempt) / 1000 >= WEATHER_INTERVAL))
-                fetch();
+            if (restored)
+                scope.refetch();
         });
-        fetch();
-        scope.timer('weather-refresh', WEATHER_INTERVAL, () => {
-            if (lastAttempt === null || (GLib.get_monotonic_time() - lastAttempt) / 1000 >= WEATHER_INTERVAL)
-                fetch();
-        }, true);
+        safely(() => scope.subscribe(Gio.DBus.system, 'org.freedesktop.login1',
+            'org.freedesktop.login1.Manager', 'PrepareForSleep', '/org/freedesktop/login1', null,
+            (_bus, _sender, _path, _iface, _signal, params) => {
+                if (params.recursiveUnpack()[0] === false)
+                    scope.refetch();
+            }));
+        fetchWeather();
     }
 
     refreshWeather() {
