@@ -1,7 +1,7 @@
 name: Candidate checks
 on:
   push:
-    branches: [main, island-experience-2.1-rc, agent-cli-2.3-rc]
+    branches: [main, island-experience-2.1-rc, agent-cli-2.3-rc, agent-interaction-2.4-rc]
   pull_request:
     branches: [main]
 permissions:
@@ -22,6 +22,7 @@ jobs:
         run: |
           gjs -m tests/test_island_logic.js
           gjs -m tests/test_agent_protocol.js
+          gjs -m tests/test_agent_cards.js
           gjs -m tests/test_weather_model.js
           gjs -m tests/test_banner_guard.js
           gjs -m tests/test_power_policy.js
@@ -30,13 +31,14 @@ jobs:
           /usr/bin/python3 tests/test_liquid_ctl.py
           GSETTINGS_BACKEND=memory /usr/bin/python3 tests/test_agent_cli.py
           dbus-run-session -- /usr/bin/python3 tests/test_agent_dbus.py
+          dbus-run-session -- /usr/bin/python3 tests/test_agent_interaction_dbus.py
           dbus-run-session -- xvfb-run -a /usr/bin/python3 -X faulthandler tests/test_drop_hub.py
       - name: Package verified candidate source
         run: |
           mkdir -p dist
-          git archive --format=tar.gz --prefix=liquid-glass-studio/ -o dist/liquid-shell-2.3.0-rc.1.tar.gz HEAD
+          git archive --format=tar.gz --prefix=liquid-glass-studio/ -o dist/liquid-shell-2.4.0-rc.1.tar.gz HEAD
       - name: Upload candidate (not a stable release)
         uses: actions/upload-artifact@v4
         with:
-          name: liquid-shell-2.3.0-rc.1
-          path: dist/liquid-shell-2.3.0-rc.1.tar.gz
+          name: liquid-shell-2.4.0-rc.1
+          path: dist/liquid-shell-2.4.0-rc.1.tar.gz

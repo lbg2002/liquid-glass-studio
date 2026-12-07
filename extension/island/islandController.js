@@ -519,7 +519,7 @@ export class IslandController {
             return;
         }
         const actionAppId = act.dbusAppId || act.appId;
-        this._dbus.emitAction(actionAppId, actionId);
+        return this._dbus.emitAction(actionAppId, actionId, act.agentGeneration);
     }
 
     _dismissActivity(act) {
@@ -570,7 +570,7 @@ export class IslandController {
             return;
         const appId = act.dbusAppId || (act.kind !== 'notification' ? (act.appId || act.sourceLabel) : '');
         if (appId)
-            this._dbus.emitReply(appId, clean);
+            return this._dbus.emitReply(appId, clean, act.agentGeneration);
     }
 
     _handlePillWheel(deltaDir) {

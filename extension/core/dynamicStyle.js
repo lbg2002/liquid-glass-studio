@@ -274,6 +274,11 @@ export class DynamicStyle {
 .ls-island-card-center {
     spacing: 4px;
 }
+.ls-island-agent-rows { spacing: 6px; padding: 4px 0; }
+.ls-island-agent-metric { spacing: 10px; }
+.ls-island-agent-value { font-size: 15px; font-weight: 700; color: ${fgPrimary}; }
+.ls-island-agent-progress { height: 5px; border-radius: 3px; background-color: rgba(150,180,210,0.22); }
+.ls-island-agent-fill { border-radius: 3px; background-color: #57D7E8; }
 
 .ls-island-card-body-btn {
     padding: 0;

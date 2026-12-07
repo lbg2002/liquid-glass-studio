@@ -1,4 +1,4 @@
-# Agent CLI 2.3 (candidate)
+# Agent CLI 2.4 (candidate)
 All new commands print JSON on stdout; errors go to stderr and return nonzero (doctor returns its diagnostic report even if a check fails). Existing push/progress/timer/clear/share/status/hooks remain compatible. New commands require Python 3 + PyGObject (Ubuntu python3-gi); no new daemon or network listener. Use the desktop user's own session, no sudo.
 
 ## Discover
@@ -49,6 +49,18 @@ liquid-ctl tool open weather
 Weather reads cached data. Refresh acknowledges request submission, not successful retrieval. Missing forecasts return available:false. Expand uses existing shell actors without acquiring a modal grab; unavailable while locked or overview visible. Tool open requires corresponding enabled setting. For cloud agents a user-authorized local bridge is still required; no remote transport is included.
 
 ## Not implemented yet
-Declarative component cards, ask/wait/replies, token-scoped event streaming, per-agent policy UI, remote bridge, temporary theme preview, full media and drop controls. Do not advertise these as available.
+Continuous multi-event streaming, per-agent policy UI, remote bridge, temporary theme preview, full media and drop controls. Do not advertise these as available.
 
 The CI includes a real isolated session-bus round trip with the existing provider (not a mocked CLI), exercising creation, patch, token rejection, legacy namespace rejection, expiry, finish and clear. GNOME Shell rendering and actual desktop configuration are separate live acceptance tests.
+
+## Interactive cards and questions (API 1.2)
+```sh
+liquid-ctl ask choice --app xiaote --title '如何整理文献？' --option 'pdf:下载 PDF' --option 'review:生成综述' --option 'save:保存链接' --timeout 120
+liquid-ctl ask confirm --app xiaote --title '开始整理？' --timeout 60
+liquid-ctl ask input --app xiaote --title '请输入关键词' --placeholder '研究方向' --timeout 120
+liquid-ctl ask approve --app xiaote --title '确认操作请求' --body '将生成一份新的本地综述文件，不覆盖原文' --timeout 120
+liquid-ctl card show --file skills/liquid-island/examples/research-card.json
+# Store the returned token privately in LIQUID_ACTIVITY_TOKEN.
+liquid-ctl watch xiaote:research-card --timeout 120 --json
+```
+ask waits by default, returns JSON status answered/denied/dismissed/timed_out/cancelled/unavailable; only explicit answered plus matching action is consent. --no-wait returns a token and ID for watch. watch is one-shot long-poll, no busy loop; returns pending on its own timeout without clearing activity. Replies are not broadcast or returned by list. Results retained in memory for 120 seconds, at most 128; do not reuse recent IDs. One waiter per active ID. Pending asks and interactive cards cannot be edited (cancel and create a new ID). All button actions are result IDs, not shell commands. Confirm/approve is informational user consent, never OS privilege or a substitute for a trusted approval broker. Do not request secrets through input. Cards use bounded text/metric/list/progress/button components; max 8 content rows, 3 buttons, 500-character reply; no HTML, CSS, script, arbitrary path, URI, or executable action. Passive cards can be patched using card update --file with the original token. Cards with buttons close on first action. Card schema and example are bundled under skills/liquid-island. GNOME 50 visual/keyboard acceptance remains necessary.

@@ -29,6 +29,10 @@ const ISLAND_IFACE_XML = `
       <arg type="s" direction="in" name="requestJson"/>
       <arg type="s" direction="out" name="resultJson"/>
     </method>
+    <method name="AgentWait">
+      <arg type="s" direction="in" name="requestJson"/>
+      <arg type="s" direction="out" name="resultJson"/>
+    </method>
     <method name="SendTestActivity">
       <arg type="b" direction="out" name="ok"/>
     </method>
@@ -75,6 +79,7 @@ export class DbusActivityProvider {
         this._dbusNameId = 0;
         this._ownerSubId = 0;
         this._alertSerial = 0;
+        this._agentWaiters=new Map();
         this._agents=new AgentActivityRegistry({
             put:(id,payload)=>this.upsertActivity(id,payload,''),
             remove:id=>this.dismissActivity(id,'cleared'),
@@ -110,6 +115,8 @@ export class DbusActivityProvider {
                     return;
                 const [name, _oldOwner, newOwner] = params.deepUnpack();
                 if (!newOwner && name?.startsWith(':')) {
+                    for(const [id,w] of this._agentWaiters)
+                        if(w.sender===name)this._endAgentWait(id,null);
                     let removed = false;
                     for (const [appId, rec] of [...this._activities.entries()]) {
                         if (rec.sender === name && !rec.ephemeralTtl) {
@@ -160,9 +167,11 @@ export class DbusActivityProvider {
         }
     }
 
-    emitAction(appId, actionId) {
+    emitAction(appId, actionId, generation) {
         if (!appId || !actionId)
-            return;
+            return false;
+        if(appId.startsWith('agent:'))
+            return this._agents.complete(appId,'action',actionId,generation);
         try {
             this._dbusImpl?.emit_signal(
                 'ActionInvoked',
@@ -173,7 +182,9 @@ export class DbusActivityProvider {
         }
     }
 
-    emitReply(appId, replyText) {
+    emitReply(appId, replyText, generation) {
+        if(typeof appId==='string'&&appId.startsWith('agent:'))
+            return this._agents.complete(appId,'reply',replyText,generation);
         if (typeof appId !== 'string' || !appId || typeof replyText !== 'string' ||
             !replyText.trim() || appId.includes('\0') || replyText.includes('\0') || !this._dbusImpl)
             return false;
@@ -201,7 +212,8 @@ export class DbusActivityProvider {
             return false;
         this._cancelTtl(appId);
         this._activities.delete(appId);
-        this._agents.forget(appId);
+        this._agents.forget(appId,reason);
+        this._flushAgentWait(appId);
         this._emitDismissedSignal(appId, reason);
         if (rec.kind === 'alert') {
             try {
@@ -290,6 +302,9 @@ export class DbusActivityProvider {
             category: typeof payload.category === 'string' ? payload.category.trim() : '',
             windowHint: typeof payload.windowHint === 'string' ? payload.windowHint.trim() : '',
             actions: this._sanitizeActions(payload.actions),
+            agentGeneration: appId.startsWith('agent:') ? payload.agentGeneration : undefined,
+            agentComponents: appId.startsWith('agent:') ? payload.components : undefined,
+            agentInteraction: appId.startsWith('agent:') ? payload.interaction?.type : undefined,
             updatedAtMs: typeof payload.updatedAtMs === 'number' && payload.updatedAtMs > 0
                 ? payload.updatedAtMs
                 : Date.now(),
@@ -318,7 +333,7 @@ export class DbusActivityProvider {
 
     GetApiInfoAsync(_params, invocation) {
         const info = JSON.stringify({
-            apiVersion: '1.1',
+            apiVersion: '1.2',
             name: 'Liquid Shell Island',
             busName: ISLAND_BUS_NAME,
             objectPath: ISLAND_DBUS_PATH,
@@ -335,6 +350,10 @@ export class DbusActivityProvider {
                 'reply-signal',
                 'alert-dismissed-signal',
                 'managed-agent-activities',
+                'declarative-cards-v1',
+                'one-shot-interaction',
+                'token-scoped-wait',
+                'private-reply',
                 'partial-update',
                 'agent-token',
                 'agent-config-cli',
@@ -375,6 +394,50 @@ export class DbusActivityProvider {
         invocation.return_value(new GLib.Variant('(s)',[JSON.stringify(result)]));
     }
 
+    _returnAgent(invocation,result){
+        try{invocation.return_value(new GLib.Variant('(s)',[JSON.stringify(result)]));}catch(_error){}
+    }
+
+    _endAgentWait(id,result){
+        const w=this._agentWaiters.get(id);
+        if(!w)return;
+        this._agentWaiters.delete(id);
+        if(w.timer)GLib.source_remove(w.timer);
+        if(result)this._returnAgent(w.invocation,result);
+    }
+
+    _flushAgentWait(id){
+        const w=this._agentWaiters.get(id);
+        if(!w)return;
+        const result=this._agents.run(w.request);
+        if(!result.ok||result.status!=='pending')this._endAgentWait(id,result);
+    }
+
+    AgentWaitAsync(params,invocation){
+        try{
+            const raw=params[0];
+            if(typeof raw!=='string'||raw.length>2048)throw Error('Invalid wait');
+            const {id,token,waitMs}=JSON.parse(raw);
+            if(!Number.isInteger(waitMs)||waitMs<0||waitMs>20000)throw Error('Invalid wait duration');
+            const request={op:'result',id,token};
+            const result=this._agents.run(request);
+            if(!result.ok||result.status!=='pending'||waitMs===0){
+                this._returnAgent(invocation,result);return;
+            }
+            const fullId='agent:'+id;
+            if(this._agentWaiters.has(fullId)){
+                this._returnAgent(invocation,agentError('BUSY','One waiter allowed per activity'));return;
+            }
+            const w={invocation,request,sender:invocation.get_sender(),timer:0};
+            this._agentWaiters.set(fullId,w);
+            w.timer=GLib.timeout_add(GLib.PRIORITY_DEFAULT,waitMs,()=>{
+                w.timer=0;
+                this._endAgentWait(fullId,this._agents.run(request));
+                return GLib.SOURCE_REMOVE;
+            });
+        }catch(_error){this._returnAgent(invocation,agentError('INVALID','Invalid wait request'));}
+    }
+
     ListActivitiesAsync(_params, invocation) {
         const json = JSON.stringify(this.getActivities());
         invocation.return_value(new GLib.Variant('(s)', [json]));
@@ -408,6 +471,8 @@ export class DbusActivityProvider {
 
     destroy() {
         this._running = false;
+        for(const id of [...this._agentWaiters.keys()])
+            this._endAgentWait(id,{ok:true,id:id.slice(6),status:'unavailable',type:'terminal',reason:'disabled'});
         for (const tid of this._ttlTimers.values())
             GLib.source_remove(tid);
         this._ttlTimers.clear();

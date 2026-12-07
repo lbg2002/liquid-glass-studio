@@ -1,0 +1,32 @@
+{
+  "id": "xiaote:research-card",
+  "title": "论文检索结果",
+  "sourceLabel": "小特",
+  "accentHex": "#8EDBFF",
+  "ttlMs": 120000,
+  "components": [
+    {
+      "type": "metric",
+      "label": "新增文献",
+      "value": "3 篇"
+    },
+    {
+      "type": "progress",
+      "label": "整理进度",
+      "value": 1
+    },
+    {
+      "type": "list",
+      "items": [
+        "机动检测",
+        "轨迹恢复",
+        "空间目标意图识别"
+      ]
+    },
+    {
+      "type": "button",
+      "id": "details",
+      "label": "查看详情"
+    }
+  ]
+}

@@ -227,3 +227,7 @@ gjs -m tests/test_power_policy.js
 
 ### 2.3 Agent CLI 候选版
 新增 config/idle/theme/notify/activity/island/weather/tool/capabilities/doctor；旧命令不变。使用 [CLI 文档](docs/CLI.md)、[Agent API](docs/AGENT-API.md) 和 [本地智能体技能](skills/liquid-island/SKILL.md)。该候选版尚需 GNOME 50 真机验收；双向问答与自定义组件卡片留待下一阶段。
+
+
+### 2.4 智能体双向交互（候选）
+新增 `ask confirm/choice/input/approve`、`card show/update` 和 `watch`。使用原生玻璃卡片、声明式组件和令牌隔离的等待接口，无新增常驻服务。按钮仅返回事件，不执行命令。详见 [CLI](docs/CLI.md) 与 [Agent API](docs/AGENT-API.md)。GNOME 真机验收及远程桥接仍未完成。

@@ -403,7 +403,8 @@ export class IslandView {
             const target = this._replyTarget;
             if (!text || !target)
                 return;
-            this._callbacks.onSubmitReply?.(target, text);
+            const accepted=this._callbacks.onSubmitReply?.(target, text);
+            if(target.agentGeneration&&accepted!==true)return;
             this._replyEntry.set_text('');
             this._replyTarget = null;
             this._replyRow.visible = false;
@@ -802,6 +803,9 @@ export class IslandView {
 
         centerCol.add_child(bodyBtn);
         centerCol.add_child(progressHit);
+        const agentRows=new St.BoxLayout({orientation:Clutter.Orientation.VERTICAL,
+            style_class:'ls-island-agent-rows',visible:false,x_expand:true});
+        centerCol.add_child(agentRows);
 
         const rightBox = new St.BoxLayout({
             style_class: 'ls-island-card-right',
@@ -831,6 +835,8 @@ export class IslandView {
             root,
             glassLayer,
             contentBox,
+            centerCol,
+            agentRows,
             lensLayer,
             iconBtn,
             artWidget,
@@ -1024,10 +1030,11 @@ export class IslandView {
                 rec.tagLabel.clutter_text.set_text(tagText);
         }
 
-        const subText = isNotif
+        const subText = (isNotif||act.agentInteraction)
             ? (act.body || act.subtitle || '')
             : (act.subtitle || act.body || '');
-        const multiLine = isNotif && (Number(this._config?.islandCardHeight) || 104) >= 84;
+        const rich=Boolean(act.agentGeneration&&(act.agentInteraction||act.agentComponents?.length));
+        const multiLine = rich || (isNotif && (Number(this._config?.islandCardHeight) || 104) >= 84);
         if (last.multiLine !== multiLine) {
             last.multiLine = multiLine;
             rec.subLabel.clutter_text.single_line_mode = !multiLine;
@@ -1058,9 +1065,80 @@ export class IslandView {
                 : 'media-playback-start-symbolic';
         }
 
+        this._syncAgentRows(rec,act,rich);
         this._rebuildCardActions(rec, act);
         this._updateCardProgress(rec);
         this._syncCardKnob(rec);
+    }
+
+    _syncAgentRows(rec,act,rich){
+        const components=rich?(act.agentComponents||[]):[];
+        const sig=JSON.stringify([rich,components,act.agentInteraction||'',act.body||'',act.subtitle||'',act.actions?.length||0]);
+        if(sig===rec.last.agentRows)return;
+        rec.last.agentRows=sig;
+        rec.agentRows.destroy_all_children();
+        rec.agentRows.visible=rich&&components.some(x=>x.type!=='button');
+        // Rich cards retain the original glass/lens actors and use bounded
+        // vertical native widgets. Ordinary notification geometry is untouched.
+        if(rich){
+            if(rec.actionsBox.get_parent()!==rec.centerCol){
+                rec.rightBox.remove_child(rec.actionsBox);
+                rec.centerCol.add_child(rec.actionsBox);
+            }
+            rec.rightBox.visible=false;
+            rec.actionsBox.vertical=true;
+            rec.actionsBox.x_align=Clutter.ActorAlign.FILL;
+            rec.actionsBox.y_align=Clutter.ActorAlign.START;
+            let rows=0;
+            const label=(text,cls='ls-island-card-sub')=>{
+                const actor=new St.Label({text,style_class:cls,x_expand:true});
+                actor.clutter_text.ellipsize=Pango.EllipsizeMode.END;
+                return actor;
+            };
+            for(const item of components){
+                if(item.type==='button')continue;
+                if(item.type==='metric'){
+                    const row=new St.BoxLayout({style_class:'ls-island-agent-metric',x_expand:true});
+                    row.add_child(label(item.label));
+                    row.add_child(label(item.value,'ls-island-agent-value'));
+                    rec.agentRows.add_child(row);rows++;
+                }else if(item.type==='list'){
+                    for(const text of item.items){rec.agentRows.add_child(label('• '+text));rows++;}
+                }else if(item.type==='progress'){
+                    const row=new St.BoxLayout({style_class:'ls-island-agent-metric'});
+                    row.add_child(label(item.label||'进度'));
+                    row.add_child(label(Math.round(item.value*100)+'%','ls-island-agent-value'));
+                    rec.agentRows.add_child(row);
+                    const bar=new St.Widget({style_class:'ls-island-agent-progress',layout_manager:new Clutter.FixedLayout(),x_expand:true,height:5});
+                    const fill=new St.Widget({style_class:'ls-island-agent-fill',height:5});
+                    if(/^#[0-9a-fA-F]{6}$/.test(act.accentHex||''))fill.set_style('background-color: '+act.accentHex+';');
+                    bar.add_child(fill);
+                    const sync=()=>fill.set_width(Math.round(Math.max(0,bar.width)*item.value));
+                    bar.connect('notify::width',sync);sync();
+                    rec.agentRows.add_child(bar);rows+=2;
+                }else{
+                    const text=label(item.value);
+                    text.clutter_text.line_wrap=true;text.clutter_text.line_wrap_mode=Pango.WrapMode.WORD_CHAR;
+                    rec.agentRows.add_child(text);rows+=2;
+                }
+            }
+            const font=Math.max(13,Number(this._config?.islandCardFontSize)||16);
+            const prompt=act.body||act.subtitle||'';
+            const charsPerLine=Math.max(12,Math.floor(((Number(this._config?.islandCardWidth)||640)-160)/font));
+            const promptLines=Math.max(1,Math.ceil(prompt.length/charsPerLine),prompt.split('\n').length);
+            const height=Math.min(620,Math.max(120,Math.ceil(68+promptLines*(font+6)+rows*(font+9)+(act.actions?.length||0)*42+(act.agentInteraction==='input'?42:0)+40)));
+            rec.root.set_style('height: '+height+'px; min-height: '+height+'px; max-height: '+height+'px;');
+        }else{
+            if(rec.actionsBox.get_parent()===rec.centerCol){
+                rec.centerCol.remove_child(rec.actionsBox);
+                rec.rightBox.add_child(rec.actionsBox);
+                rec.actionsBox.vertical=false;
+                rec.actionsBox.x_align=Clutter.ActorAlign.FILL;
+                rec.actionsBox.y_align=Clutter.ActorAlign.CENTER;
+                rec.rightBox.visible=true;
+            }
+            rec.root.set_style('');
+        }
     }
 
     _rebuildCardActions(rec, act) {
@@ -1073,7 +1151,7 @@ export class IslandView {
             : (act.actions || []).slice(0, 3);
         const otpCode = act.otpCode && this._config?.islandNotifOtpCopy !== false ? String(act.otpCode) : '';
         const showSnooze = act.kind === 'notification' && this._config?.islandNotifSnooze !== false;
-        const showReply = Boolean(act.supportsReply && this._config?.islandNotifQuickReply !== false);
+        const showReply = Boolean(act.supportsReply && (act.agentInteraction==='input'||this._config?.islandNotifQuickReply !== false));
         const canDismiss = act.kind === 'notification' || Boolean(act.canDismiss);
         const sig = JSON.stringify({
             kind: act.kind,
@@ -1081,6 +1159,7 @@ export class IslandView {
             otpCode,
             showSnooze,
             showReply,
+            generation: act.agentGeneration,
             actions: actions.map(a => `${a.id}:${a.label}`),
             canDismiss,
         });
@@ -1111,8 +1190,8 @@ export class IslandView {
 
         if (showReply) {
             const replyBtn = new St.Button({
-                style_class: 'ls-island-mini-snooze',
-                child: new St.Icon({icon_name: 'mail-reply-sender-symbolic', icon_size: 12}),
+                style_class: act.agentInteraction==='input'?'ls-island-mini-action':'ls-island-mini-snooze',
+                ...(act.agentInteraction==='input'?{label:'输入回复'}:{child:new St.Icon({icon_name: 'mail-reply-sender-symbolic', icon_size: 12})}),
                 reactive: true,
                 can_focus: true,
             });
@@ -1128,6 +1207,7 @@ export class IslandView {
                     if (this._replyTarget?.id !== target.id)
                         this._replyEntry.set_text('');
                     this._replyTarget = target;
+                    this._replyEntry.clutter_text.set_max_length(target.agentGeneration?500:0);
                     this._replyEntry.set_hint_text(target.replyPlaceholder || '输入回复内容，回车发送…');
                     this._replyRow.visible = true;
                     this._replyEntry.grab_key_focus?.();
@@ -1596,6 +1676,9 @@ export class IslandView {
 
     _reconcileCards(cards) {
         const wantIds = new Set(cards.map(c => c.id));
+        if(this._replyTarget&&!cards.some(c=>c.id===this._replyTarget.id&&c.agentGeneration===this._replyTarget.agentGeneration)){
+            this._replyTarget=null;this._replyEntry.set_text('');this._replyRow.visible=false;
+        }
 
         for (const [id, rec] of [...this._cardMap.entries()]) {
             if (!wantIds.has(id)) {

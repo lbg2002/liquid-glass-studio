@@ -288,12 +288,12 @@ def gio_modules():
 def json_out(value):
     print(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False))
 
-def typed_call(bus,path,iface,method,signature,args):
+def typed_call(bus,path,iface,method,signature,args,timeout_ms=3000):
     Gio,GLib=gio_modules()
     try:
         connection=Gio.bus_get_sync(Gio.BusType.SESSION,None)
         return connection.call_sync(bus,path,iface,method,GLib.Variant(signature,tuple(args)),None,
-            Gio.DBusCallFlags.NO_AUTO_START,3000,None).unpack()[0]
+            Gio.DBusCallFlags.NO_AUTO_START,timeout_ms,None).unpack()[0]
     except GLib.Error as exc:
         raise ValueError('D-Bus unavailable or call failed: '+str(exc)) from exc
 
@@ -301,6 +301,10 @@ def agent_call(request):
     raw=typed_call(ISLAND_BUS,ISLAND_PATH,ISLAND_INTERFACE,'AgentActivity','(s)',
                    [json.dumps(request,ensure_ascii=False,allow_nan=False)])
     return json.loads(raw)
+
+def agent_wait(id,token,wait_ms):
+    request=json.dumps({'id':id,'token':token,'waitMs':wait_ms},allow_nan=False)
+    return json.loads(typed_call(ISLAND_BUS,ISLAND_PATH,ISLAND_INTERFACE,'AgentWait','(s)',[request],timeout_ms=wait_ms+3000))
 
 def runtime_call(command,argument=''):
     return json.loads(typed_call(STATUS_BUS,STATUS_PATH,STATUS_BUS,'AgentRuntime','(ss)',[command,argument]))
@@ -418,6 +422,20 @@ def add_agent_commands(commands):
     p=leaf(w,'location');p.add_argument('location');p.add_argument('--source',choices=CHOICES['island-weather-source']);p.add_argument('--dry-run',action='store_true')
     tool=commands.add_parser('tool',help='open a native tool').add_subparsers(dest='subcommand',required=True)
     p=leaf(tool,'open');p.add_argument('tool',choices=('weather','calc','scratch','pomodoro','sysmon','mixer'))
+    ask=commands.add_parser('ask',help='request a user decision and wait for the answer').add_subparsers(dest='subcommand',required=True)
+    for name in ('confirm','choice','input','approve'):
+        p=leaf(ask,name);p.add_argument('--app',required=True);p.add_argument('--id')
+        p.add_argument('--title',required=True);p.add_argument('--body');p.add_argument('--color',type=accent)
+        p.add_argument('--timeout',type=bounded_float(1,600),default=120)
+        p.add_argument('--no-wait',action='store_true')
+        if name=='choice':p.add_argument('--option',action='append',required=True)
+        if name=='input':p.add_argument('--placeholder')
+    card=commands.add_parser('card',help='display a bounded declarative JSON card').add_subparsers(dest='subcommand',required=True)
+    for name in ('show','update'):
+        p=leaf(card,name);p.add_argument('--file',type=Path,required=True)
+        if name=='update':p.add_argument('--token')
+    p=commands.add_parser('watch',help='wait for a token-scoped one-shot activity result')
+    p.add_argument('id');p.add_argument('--token');p.add_argument('--timeout',type=bounded_float(0,600),default=120);p.add_argument('--json',action='store_true')
     for name in ('capabilities','doctor'):
         p=commands.add_parser(name);p.add_argument('--json',action='store_true')
     return
@@ -430,8 +448,77 @@ def managed_payload(args):
     if getattr(args,'ttl',None) is not None:p['ttlMs']=math.ceil(args.ttl*1000)
     return p
 
+def checked_token(value):
+    token=value or os.environ.get('LIQUID_ACTIVITY_TOKEN','')
+    if not re.fullmatch(r'[a-f0-9]{64}',token):raise ValueError('Activity token required')
+    return token
+
+def checked_id(id):
+    if not isinstance(id,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}',id) or id.startswith('agent:'):
+        raise ValueError('Invalid activity ID')
+    return id
+
+def await_result(id,token,seconds):
+    deadline=time.monotonic()+seconds
+    while True:
+        remaining=max(0,deadline-time.monotonic())
+        result=require_ok(agent_wait(id,token,min(20000,int(math.ceil(remaining*1000)))))
+        if result.get('status')!='pending' or remaining<=0:return result
+
+def run_interaction(args):
+    cmd=args.command;sub=getattr(args,'subcommand',None)
+    if cmd=='watch':
+        json_out(await_result(checked_id(args.id),checked_token(args.token),args.timeout));return
+    if cmd=='card':
+        payload=read_json_file(args.file)
+        if not isinstance(payload,dict):raise ValueError('Card must be a JSON object')
+        payload=dict(payload);id=checked_id(payload.pop('id',None))
+        if sub=='show' and 'components' not in payload:raise ValueError('Card needs components')
+        if 'interaction' in payload:raise ValueError('Use ask for interactive prompts')
+        token=secrets.token_hex(32) if sub=='show' else checked_token(args.token)
+        result=require_ok(agent_call({'op':'create' if sub=='show' else 'update','id':id,'token':token,'payload':payload}))
+        if sub=='show':result['token']=token
+        json_out(result);return
+    id=checked_id(args.id or args.app+':'+secrets.token_hex(8))
+    token=secrets.token_hex(32)
+    interaction={'type':sub}
+    if sub=='choice':
+        options=[]
+        for option in args.option:
+            key,sep,label=option.partition(':')
+            if not sep or not key or not label:raise ValueError('Use --option ID:LABEL')
+            options.append({'id':key,'label':label})
+        if not 2<=len(options)<=3:raise ValueError('Provide 2–3 choices')
+        interaction['options']=options
+    if sub=='input' and args.placeholder:interaction['placeholder']=args.placeholder
+    if sub=='approve' and not (args.body or '').strip():raise ValueError('Approval request needs --body operation details')
+    payload={'title':args.title,'sourceLabel':args.app,'ttlMs':math.ceil(args.timeout*1000),'interaction':interaction,'iconName':'dialog-question-symbolic'}
+    if args.body:payload['body']=args.body
+    if args.color:payload['accentHex']=args.color
+    created=require_ok(agent_call({'op':'create','id':id,'token':token,'payload':payload}))
+    if args.no_wait:
+        json_out({**created,'token':token,'status':'pending'});return
+    try:
+        result=await_result(id,token,args.timeout+2)
+        if result.get('status')=='pending':
+            # Explicit cancellation is not a confirmation. Read the terminal
+            # result after clear to resolve a concurrent click safely.
+            agent_call({'op':'clear','id':id,'token':token})
+            result=require_ok(agent_wait(id,token,0))
+        json_out(result)
+    except KeyboardInterrupt:
+        try:agent_call({'op':'clear','id':id,'token':token})
+        except Exception:pass
+        json_out({'ok':True,'id':id,'status':'cancelled','reason':'client-interrupted'})
+    except Exception:
+        try:agent_call({'op':'clear','id':id,'token':token})
+        except Exception:pass
+        raise
+
 def run_agent(args):
     cmd=args.command;sub=getattr(args,'subcommand',None)
+    if cmd in ('ask','card','watch'):
+        run_interaction(args);return
     if cmd in ('activity','notify'):
         if sub=='list':
             json_out(require_ok(agent_call({'op':'list'})));return
@@ -450,9 +537,11 @@ def run_agent(args):
         json_out(result);return
     if cmd=='capabilities':
         api=json.loads(typed_call(ISLAND_BUS,ISLAND_PATH,ISLAND_INTERFACE,'GetApiInfo','()',[]))
-        json_out({'cliVersion':'2.3','api':api,'commands':['config','idle','theme','notify','activity','island','weather','tool','doctor'],
+        caps=api.get('capabilities',[])
+        json_out({'cliVersion':'2.4','api':api,'commands':['config','idle','theme','notify','activity','island','weather','tool','doctor']+(['card','ask','watch'] if 'token-scoped-wait' in caps else []),
                   'writableKeys':sorted(WRITABLE),'managedActivity':{'maxTTLSeconds':600,'maxActive':32,'updateMinMs':250},
-                  'interactiveCards':False,'ask':False});return
+                  'interactiveCards':'declarative-cards-v1' in caps,'ask':'one-shot-interaction' in caps,
+                  'maxChoices':3,'maxReplyChars':500});return
     if cmd=='doctor':
         checks={}
         try:
