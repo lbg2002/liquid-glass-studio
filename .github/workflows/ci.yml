@@ -37,6 +37,7 @@ jobs:
           /usr/bin/python3 tests/test_agent_sdk.py
           /usr/bin/python3 tests/test_mcp_lite.py
           /usr/bin/python3 tests/test_agent_hooks.py
+          dbus-run-session -- /usr/bin/python3 tests/test_agent_hooks_dbus.py
           /usr/bin/python3 tests/test_local_integrations.py
           dbus-run-session -- /usr/bin/python3 tests/test_direct_transport.py
           dbus-run-session -- /usr/bin/python3 tests/bench_local_transport.py

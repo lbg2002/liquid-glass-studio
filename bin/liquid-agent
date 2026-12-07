@@ -9,7 +9,7 @@ sys.path.insert(0,str(ROOT/'sdk'))
 from liquid_island.policy import GrantStore, PolicyError, SCOPES
 from liquid_island.client import IslandError
 from liquid_island.monitor import AgentMonitor
-from liquid_island.integrations import Integrations, HOSTS
+HOSTS=('codex','zcode','dsh')
 def main(argv=None):
     p=argparse.ArgumentParser(description='Manage local Liquid Island agent grants (not an MCP tool)')
     sub=p.add_subparsers(dest='command',required=True)
@@ -45,6 +45,7 @@ def main(argv=None):
             serve(a.profile);return 0
         monitor=AgentMonitor(store)
         if a.command=='integration':
+            from liquid_island.integrations import Integrations
             manager=Integrations(store=store)
             if a.action=='list':result=manager.list()
             elif a.action=='runtime-status':result=manager.runtime_status()

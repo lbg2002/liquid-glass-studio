@@ -4,3 +4,5 @@ Owner opt-in only. Grant both `display` and new `hooks` scope (review other exis
 
 ## Setup (manual review, not automatic edits)
 `liquid-agent hook plan codex` prints a hooks.json fragment for ~/.codex/hooks.json. Merge the event groups with existing ones; do not overwrite. Review and trust exact definitions in Codex `/hooks` (never bypass trust). `liquid-agent hook plan zcode` prints ZCode process runner groups for user config or plugin; alternatively add events in Settings → Hooks using the printed command/args. Restart/reload host. Remove only these groups to disable; remove hooks scope to immediately deny further operations. No automatic host settings edits yet. DSH hook registration not verified; no generated snippet until its live profile contract is confirmed. Existing MCP and Skill remain supported. Docs: https://developers.openai.com/codex/hooks ; https://zcode.z.ai/en/docs/hooks .
+
+Tests include actual local D-Bus create/stop, duplicate suppression, scope denial and no stdout/stderr. Hook setup is separate from the existing one-click MCP integration; the owner must review and merge the printed configuration.

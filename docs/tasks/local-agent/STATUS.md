@@ -14,3 +14,5 @@ Follow-up: on-demand stdio handshake probe in UI and CLI; compatibility guard fo
 2.9 final CI 47799751371 passed: P95 .897 ms, RSS 64.62 MiB. 2.9.1 adds experimental stdio-only MCP Lite with shared SDK policy, bounded framing and real official-client comparisons. Not default; no Rust or live host acceptance yet.
 
 2.9.1 follow-up: passive Codex/ZCode lifecycle hook adapter, explicit hooks scope, plan command and bounded private correlation state. DSH host hooks/automatic registration remain blocked on actual profile validation. No host configuration overwritten; fixture tests and CI pending.
+
+Follow-up: isolated actual hook D-Bus test, lazy integration import for MCP startup, PSS reporting in resource comparison. Await final CI; keep official MCP default.
