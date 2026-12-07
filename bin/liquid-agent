@@ -32,6 +32,7 @@ def main(argv=None):
             modes=hp.add_mutually_exclusive_group();modes.add_argument('--renew',dest='renew',action='store_true',default=None);modes.add_argument('--no-renew',dest='renew',action='store_false')
     he=hook.add_parser('event');he.add_argument('--profile',choices=('codex','zcode','dsh'),required=True)
     maintenance=sub.add_parser('maintenance',help='owner-only stable release update').add_subparsers(dest='maintenance_action',required=True)
+    worker=maintenance.add_parser('ui-worker',help=argparse.SUPPRESS);worker.add_argument('--action',choices=('apply','rollback'),required=True);worker.add_argument('--target',required=True)
     for action in ('status','check','stage','apply','rollback'):
         mp=maintenance.add_parser(action)
         if action in ('apply','rollback'):mp.add_argument('--confirm',required=True,action='store_true')
@@ -45,7 +46,8 @@ def main(argv=None):
         if a.command=='maintenance':
             from liquid_island.maintenance import Maintenance
             manager=Maintenance(store=store)
-            result=manager.stage(a.tag) if a.maintenance_action=='stage' else getattr(manager,a.maintenance_action)()
+            if a.maintenance_action=='ui-worker':result=manager.ui_worker(a.action,a.target,sys.stdin.buffer)
+            else:result=manager.stage(a.tag) if a.maintenance_action=='stage' else getattr(manager,a.maintenance_action)()
             print(json.dumps(result,ensure_ascii=False,indent=2));return 0
         if a.command=='hook':
             from liquid_island.hooks import event,plan

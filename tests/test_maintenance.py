@@ -64,6 +64,29 @@ class TestMaintenance(unittest.TestCase):
             with self.assertRaises(PolicyError):real.require_quiet()
         self.assertGreater(version('3.0.0'),version('3.0.0-rc.2'))
         self.assertGreater(version('3.0.0-rc.2'),version('3.0.0-rc.1'))
+    def test_ui_preflight_and_expected_target(self):
+        self.m.stage()
+        with self.assertRaises(PolicyError):self.m.prepare_ui('apply','0'*40)
+        self.assertEqual(self.m.prepare_ui('apply',self.new)['target'],self.new)
+        with self.assertRaises(PolicyError):self.m.apply('0'*40)
+        self.assertEqual(self.git('rev-parse','HEAD'),self.old)
+        self.assertEqual(self.git('rev-parse','refs/liquid-shell/previous'),self.old)
+        self.assertEqual(self.git('rev-parse','refs/liquid-shell/target'),self.new)
+    def test_worker_wait_and_switch(self):
+        import os
+        self.m.stage()
+        reader,writer=os.pipe()
+        os.close(writer)
+        with os.fdopen(reader,'rb') as stream:
+            with patch.object(self.m,'_run',wraps=self.m._run) as wrapped:
+                original=self.m._run
+                def run(args,timeout=20):
+                    if args[0]=='gnome-extensions':return ''
+                    return original(args,timeout)
+                wrapped.side_effect=run
+                self.assertTrue(self.m.ui_worker('apply',self.new,stream)['ok'])
+        self.assertEqual(self.git('rev-parse','HEAD'),self.new)
+        self.assertTrue(self.m.last_result()['ok'])
     def test_no_release(self):
         self.m.release=lambda:None
         self.assertFalse(self.m.check()['available'])

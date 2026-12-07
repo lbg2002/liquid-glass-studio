@@ -7,6 +7,6 @@
   ],
   "settings-schema": "org.gnome.shell.extensions.liquid-glass-studio",
   "url": "https://github.com/lbg2002/liquid-glass-studio",
-  "version": 19,
-  "version-name": "2.9.3-rc.1"
+  "version": 20,
+  "version-name": "3.0.0"
 }

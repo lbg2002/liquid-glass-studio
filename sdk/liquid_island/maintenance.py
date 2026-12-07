@@ -1,8 +1,12 @@
 """Owner-only stable release discovery and transactional Git checkout update.
 No polling, no sudo, no automatic execution of downloaded scripts.
 """
+import contextlib
+import fcntl
 import json
 import os
+import select
+import sys
 from pathlib import Path
 import re
 import subprocess
@@ -46,6 +50,17 @@ class Maintenance:
     def __init__(self,root=ROOT,store=None,release=latest):
         self.root=Path(root).resolve();self.store=store or GrantStore();self.release=release
         self.state=self.store.root/'.maintenance.json'
+        self.result_path=self.store.root/'.maintenance-result.json'
+    @contextlib.contextmanager
+    def lock(self):
+        # Do not hold the grant/journal lock while downloading a release.
+        self.store._directory()
+        fd=self.store._open_private(self.store.root/'.maintenance.lock',os.O_RDWR|os.O_CREAT|os.O_NONBLOCK)
+        try:
+            try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except BlockingIOError as exc:raise PolicyError('Another maintenance operation is running') from exc
+            yield
+        finally:os.close(fd)
     def _run(self,args,timeout=20):
         env=dict(os.environ,GIT_TERMINAL_PROMPT='0',GIT_OPTIONAL_LOCKS='0')
         # Inherited Git control variables must not redirect the checkout.
@@ -101,7 +116,7 @@ class Maintenance:
         self.git('fetch','--no-tags','--no-recurse-submodules',REPO,'refs/tags/'+tag,timeout=90)
         return self.git('rev-parse','FETCH_HEAD^{commit}')
     def stage(self,expected_tag=None):
-        with self.store._lock():
+        with self.lock():
             old=self._state()
             if old and old['phase'] in ('applying','rolling-back'):raise PolicyError('Interrupted update; recover first')
             previous=self.clean();tag=self.release()
@@ -111,6 +126,9 @@ class Maintenance:
             if not SHA.fullmatch(target) or version(self.current_version(target))!=version(tag):raise PolicyError('Release metadata does not match stable tag')
             if self.clean()!=previous:raise PolicyError('Checkout changed during staging')
             state={'root':str(self.root),'phase':'staged','previous':previous,'target':target,'tag':tag}
+            # Pin both commits so Git GC cannot discard rollback/staged versions.
+            self.git('update-ref','refs/liquid-shell/previous',previous)
+            self.git('update-ref','refs/liquid-shell/target',target)
             self._save(state);return state
     def require_quiet(self):
         # Do not edit live extension source. Owner must close settings, drop hub,
@@ -122,11 +140,12 @@ class Maintenance:
     def switch(self,sha):
         self.git('switch','--detach','--no-overwrite-ignore',sha,timeout=60)
         self.compile()
-    def apply(self):
+    def apply(self,expected_target=None):
         self.require_quiet()
-        with self.store._lock():
+        with self.lock():
             state=self._state()
             if not state or state['phase']!='staged' or self.clean()!=state['previous']:raise PolicyError('No applicable staged update')
+            if expected_target is not None and state['target']!=expected_target:raise PolicyError('Staged target changed; check again')
             if version(self.current_version(state['target']))!=version(state['tag']):raise PolicyError('Staged version changed')
             state['phase']='applying';self._save(state)
             try:self.switch(state['target'])
@@ -136,12 +155,55 @@ class Maintenance:
                     self.switch(state['previous']);state['phase']='staged';self._save(state)
                 raise
             state['phase']='applied';self._save(state);return state
-    def rollback(self):
+    def rollback(self,expected_target=None):
         self.require_quiet()
-        with self.store._lock():
+        with self.lock():
             state=self._state()
             if not state or state['phase'] not in ('applying','applied','rolling-back') or self.clean() not in (state['previous'],state['target']):
                 raise PolicyError('No safe rollback available')
+            if expected_target is not None and state['target']!=expected_target:raise PolicyError('Rollback target changed; check again')
             state['phase']='rolling-back';self._save(state)
             self.switch(state['previous'])
             state['phase']='staged';self._save(state);return state
+
+    def last_result(self):
+        self.store._directory()
+        raw=read(self.result_path)
+        if raw is None:return None
+        value=obj(raw)
+        if value.get('root')!=str(self.root):return None
+        return value
+    def prepare_ui(self,action,target):
+        """Preflight without modifying running source; repeat after GUI exit."""
+        if action not in ('apply','rollback') or not SHA.fullmatch(target):raise PolicyError('Invalid maintenance request')
+        state=self._state()
+        if not state or state['target']!=target:raise PolicyError('Staged version changed')
+        allowed=('staged',) if action=='apply' else ('applied','applying','rolling-back')
+        if state['phase'] not in allowed:raise PolicyError('No applicable maintenance operation')
+        head=self.clean()
+        if (action=='apply' and head!=state['previous']) or (action=='rollback' and head not in (state['previous'],state['target'])):
+            raise PolicyError('Checkout changed')
+        if AgentMonitor(self.store).sessions():raise PolicyError('Close running local MCP hosts first')
+        return state
+    def launch_ui(self,action,target):
+        self.prepare_ui(action,target)
+        # Child waits for EOF on the pipe held by the application. No shell,
+        # no daemon; bounded wait and no terminal required.
+        return subprocess.Popen(['/usr/bin/python3',str(self.root/'bin/liquid-agent'),'maintenance','ui-worker',
+            '--action',action,'--target',target],cwd=self.root,stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
+    def ui_worker(self,action,target,source):
+        # Wait for the caller to exit (pipe close). No PID reuse or polling.
+        ready,_,_=select.select([source],[],[],20)
+        if not ready or source.read(1)!=b'':return {'ok':False,'message':'Application did not exit; no update applied'}
+        try:
+            self.prepare_ui(action,target)
+            if UUID in self._run(['gnome-extensions','list','--enabled']).splitlines():
+                self._run(['gnome-extensions','disable',UUID])
+            result=self.apply(target) if action=='apply' else self.rollback(target)
+            out={'ok':True,'message':'版本切换完成，请注销并重新登录后启用扩展','phase':result['phase']}
+        except (PolicyError,OSError,ValueError) as exc:
+            out={'ok':False,'message':str(exc)}
+        out['root']=str(self.root)
+        atomic(self.result_path,dump(out),read(self.result_path))
+        return out
