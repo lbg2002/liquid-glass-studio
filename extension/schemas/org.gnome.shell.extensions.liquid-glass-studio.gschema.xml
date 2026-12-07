@@ -430,6 +430,10 @@
     <key type="s" name="island-expand-trigger"><default>'hover'</default></key>
     <key type="s" name="island-animation-style"><default>'spring'</default></key>
     <key type="i" name="island-animation-duration-ms"><default>300</default><range min="150" max="600"/></key>
+    <key type="s" name="island-weather-left"><default>'sunrise'</default></key>
+    <key type="s" name="island-weather-right"><default>'sunset'</default></key>
+    <key type="s" name="island-weather-card-mode"><default>'auto'</default></key>
+    <key type="b" name="island-weather-solar-tint"><default>true</default></key>
     <key type="s" name="island-weather-source"><default>'auto'</default></key>
     <key type="i" name="island-weather-interval-min"><default>15</default><range min="5" max="120"/></key>
     <key type="s" name="island-pill-wheel-action"><default>'volume'</default></key>

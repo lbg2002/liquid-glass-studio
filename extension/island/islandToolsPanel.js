@@ -6,7 +6,8 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {formatMs} from './islandLogic.js';
+import {formatMs, idleWeatherColor} from './islandLogic.js';
+import {forecastMode,weatherIcon,solarPhase,solarPalette} from './weatherModel.js';
 
 const TOOL_SPECS = [
     {id: 'pomodoro', icon: 'alarm-symbolic', tip: '番茄专注', check: c => c.islandEnableQuickTools !== false},
@@ -16,7 +17,7 @@ const TOOL_SPECS = [
     {id: 'caffeine', icon: 'display-brightness-symbolic', tip: '防息屏', check: c => c.islandEnableQuickTools !== false, instant: 'toggleCaffeine'},
     {id: 'nightlight', icon: 'night-light-symbolic', tip: '夜间护眼色温', check: c => c.islandEnableQuickTools !== false, instant: 'toggleNightLight'},
     {id: 'mixer', icon: 'audio-speakers-symbolic', tip: '混音与电源', check: c => c.islandEnableAudioMixer !== false || c.islandEnablePowerEvents !== false},
-    {id: 'weather', icon: 'weather-few-clouds-symbolic', tip: '实时天气', check: c => Boolean(c.islandEnableWeather)},
+    {id: 'weather', icon: 'weather-few-clouds-symbolic', tip: '实时天气', check: c => Boolean(c.islandEnableWeather)||c.islandIdleStyle==='weather'},
     {id: 'sysmon', icon: 'utilities-system-monitor-symbolic', tip: '按需性能监控', check: c => Boolean(c.islandEnableSysmon)},
     {id: 'history', icon: 'document-open-recent-symbolic', tip: '最近已关闭通知', check: c => c.islandNotifHistory !== false},
 ];
@@ -83,6 +84,13 @@ export class IslandToolsPanel {
         this._panel.visible = false;
     }
 
+    showWeather(config) {
+        this._config=config||{};
+        this._activeTool='weather';
+        this._weatherMode=null;
+        this.refresh();
+    }
+
     openTool(toolId) {
         if (!toolId)
             return;
@@ -92,6 +100,7 @@ export class IslandToolsPanel {
             return;
         }
         this._activeTool = toolId;
+        if(toolId==='weather')this._weatherMode=null;
         this.refresh();
         this._onLayoutChanged?.();
     }
@@ -466,47 +475,59 @@ export class IslandToolsPanel {
     }
 
     _renderWeather() {
-        const w = this._handlers.getToolState?.()?.weather;
-        const cityLabel = w?.city || this._config?.islandWeatherCity || '自动定位';
-        this._addHeader('实时天气', new St.Label({text: cityLabel, style_class: 'ls-island-tool-sub'}));
-
-        if (!w) {
-            this._panel.add_child(new St.Label({
-                text: '正在获取天气数据…（需联网，可在设置中选择全球城市）',
-                style_class: 'ls-island-tool-sub',
-            }));
-        } else {
-            const topRow = new St.BoxLayout({style_class: 'ls-island-tool-row', y_align: Clutter.ActorAlign.CENTER});
-            topRow.add_child(new St.Icon({icon_name: w.iconName || 'weather-few-clouds-symbolic', icon_size: 18}));
-            const mainText = `${Number.isFinite(w.temperatureC) ? `${w.temperatureC}°C` : '--'}${w.description ? ` · ${w.description}` : ''}`;
-            topRow.add_child(new St.Label({text: mainText, style_class: 'ls-island-tool-title', x_expand: true}));
-            this._panel.add_child(topRow);
-
-            const details = [];
-            if (Number.isFinite(w.feelsLikeC))
-                details.push(`体感 ${w.feelsLikeC}°C`);
-            if (Number.isFinite(w.humidity))
-                details.push(`湿度 ${w.humidity}%`);
-            if (Number.isFinite(w.minTempC) && Number.isFinite(w.maxTempC))
-                details.push(`今日 ${w.minTempC}°~${w.maxTempC}°C`);
-            if (details.length > 0)
-                this._panel.add_child(new St.Label({text: details.join(' · '), style_class: 'ls-island-tool-sub'}));
-            if (w.updatedAtMs) {
-                const ageMin = Math.max(0, Math.floor((Date.now() - w.updatedAtMs) / 60000));
-                const interval = this._config?.islandWeatherIntervalMin || 15;
-                const age = ageMin === 0 ? '刚刚更新' : ageMin + ' 分钟前更新';
-                this._panel.add_child(new St.Label({
-                    text: (w.source || '天气服务') + ' · ' + age + (ageMin >= interval * 2 ? '（缓存）' : ''),
-                    style_class: 'ls-island-tool-sub',
-                }));
-            }
+        const w=this._handlers.getToolState?.()?.weather;
+        const city=w?.city||this._config?.islandWeatherCity||'自动定位';
+        this._addHeader(city,new St.Label({text:w?.source||'天气',style_class:'ls-island-tool-sub'}));
+        if(!w){this._panel.add_child(new St.Label({text:'天气待更新 · 请检查城市与网络',style_class:'ls-island-tool-sub'}));return;}
+        const label=(text,style='ls-island-tool-sub')=>new St.Label({text:String(text),style_class:style,x_align:Clutter.ActorAlign.CENTER});
+        const fmt=(n,unit='')=>Number.isFinite(n)?n+unit:'—';
+        const icon=(name,size)=>new St.Icon({icon_name:name,icon_size:size,style:'color: '+idleWeatherColor(name)+';'});
+        const row=new St.BoxLayout({style_class:'ls-island-weather-hero',y_align:Clutter.ActorAlign.CENTER});
+        row.add_child(icon(w.iconName||'weather-severe-alert-symbolic',32));
+        row.add_child(label(fmt(w.temperatureC,'°C')+'  '+(w.description||''),'ls-island-weather-temp'));
+        row.add_child(label('体感 '+fmt(w.feelsLikeC,'°')+'   湿度 '+fmt(w.humidity,'%')));
+        this._panel.add_child(row);
+        const tabs=new St.BoxLayout({style_class:'ls-island-tool-row'});
+        const mode=forecastMode(this._weatherMode||this._config.islandWeatherCardMode||'auto',w);
+        for(const [id,name] of [['current','实况'],['hourly','未来24小时'],['weekly','未来7天']]) {
+            const btn=this._makePill(name,mode===id,()=>{this._weatherMode=id;this.refresh();this._onLayoutChanged?.();});
+            btn.reactive=id==='current'||Boolean(id==='hourly'?w.hourly?.length:w.daily?.length);
+            tabs.add_child(btn);
         }
-
-        const btnRow = new St.BoxLayout({style_class: 'ls-island-tool-row'});
-        btnRow.add_child(this._makePill('刷新天气', false, () => {
-            this._handlers.refreshWeather?.();
-        }));
-        this._panel.add_child(btnRow);
+        this._panel.add_child(tabs);
+        if(mode==='current') {
+            this._panel.add_child(label('日出 '+(w.sunrise||'—')+'   日落 '+(w.sunset||'—')+'   '+(w.windDirection||'')+' '+(w.windPower||fmt(w.windSpeed,'m/s'))));
+            this._panel.add_child(label('今日 '+fmt(w.minTempC,'°')+' / '+fmt(w.maxTempC,'°')+'   AQI '+fmt(w.aqi)+' '+(w.airQuality||'')));
+            if(w.alertText)this._panel.add_child(label(w.alertText.slice(0,80)));
+        } else {
+            const days=mode==='weekly';
+            const data=days?w.daily:w.hourly;
+            const sc=new St.ScrollView({hscrollbar_policy:St.PolicyType.AUTOMATIC,vscrollbar_policy:St.PolicyType.NEVER,overlay_scrollbars:true,x_expand:true});
+            const strip=new St.BoxLayout({style_class:'ls-island-weather-forecast'});
+            for(const item of data.slice(0,days?7:24)) {
+                const col=new St.BoxLayout({orientation:Clutter.Orientation.VERTICAL,style_class:'ls-island-weather-column'});
+                col.add_child(label(days?item.date.slice(5):item.time.slice(11,16)));
+                const name=weatherIcon(item.description||'');
+                col.add_child(icon(name,24));
+                col.add_child(label(item.description||'—'));
+                col.add_child(label(days?fmt(item.high,'°')+' / '+fmt(item.low,'°'):fmt(item.temperature,'°'),'ls-island-weather-value'));
+                if(days)col.add_child(label(item.nightDescription||''));
+                col.add_child(label([item.wind,item.windPower||(!days&&Number.isFinite(item.windSpeed)?item.windSpeed+'m/s':'')].filter(Boolean).join(' ')||'—'));
+                col.add_child(label('雨 '+fmt(item.precipitation,'mm')));
+                if(!days)col.add_child(label('湿 '+fmt(item.humidity,'%')));
+                strip.add_child(col);
+            }
+            sc.set_child(strip);
+            this._panel.add_child(sc);
+            this._panel.add_child(label('预报来源：'+(days?w.dailySource:w.hourlySource)));
+        }
+        const age=Math.max(0,Math.floor((Date.now()-w.updatedAtMs)/60000));
+        const footer=new St.BoxLayout({style_class:'ls-island-tool-row'});
+        const status=label((w.observedAt?'数据 '+w.observedAt+' · ':'')+'获取于 '+age+' 分钟前');
+        status.x_expand=true;status.clutter_text.ellipsize=Pango.EllipsizeMode.END;
+        footer.add_child(status);
+        footer.add_child(this._makePill('刷新',false,()=>this._handlers.refreshWeather?.()));
+        this._panel.add_child(footer);
     }
 
     _renderHistory() {

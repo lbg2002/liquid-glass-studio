@@ -21,6 +21,7 @@ jobs:
       - name: Logic and bridge regression
         run: |
           gjs -m tests/test_island_logic.js
+          gjs -m tests/test_weather_model.js
           gjs -m tests/test_banner_guard.js
           gjs -m tests/test_power_policy.js
           /usr/bin/python3 tests/test_app_bridge.py
@@ -29,9 +30,9 @@ jobs:
       - name: Package verified candidate source
         run: |
           mkdir -p dist
-          git archive --format=tar.gz --prefix=liquid-glass-studio/ -o dist/liquid-shell-2.1.0-rc.2.tar.gz HEAD
+          git archive --format=tar.gz --prefix=liquid-glass-studio/ -o dist/liquid-shell-2.2.0-rc.1.tar.gz HEAD
       - name: Upload candidate (not a stable release)
         uses: actions/upload-artifact@v4
         with:
-          name: liquid-shell-2.1.0-rc.2
-          path: dist/liquid-shell-2.1.0-rc.2.tar.gz
+          name: liquid-shell-2.2.0-rc.1
+          path: dist/liquid-shell-2.2.0-rc.1.tar.gz

@@ -1,0 +1,131 @@
+// Pure normalization helpers: never turn missing data into zero.
+export function weatherNumber(x) {
+    if (x === null || x === undefined || String(x).trim() === '') return null;
+    const n = Number(x);
+    return Number.isFinite(n) && Math.abs(n) < 9999 ? n : null;
+}
+const str = x => typeof x === 'string' && x.trim() && x.trim() !== '9999' ? x.trim() : '';
+export function clockText(x) {
+    const m = String(x || '').match(/(?:^|[ T])(\d{2}):(\d{2})(?::\d{2})?(?:$|[Z+])/);
+    return m && +m[1] < 24 && +m[2] < 60 ? m[1]+':'+m[2] : '';
+}
+const minute = x => {const s = clockText(x); return s ? +s.slice(0,2)*60 + +s.slice(3) : null;};
+export function solarPhase(w, now = Date.now()) {
+    if (!w || !Number.isFinite(w.utcOffsetSeconds)) return 'neutral';
+    const d = new Date(now + w.utcOffsetSeconds*1000);
+    const today = d.toISOString().slice(0,10);
+    if (w.solarDate !== today) return 'neutral';
+    const rise=minute(w.sunrise),set=minute(w.sunset),m=d.getUTCHours()*60+d.getUTCMinutes();
+    if(rise===null||set===null||rise>=set) return 'neutral';
+    if(Math.abs(m-rise)<=45) return 'dawn';
+    if(Math.abs(m-set)<=45) return 'dusk';
+    return m>rise&&m<set?'day':'night';
+}
+export const solarPalette = {
+    dawn:['rgba(177,105,88,0.62)','rgba(77,94,130,0.55)','#FFD0A1','#CCB6E3'],
+    day:['rgba(38,104,145,0.58)','rgba(25,65,91,0.56)','#FFE093','#F7BF92'],
+    dusk:['rgba(82,66,114,0.56)','rgba(182,93,49,0.62)','#C9BCE6','#FFC08A'],
+    night:['rgba(33,62,118,0.64)','rgba(81,56,126,0.56)','#B5CCFA','#C5ADEE'],
+    neutral:['rgba(43,74,99,0.4)','rgba(43,74,99,0.4)','#C6D8EB','#C6D8EB'],
+};
+export function weatherIcon(desc, night=false) {
+    if (/雷|thunder/i.test(desc)) return 'weather-storm-symbolic';
+    if (/雪|snow|sleet/i.test(desc)) return 'weather-snow-symbolic';
+    if (/雨|rain|shower|drizzle/i.test(desc)) return 'weather-showers-symbolic';
+    if (/雾|霾|fog|haze/i.test(desc)) return 'weather-fog-symbolic';
+    if (/阴|overcast/i.test(desc)) return 'weather-overcast-symbolic';
+    if (/云|cloud/i.test(desc)) return night?'weather-few-clouds-night-symbolic':'weather-few-clouds-symbolic';
+    if (/晴|clear|sunny/i.test(desc)) return night?'weather-clear-night-symbolic':'weather-clear-symbolic';
+    return 'weather-severe-alert-symbolic';
+}
+export function wmoDescription(c) {
+    if(c===0)return '晴';
+    if(c===1||c===2)return '多云';
+    if(c===3)return '阴';
+    if(c===45||c===48)return '雾';
+    if(c!==null&&c>=95)return '雷雨';
+    if([71,73,75,77,85,86].includes(c))return '雪';
+    return c!==null&&c>=51?'降雨':'';
+}
+export function windDirection(deg) {
+    return Number.isFinite(deg)&&deg>=0&&deg<=360?['北','东北','东','东南','南','西南','西','西北'][Math.round(deg/45)%8]+'风':'';
+}
+const provinces = [['北京','ABJ'],['天津','ATJ'],['上海','ASH'],['重庆','ACQ'],['河北','AHE'],['山西','ASX'],['内蒙古','ANM'],['辽宁','ALN'],['吉林','AJL'],['黑龙江','AHL'],['江苏','AJS'],['浙江','AZJ'],['安徽','AAH'],['福建','AFJ'],['江西','AJX'],['山东','ASD'],['河南','AHA'],['湖北','AHB'],['湖南','AHN'],['广东','AGD'],['广西','AGX'],['海南','AHI'],['四川','ASC'],['贵州','AGZ'],['云南','AYN'],['西藏','AXZ'],['陕西','ASN'],['甘肃','AGS'],['青海','AQH'],['宁夏','ANX'],['新疆','AXJ'],['香港','AXG'],['澳门','AAM'],['台湾','ATW']];
+const clean = x => String(x||'').trim().replace(/(?:特别行政区|自治区|省|市|区|县)$/,'');
+export function nmcQuery(city, admin='') {
+    const s=String(city||'').trim();
+    const page=s.match(/^https:\/\/www\.nmc\.cn\/publish\/forecast\/(A[A-Z]{2})\/([a-z0-9_-]+)\.html$/i);
+    if(page)return {province:page[1].toUpperCase(),page:'/publish/forecast/'+page[1].toUpperCase()+'/'+page[2]+'.html',name:''};
+    const code=s.match(/^nmc:([a-zA-Z0-9]{3,12})$/);
+    if(code)return {code:code[1]};
+    const parts=s.split(/[\s,，/]+/).filter(Boolean);
+    const prefix=provinces.find(([name])=>s.startsWith(name));
+    const region=prefix||provinces.find(([name])=>String(admin).includes(name));
+    if(!region)return null;
+    let name=parts.length>1?parts[parts.length-1]:s;
+    if(prefix&&parts.length===1&&s!==prefix[0])name=s.slice(prefix[0].length).replace(/^(?:省|市|自治区)/,'')||prefix[0];
+    return {province:region[1],name:clean(name)};
+}
+export function selectNmcStation(rows,q) {
+    if(!Array.isArray(rows)||!q)return null;
+    const exact=rows.filter(r=>r&&/^[a-zA-Z0-9]{3,12}$/.test(r.code||'')&&
+        (q.page?r.url===q.page:clean(r.city)===q.name));
+    return exact.length===1?exact[0]:null;
+}
+export function normalizeNmc(raw, queryCity, now=Date.now()) {
+    const d=raw?.data,r=d?.real,cur=r?.weather;
+    const temperatureC=weatherNumber(cur?.temperature);
+    if(temperatureC===null||!r?.station||!str(r.station.city))return null;
+    const sunrise=clockText(r.sunriseSunset?.sunrise),sunset=clockText(r.sunriseSunset?.sunset);
+    const solarDate=String(r.sunriseSunset?.sunrise||'').match(/^\d{4}-\d{2}-\d{2}/)?.[0]||'';
+    const summary={city:[str(r.station.province),str(r.station.city)].filter(Boolean).join(' · '),
+        stationCity:str(r.station.city),province:str(r.station.province),queryCity,source:'中央气象台',temperatureC,
+        feelsLikeC:weatherNumber(cur.feelst),humidity:weatherNumber(cur.humidity),description:str(cur.info),
+        windDirection:str(r.wind?.direct),windPower:str(r.wind?.power),windSpeed:weatherNumber(r.wind?.speed),
+        precipitation:(weatherNumber(cur.rain)||0)>0||/雨|雪/.test(str(cur.info)),alert:Boolean(str(r.warn?.alert)),
+        alertText:str(r.warn?.alert),aqi:weatherNumber(d.air?.aqi),airQuality:str(d.air?.text),
+        sunrise,sunset,solarDate,utcOffsetSeconds:28800,observedAt:str(r.publish_time),updatedAtMs:now,
+        daily:[],hourly:[],dailySource:'中央气象台'};
+    summary.iconName=weatherIcon(summary.description,solarPhase(summary,now)==='night');
+    const today=new Date(now+28800000).toISOString().slice(0,10);
+    summary.daily=(Array.isArray(d.predict?.detail)?d.predict.detail:[]).filter(x=>/^\d{4}-\d{2}-\d{2}$/.test(x.date||'')&&x.date>=today).slice(0,7).map(x=>({
+        date:x.date,high:weatherNumber(x.day?.weather?.temperature),low:weatherNumber(x.night?.weather?.temperature),
+        description:str(x.day?.weather?.info),nightDescription:str(x.night?.weather?.info),wind:str(x.day?.wind?.direct),
+        windPower:str(x.day?.wind?.power),precipitation:weatherNumber(x.precipitation)}));
+    summary.minTempC=summary.daily[0]?.low??null;summary.maxTempC=summary.daily[0]?.high??null;
+    return summary;
+}
+export function normalizeMeteo(d,location,queryCity,now=Date.now()) {
+    const c=d?.current,t=weatherNumber(c?.temperature_2m);
+    if(t===null)return null;
+    const daily=d.daily||{},h=d.hourly||{},desc=wmoDescription(weatherNumber(c.weather_code));
+    const offset=weatherNumber(d.utc_offset_seconds);
+    // Offsets in seconds exceed the NMC sentinel range; validate separately.
+    const utcOffsetSeconds=Number.isFinite(d.utc_offset_seconds)&&Math.abs(d.utc_offset_seconds)<=50400?d.utc_offset_seconds:null;
+    const date=daily.time?.[0]||'';
+    const local=String(c.time||'').replace(' ','T');
+    return {city:location.city,queryCity,source:'Open-Meteo',temperatureC:t,description:desc,
+        iconName:weatherIcon(desc,c.is_day===0),feelsLikeC:weatherNumber(c.apparent_temperature),humidity:weatherNumber(c.relative_humidity_2m),
+        windDirection:windDirection(weatherNumber(c.wind_direction_10m)),windSpeed:weatherNumber(c.wind_speed_10m),
+        minTempC:weatherNumber(daily.temperature_2m_min?.[0]),maxTempC:weatherNumber(daily.temperature_2m_max?.[0]),
+        sunrise:clockText(daily.sunrise?.[0]),sunset:clockText(daily.sunset?.[0]),solarDate:date,utcOffsetSeconds,
+        precipitation:(weatherNumber(c.precipitation)||0)>0||/雨|雪/.test(desc),alert:false,observedAt:local,updatedAtMs:now,
+        dailySource:'Open-Meteo',hourlySource:'Open-Meteo',daily:(daily.time||[]).slice(0,7).map((date,i)=>({date,
+            high:weatherNumber(daily.temperature_2m_max?.[i]),low:weatherNumber(daily.temperature_2m_min?.[i]),
+            description:wmoDescription(weatherNumber(daily.weather_code?.[i])),wind:windDirection(weatherNumber(daily.wind_direction_10m_dominant?.[i]))})),
+        hourly:(h.time||[]).map((time,i)=>({time,temperature:weatherNumber(h.temperature_2m?.[i]),description:wmoDescription(weatherNumber(h.weather_code?.[i])),
+            precipitation:weatherNumber(h.precipitation?.[i]),humidity:weatherNumber(h.relative_humidity_2m?.[i]),
+            windSpeed:weatherNumber(h.wind_speed_10m?.[i]),wind:windDirection(weatherNumber(h.wind_direction_10m?.[i]))})).filter(x=>x.time>=local).slice(0,24)};
+}
+export function forecastMode(mode,w) {
+    if(mode==='current')return 'current';
+    if(mode==='weekly')return w?.daily?.length?'weekly':w?.hourly?.length?'hourly':'current';
+    return w?.hourly?.length?'hourly':w?.daily?.length?'weekly':'current';
+}
+export function weatherEdge(id,w) {
+    if(id==='sunrise'||id==='sunset')return clockText(w?.[id])||'--:--';
+    if(id==='wind')return [w?.windDirection,w?.windPower|| (Number.isFinite(w?.windSpeed)?w.windSpeed+'m/s':'')].filter(Boolean).join(' ')||'--';
+    if(id==='humidity')return Number.isFinite(w?.humidity)?w.humidity+'%':'--';
+    if(id==='feels')return Number.isFinite(w?.feelsLikeC)?Math.round(w.feelsLikeC)+'°':'--';
+    return '';
+}

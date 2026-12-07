@@ -4,6 +4,7 @@ import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {buildWeatherUrl, sanitizeWeatherCity} from '../islandLogic.js';
+import {nmcQuery, selectNmcStation, normalizeNmc, normalizeMeteo, solarPhase} from '../weatherModel.js';
 import {PROPERTIES, ProviderScope, callBus, gioAsync, property, putCard, removeCard,
     safely, watchObjects} from './providerScope.js';
 
@@ -55,7 +56,7 @@ export class WorkflowProvider {
 
     configure(options = {}) {
         const nextCity = sanitizeWeatherCity(options.weatherCity);
-        const nextSource = ['auto', 'open-meteo', 'wttr'].includes(options.weatherSource) ? options.weatherSource : 'auto';
+        const nextSource = ['auto', 'nmc', 'open-meteo', 'wttr'].includes(options.weatherSource) ? options.weatherSource : 'auto';
         const nextInterval = Math.max(5, Math.min(120, Number(options.weatherIntervalMin) || 15)) * 60 * 1000;
         const nextAlerts = options.weatherAlerts !== false;
         const cityChanged = nextCity !== this._weatherCity || nextSource !== this._weatherSource ||
@@ -440,6 +441,8 @@ export class WorkflowProvider {
         let generation = 0;
         let retryDelay = WEATHER_RETRY_MS;
         let cachedLocation = null;
+        let cachedStation = null;
+        let lastSolarPhase = '';
         let lastAlertKey = '';
         scope.defer(() => {
             if (process)
@@ -450,7 +453,7 @@ export class WorkflowProvider {
             if (!scope.active || token !== generation)
                 throw new Error('stale weather request');
             const child = Gio.Subprocess.new(
-                ['curl', '-fsSL', '--connect-timeout', '4', '--max-time', '8', '--', url],
+                ['curl', '-fsSL', '--connect-timeout', '4', '--max-time', '8', '--max-filesize', '2097152', '--user-agent', 'Mozilla/5.0 (X11; Linux x86_64) LiquidShell/2.2', '--', url],
                 Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
             process = child;
             try {
@@ -494,41 +497,59 @@ export class WorkflowProvider {
                 iconName: this._weatherIconFor(enDesc + ' ' + description, current.weatherCode, precipitation),
                 precipitation, alert, updatedAtMs: Date.now()};
         };
-        const meteo = async (city, token) => {
-            let location = cachedLocation;
-            if (!location && city) {
-                const pair = city.match(/^([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)$/);
-                if (pair)
-                    location = coords(pair[1], pair[2], city);
-                else {
-                    const data = await request('https://geocoding-api.open-meteo.com/v1/search?count=1&language=zh&name=' + encodeURIComponent(city), token);
-                    const result = data.results?.[0];
-                    location = coords(result?.latitude, result?.longitude, result?.name || city);
-                }
+        const resolveLocation = async (city,token) => {
+            if (cachedLocation) return cachedLocation;
+            const pair = city.match(/^([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)$/);
+            if(pair) return cachedLocation=coords(pair[1],pair[2],city);
+            if(!city || /^https:|^nmc:/.test(city))return null;
+            const name=city.split(/[\s,，/]+/).filter(Boolean).pop();
+            const data=await request('https://geocoding-api.open-meteo.com/v1/search?count=10&language=zh&name='+encodeURIComponent(name),token);
+            const candidates=(data.results||[]).filter(r=>r.name);
+            const region=nmcQuery(city);
+            const chosen=region?candidates.find(r=>r.country_code==='CN'&&nmcQuery(city,r.admin1)?.province===region.province&&nmcQuery(r.admin1||'')?.province===region.province):candidates[0];
+            if(!chosen)return null;
+            const loc=coords(chosen.latitude,chosen.longitude,chosen.name);
+            return cachedLocation=loc?{...loc,country:chosen.country_code,admin:chosen.admin1}:null;
+        };
+        const meteo = async (city, token, location=null) => {
+            const loc=location||await resolveLocation(city,token);
+            if(!loc)throw new Error('Open-Meteo requires verified location');
+            const data=await request('https://api.open-meteo.com/v1/forecast?latitude='+loc.lat+'&longitude='+loc.lon+
+                '&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,precipitation,is_day,wind_speed_10m,wind_direction_10m'+
+                '&daily=temperature_2m_max,temperature_2m_min,weather_code,sunrise,sunset,wind_direction_10m_dominant'+
+                '&hourly=temperature_2m,weather_code,precipitation,relative_humidity_2m,wind_speed_10m,wind_direction_10m&wind_speed_unit=ms&timezone=auto&forecast_days=7',token);
+            const summary=normalizeMeteo(data,loc,city);
+            if(!summary)throw new Error('invalid Open-Meteo weather');
+            return summary;
+        };
+        const nmc = async (city,token) => {
+            let q=nmcQuery(city);
+            if(!q && city && !/^https:|^nmc:/.test(city)) {
+                const loc=await resolveLocation(city,token);
+                if(loc?.country==='CN')q=nmcQuery(city,loc.admin);
             }
-            if (!location)
-                throw new Error('Open-Meteo requires a city or coordinates');
-            cachedLocation = location;
-            const data = await request('https://api.open-meteo.com/v1/forecast?latitude=' + location.lat +
-                '&longitude=' + location.lon + '&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,precipitation,is_day' +
-                '&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1', token);
-            const current = data.current;
-            if (!current || number(current.temperature_2m) === null)
-                throw new Error('invalid Open-Meteo weather');
-            const code = number(current.weather_code);
-            const conditions = code === 0 ? ['晴', current.is_day === 0 ? 'weather-clear-night-symbolic' : 'weather-clear-symbolic'] :
-                code === 1 || code === 2 ? ['少云', 'weather-few-clouds-symbolic'] :
-                code === 3 ? ['阴', 'weather-overcast-symbolic'] :
-                code === 45 || code === 48 ? ['雾', 'weather-fog-symbolic'] :
-                code >= 95 ? ['雷雨', 'weather-storm-symbolic'] :
-                [71,73,75,77,85,86].includes(code) ? ['雪', 'weather-snow-symbolic'] :
-                code >= 51 ? ['降雨', 'weather-showers-symbolic'] : ['未知', 'weather-severe-alert-symbolic'];
-            return {city: location.city, queryCity: city, source: 'Open-Meteo',
-                temperatureC: number(current.temperature_2m), feelsLikeC: number(current.apparent_temperature),
-                humidity: number(current.relative_humidity_2m), minTempC: number(data.daily?.temperature_2m_min?.[0]),
-                maxTempC: number(data.daily?.temperature_2m_max?.[0]), description: conditions[0], iconName: conditions[1],
-                precipitation: Number(current.precipitation) > 0 || (code !== null && code >= 51),
-                alert: false, updatedAtMs: Date.now()};
+            if(!q)throw new Error('NMC location requires province/district or station URL');
+            if(!cachedStation) {
+                cachedStation=q.code?{code:q.code}:selectNmcStation(await request('https://www.nmc.cn/rest/province/'+q.province,token),q);
+            }
+            if(!cachedStation)throw new Error('NMC district not uniquely matched');
+            const summary=normalizeNmc(await request('https://www.nmc.cn/rest/weather?stationid='+encodeURIComponent(cachedStation.code),token),city);
+            if(!summary)throw new Error('invalid NMC weather');
+            if(cachedStation.city && summary.stationCity!==cachedStation.city)throw new Error('NMC station mismatch');
+            // The site shows 3-hour forecast, but the public JSON hourly forecast schema
+            // is not verified. Never interpret passedchart (observations) as future data.
+            // Supplement only when a geocoded location matches the exact station and province.
+            if(this._weatherSource==='auto') {
+                try {
+                    let loc=await resolveLocation(summary.province+' '+summary.stationCity,token);
+                    const norm=s=>String(s||'').replace(/(?:省|市|区|县)$/,'');
+                    if(loc?.country==='CN'&&norm(loc.city)===norm(summary.stationCity)&&nmcQuery(loc.admin||'')?.province===nmcQuery(summary.province)?.province) {
+                        const extra=await meteo(city,token,loc);
+                        summary.hourly=extra.hourly;summary.hourlySource='Open-Meteo';
+                    }
+                }catch(error){ /* Keep NMC data even when supplementary forecast fails. */ }
+            }
+            return summary;
         };
         const schedule = delay => scope.timer('weather-refresh', delay, () => fetchWeather(), true);
         const fetchWeather = async () => {
@@ -541,20 +562,19 @@ export class WorkflowProvider {
             let ok = false;
             try {
                 let summary;
-                if (this._weatherSource === 'wttr' || (!city && !cachedLocation)) {
-                    summary = await wttr(city, token);
-                } else {
-                    try {
-                        summary = await meteo(city, token);
-                    } catch (error) {
-                        if (this._weatherSource === 'open-meteo' || token !== generation)
-                            throw error;
-                        summary = await wttr(city, token);
-                    }
+                if(this._weatherSource==='nmc')summary=await nmc(city,token);
+                else if(this._weatherSource==='wttr')summary=await wttr(city,token);
+                else if(this._weatherSource==='open-meteo')summary=await meteo(city,token);
+                else {
+                    if(city)try{summary=await nmc(city,token);}catch(error){if(token!==generation)throw error;}
+                    if(!summary && (city||cachedLocation))try{summary=await meteo(city,token);}catch(error){if(token!==generation)throw error;}
+                    if(!summary && !/^https:|^nmc:/.test(city))summary=await wttr(city,token);
+                    if(!summary)throw new Error('no matching weather source');
                 }
                 if (!scope.active || token !== generation)
                     return;
                 scope.summary = summary;
+                lastSolarPhase = solarPhase(summary);
                 ok = true;
                 retryDelay = WEATHER_RETRY_MS;
                 const alertKey = summary.alert ? 'alert:' + summary.city :
@@ -591,6 +611,7 @@ export class WorkflowProvider {
             if (locationKey !== nextKey) {
                 locationKey = nextKey;
                 cachedLocation = null;
+                cachedStation = null;
                 scope.summary = null;
                 lastAlertKey = '';
                 this._removeCard(scope, 'weather:alert');
@@ -616,6 +637,12 @@ export class WorkflowProvider {
                 if (params.recursiveUnpack()[0] === false)
                     scope.refetch();
             }));
+        const tickSolar = () => {
+            const phase=solarPhase(scope.summary);
+            if(phase!==lastSolarPhase){lastSolarPhase=phase;this._changed();}
+            scope.timer('weather-solar',60000,tickSolar,true);
+        };
+        scope.timer('weather-solar',60000,tickSolar,true);
         fetchWeather();
     }
 

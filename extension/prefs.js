@@ -150,7 +150,7 @@ export default class LiquidShellPreferences extends ExtensionPreferences {
                 valign: Gtk.Align.CENTER,
             });
             const cityEntry = new Gtk.Entry({
-                placeholder_text: '留空自动定位，或输入城市名',
+                placeholder_text: '上海 闵行 / Tokyo / NMC 城市网址',
                 width_chars: 18,
                 text: settings.get_string('island-weather-city') || '',
             });
@@ -166,7 +166,8 @@ export default class LiquidShellPreferences extends ExtensionPreferences {
             quickGroup.add(cityRow);
         }
 
-        const islandOptions = [["island-idle-style","无活动待机样式",[["whale","鲸游"],["weather","彩色天气"],["signature","个性签名"],["wave","呼吸律动"],["minimal","极简"],["hidden","隐藏（原行为）"]]],["island-expand-trigger","通知展开方式",[["hover","鼠标悬浮"],["click","鼠标点击"]]],["island-animation-style","过渡动画",[["spring","弹性展开"],["smooth","平滑伸缩"],["fade","柔和渐变"],["none","无动画"]]],["island-weather-source","天气数据源",[["auto","自动选择"],["open-meteo","Open-Meteo"],["wttr","wttr.in"]]]];
+        const islandOptions = [["island-idle-style","无活动待机样式",[["whale","鲸游"],["weather","彩色天气"],["signature","个性签名"],["wave","呼吸律动"],["minimal","极简"],["hidden","隐藏（原行为）"]]],["island-expand-trigger","通知展开方式",[["hover","鼠标悬浮"],["click","鼠标点击"]]],["island-animation-style","过渡动画",[["spring","弹性展开"],["smooth","平滑伸缩"],["fade","柔和渐变"],["none","无动画"]]],["island-weather-source","天气数据源",[["auto","自动选择"],["nmc","中央气象台"],["open-meteo","Open-Meteo"],["wttr","wttr.in"]]]];
+        islandOptions.push(...[["island-weather-left","天气左侧",[["sunrise","日出"],["sunset","日落"],["wind","风向风力"],["humidity","湿度"],["feels","体感温度"],["none","隐藏"]]],["island-weather-right","天气右侧",[["sunrise","日出"],["sunset","日落"],["wind","风向风力"],["humidity","湿度"],["feels","体感温度"],["none","隐藏"]]],["island-weather-card-mode","天气悬浮卡片",[["auto","自动（小时优先）"],["current","当前实况"],["hourly","未来24小时"],["weekly","未来7天"]]]]);
         for (const [key, title, options] of islandOptions) {
             const row = new Adw.ComboRow({title, model: Gtk.StringList.new(options.map(o => o[1]))});
             const current = settings.get_string(key);
@@ -183,7 +184,7 @@ export default class LiquidShellPreferences extends ExtensionPreferences {
             row.connect('changed', () => settings.set_string(key, row.text.slice(0,120)));
             quickGroup.add(row);
         }
-        for (const [key,title] of [['island-signature-bold','签名粗体'],['island-weather-compact','天气极简显示'],['island-weather-show-city','显示天气城市']]) {
+        for (const [key,title] of [['island-signature-bold','签名粗体'],['island-weather-compact','天气极简显示'],['island-weather-show-city','显示天气城市'],['island-weather-solar-tint','晨昏渐变玻璃']]) {
             const row = new Adw.SwitchRow({title});
             settings.bind(key,row,'active',Gio.SettingsBindFlags.DEFAULT);
             quickGroup.add(row);

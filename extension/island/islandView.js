@@ -21,6 +21,7 @@ import {
     selectToastActivities,
 } from './islandLogic.js';
 import { IslandToolsPanel } from './islandToolsPanel.js';
+import {solarPhase, solarPalette, weatherEdge, weatherIcon} from './weatherModel.js';
 
 const PROGRESS_MS = 1000;
 const OSD_HIDE_MS = 1300;
@@ -222,8 +223,12 @@ export class IslandView {
             y_align: Clutter.ActorAlign.CENTER,
         });
 
+        this._solarLeft = new St.Label({visible:false,y_align:Clutter.ActorAlign.CENTER,style_class:'ls-island-solar-edge'});
+        this._solarRight = new St.Label({visible:false,y_align:Clutter.ActorAlign.CENTER,style_class:'ls-island-solar-edge'});
+        this._pillRoot.add_child(this._solarLeft);
         this._pillRoot.add_child(this._smCoverWrap);
         this._pillRoot.add_child(this._pillViewport);
+        this._pillRoot.add_child(this._solarRight);
         this._pillRoot.add_child(this._unreadBadge);
         this._pillRoot.add_child(this._privacyDot);
         this._pillRoot.add_child(this._statusDot);
@@ -1862,7 +1867,7 @@ export class IslandView {
             !this._config?.islandEnabled || Main.overview?.visible || Main.sessionMode?.isLocked)
             return;
         if (this._button?.hover || this._pointerOnPill()) {
-            if (this._mode === 'closed' && this._activities.length)
+            if (this._mode === 'closed' && (this._activities.length || this._config.islandIdleStyle==='weather'))
                 this.expand(false, true);
             return;
         }
@@ -1873,7 +1878,7 @@ export class IslandView {
             this._hoverCloseId = 0;
             if (this._mode === 'expanded' && this._hoverOpened &&
                 !this._button?.hover && !this._pointerOnPill() && !this._overlay?.hover && !this._isPointerInsideOverlay() &&
-                !this._draggingCard && !this._replyTarget && !this._tools?.activeTool)
+                !this._draggingCard && !this._replyTarget && (!this._tools?.activeTool || this._autoWeather))
                 this.collapse(false);
             return GLib.SOURCE_REMOVE;
         });
@@ -2161,7 +2166,8 @@ export class IslandView {
     }
 
     expand(allowEmpty = false, hoverOpened = false) {
-        if (!this._activities.length && !allowEmpty && !this._tools?.activeTool)
+        const autoWeather = !this._activities.length && this._config?.islandIdleStyle==='weather' && !this._tools?.activeTool;
+        if (!this._activities.length && !allowEmpty && !this._tools?.activeTool && !autoWeather)
             return;
         if (this._mode === 'expanded')
             return;
@@ -2172,12 +2178,14 @@ export class IslandView {
         const reversing = this._mode === 'closed' && this._overlay?.visible;
         this._mode = 'expanded';
         this._hoverOpened = hoverOpened;
+        this._autoWeather = autoWeather;
         this._cancelHoverClose();
         this._stopIdleAnimation();
         this._toastIds = [];
         this._cancelToastTimer();
         this._callbacks.onExpandRefresh?.();
 
+        if(autoWeather)this._tools?.showWeather(this._config);
         this._reconcileCards(this._cardsForCurrentMode());
         this._positionOverlay();
 
@@ -2200,6 +2208,7 @@ export class IslandView {
         const prevMode = this._mode;
         this._mode = 'closed';
         this._hoverOpened = false;
+        this._autoWeather = false;
         this._cancelHoverClose();
         this._cancelReveal();
         this._toastIds = [];
@@ -2353,7 +2362,8 @@ export class IslandView {
         if (viewW <= 8)
             return;
 
-        const wantMarquee = this._config?.islandLyricMarquee !== false && !this._config?.reduceMotion;
+        const wantMarquee = this._config?.islandLyricMarquee !== false && !this._config?.reduceMotion &&
+            (this._activity || this._config?.islandIdleStyle!=='weather');
         const overflow = Math.ceil(natW) - viewW;
         if (!wantMarquee || overflow <= 2) {
             this._pillLabel.clutter_text.ellipsize = !wantMarquee && overflow > 2
@@ -2382,6 +2392,20 @@ export class IslandView {
         const followAccent = config.islandFollowAccent !== false;
         const accent = (followAccent && activity.accentHex) ? activity.accentHex : '#57D7E8';
         const idle = activity.kind === 'idle';
+        const solar = idle && activity.idleStyle==='weather';
+        const phase = solarPhase(activity.weather);
+        const palette = solarPalette[phase];
+        const edge = (actor,id,color) => {
+            const val = weatherEdge(id,activity.weather);
+            const prefix = id==='sunrise'?'↗ ':id==='sunset'?'↘ ': '';
+            actor.visible=solar&&id!=='none';
+            actor.text=prefix+val;
+            actor.set_style('color: '+color+';');
+        };
+        edge(this._solarLeft,config.islandWeatherLeft||'sunrise',palette[2]);
+        edge(this._solarRight,config.islandWeatherRight||'sunset',palette[3]);
+        if(solar&&phase==='night'&&activity.weather)
+            activity.iconName=weatherIcon(activity.weather.description,true);
         const fullWidthIdle = idle && ['whale','wave','signature'].includes(activity.idleStyle);
         this._smCoverWrap.visible = !fullWidthIdle;
         this._statusDot.visible = !idle;
@@ -2399,7 +2423,9 @@ export class IslandView {
         }
 
         const wantGlow = Boolean(activity.playing && config.islandPillGlow !== false);
-        const pillGlowCss = wantGlow ? computePillGlowCss(accent, isDark) : '';
+        const pillGlowCss = solar && config.islandWeatherSolarTint!==false ?
+            'background-gradient-direction: horizontal; background-gradient-start: '+palette[0]+'; background-gradient-end: '+palette[1]+';' :
+            wantGlow ? computePillGlowCss(accent, isDark) : '';
         if (last.pillGlowCss !== pillGlowCss) {
             last.pillGlowCss = pillGlowCss;
             this._pillRoot.set_style(pillGlowCss);
@@ -2469,6 +2495,8 @@ export class IslandView {
         const pillActivity = this._activity || idleActivity;
         if (this._activity && this._idleAnimationKey)
             this._stopIdleAnimation();
+        if(this._autoWeather && (this._activity || this._config.islandIdleStyle!=='weather'))
+            this.collapse(true);
         if (!this._config.islandEnabled || !pillActivity) {
             this._stopIdleAnimation();
             this._cancelHoverClose();

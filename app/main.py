@@ -570,7 +570,11 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         self._add_switch_row(g_main, 'island-weather-show-city', '天气显示城市', '天气模式下显示城市名')
         self._add_combo_row(g_main, 'island-expand-trigger', '通知展开方式', '悬浮展开不抢占桌面输入，点击模式保留原行为', [['hover','鼠标悬浮'],['click','鼠标点击']])
         self._add_combo_row(g_main, 'island-animation-style', '过渡动画', '保留原有液态玻璃与磨砂渲染', [['spring','弹性展开'],['smooth','平滑伸缩'],['fade','柔和渐变'],['none','无动画']])
-        self._add_combo_row(g_main, 'island-weather-source', '天气数据源', '自动选择优先 Open-Meteo（城市/坐标），保留 wttr.in 备用', [['auto','自动选择'],['open-meteo','Open-Meteo'],['wttr','wttr.in']])
+        self._add_combo_row(g_main, 'island-weather-source', '天气数据源', '国内省份+区县优先中央气象台，海外 Open-Meteo', [['auto','自动选择'],['nmc','中央气象台'],['open-meteo','Open-Meteo'],['wttr','wttr.in']])
+        self._add_combo_row(g_main, 'island-weather-left', '天气左侧', '', [['sunrise','日出'],['sunset','日落'],['wind','风向风力'],['humidity','湿度'],['feels','体感温度'],['none','隐藏']])
+        self._add_combo_row(g_main, 'island-weather-right', '天气右侧', '', [['sunrise','日出'],['sunset','日落'],['wind','风向风力'],['humidity','湿度'],['feels','体感温度'],['none','隐藏']])
+        self._add_combo_row(g_main, 'island-weather-card-mode', '天气悬浮卡片', '', [['auto','自动（小时优先）'],['current','当前实况'],['hourly','未来24小时'],['weekly','未来7天']])
+        self._add_switch_row(g_main,'island-weather-solar-tint','晨昏渐变玻璃','根据所选城市日出日落变化')
         self._add_slider_row(g_main, 'island-animation-duration-ms', '展开动画时长',
             '使用系统减少动态效果设置时自动关闭动画', 150, 600, 50, is_int=True, unit='ms', mark_custom=False)
         self._add_slider_row(g_main, 'island-weather-interval-min', '天气自动刷新间隔',
@@ -815,7 +819,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         )
         weather_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, valign=Gtk.Align.CENTER)
         self._weather_city_entry = Gtk.Entry(
-            placeholder_text='留空自动定位，或输入城市名',
+            placeholder_text='上海 闵行 / Tokyo / NMC 城市网址',
             width_chars=22,
         )
         self._weather_city_entry.connect('activate', self._on_save_weather_city)

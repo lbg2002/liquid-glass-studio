@@ -564,6 +564,7 @@ export function idlePillActivity(config = {}, weather = null) {
         activity.title = valid ? [`${Math.round(weather.temperatureC)}°C`, config.islandWeatherCompact ? '' : weather.description || '', config.islandWeatherShowCity ? weather.city || '' : ''].filter(Boolean).join('  ') : '天气待更新';
         activity.iconName = weather?.iconName || 'weather-few-clouds-symbolic';
         activity.iconColor = idleWeatherColor(activity.iconName);
+        activity.weather = weather;
     } else if (style === 'whale') {
         activity.title = '鲸游';
         activity.iconName = 'emblem-ok-symbolic';
