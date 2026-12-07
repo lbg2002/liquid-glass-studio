@@ -1,0 +1,2 @@
+# Contracts
+Owner-side integration only; no MCP grant/install tools. Existing user config is not overwritten wholesale on uninstall. Same-name collisions, symlink paths and incompatible ZCode shared MCP precedence fail closed. Private latest backup; no secret content exposed. Explicit authorization separate from install. In-process direct transport reuses existing CLI validation; never retry a dispatched write through compatibility transport. No remote service.

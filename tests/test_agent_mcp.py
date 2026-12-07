@@ -31,6 +31,7 @@ async def main():
                         if r.structuredContent is not None:return r.structuredContent
                         return json.loads(r.content[0].text)
                     assert 'display' in data(caps)['scopes']
+                    assert data(caps)['transport']=='direct-gio'
                     monitor=json.loads(subprocess.check_output(admin+['status'],env=env))
                     assert monitor['sessions'][0]['profile']=='qa' and monitor['sessions'][0]['authorized']
                     a=data(await session.call_tool('notify',{'title':'MCP test','ttl':5}))

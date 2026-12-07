@@ -61,12 +61,12 @@ class GrantStore:
     def grant(self,name,scopes,hours=8,replace=False):
         name=profile_name(name);scopes=set(scopes)
         if not scopes or not scopes<=SCOPES:raise PolicyError('Explicit valid scopes required')
-        if type(hours) is not int or not 1<=hours<=24:raise PolicyError('Grant duration must be 1–24 hours')
+        if type(hours) is not int or not 0<=hours<=168:raise PolicyError('Grant duration must be 1–168 hours, or 0 for until revoked')
         with self._lock():
             path=self._path(name)
             if (path.exists() or path.is_symlink()) and not replace:
                 raise PolicyError('Profile exists; use --replace to rotate authorization')
-            data={'profile':name,'generation':secrets.token_hex(16),'scopes':sorted(scopes),'expiresAt':int(self.clock())+hours*3600}
+            data={'profile':name,'generation':secrets.token_hex(16),'scopes':sorted(scopes),'expiresAt':0 if hours==0 else int(self.clock())+hours*3600}
             fd,temp=tempfile.mkstemp(prefix='.grant-',dir=self.root)
             try:
                 with os.fdopen(fd,'w',encoding='utf-8') as stream:
@@ -87,10 +87,10 @@ class GrantStore:
             except PolicyError:continue
         return out
     def public(self,data):
-        return {'profile':data['profile'],'scopes':data['scopes'],'expiresAt':data['expiresAt'],'active':data['expiresAt']>self.clock()}
+        return {'profile':data['profile'],'scopes':data['scopes'],'expiresAt':data['expiresAt'],'active':data['expiresAt']==0 or data['expiresAt']>self.clock()}
     def authorize(self,name,generation=None,scope=None):
         data=self.read(name)
-        if data['expiresAt']<=self.clock():raise PolicyError('Grant expired')
+        if data['expiresAt']!=0 and data['expiresAt']<=self.clock():raise PolicyError('Grant expired')
         if generation is not None and data['generation']!=generation:raise PolicyError('Grant rotated; restart the client')
         if scope is not None and scope not in data['scopes']:raise PolicyError('Permission denied: '+scope)
         return data

@@ -1,0 +1,16 @@
+# Local integration (candidate)
+Open Liquid Shell → 智能体 → 本地智能体集成. Choose one-click configuration, review the paths, confirm, then explicitly grant scopes in the existing form. No automatic network dependency install or authorization. Restart host after changes. Owner CLI:
+```sh
+liquid-agent integration list
+liquid-agent integration plan codex
+liquid-agent integration install codex
+liquid-agent integration uninstall codex
+liquid-agent grant codex --scope display --scope interact --scope weather.read --hours 0
+```
+0 = until revoked; 1–168 hours supported. Revoke as before. Use zcode/dsh IDs for other hosts. Install does not replace grants. Uninstall leaves grants unchanged; revoke separately. Only default documented user paths supported; custom homes require manual integration. Codex uses ~/.agents/skills and a managed TOML block in ~/.codex/config.toml. ZCode uses ~/.zcode/skills and ~/.zcode/cli/config.json (mcp.servers); if native entry would shadow shared ~/.agents/mcp.json, setup refuses. DSH uses ~/.dsh/skills and a YAML snippet for the actual profile manager; no automatic modification of profile patch. For MCP environment, from repository root:
+```sh
+/usr/bin/python3 -m venv --system-site-packages ~/.local/share/liquid-shell/mcp-venv
+~/.local/share/liquid-shell/mcp-venv/bin/pip install -r sdk/requirements-mcp.txt
+```
+Existing venv without Gio uses compatible subprocess transport. Recreate or configure it for system site packages explicitly; no automatic changes to existing environments. Direct Gio uses one process with the original CLI validation, no extra CLI process per tool. No Rust binary yet. Backups in private grant directory can contain existing configuration secrets; never share them. Managed changes are rolled back on ordinary exceptions, not guaranteed atomic across crashes. On conflict, stop and review manually. Config editing should be done with host closed to avoid concurrent writes. No arbitrary shell or network access.
+Sources: https://zcode.z.ai/cn/docs/skill ; https://zcode.z.ai/cn/docs/mcp-services ; https://developers.openai.com/api/reference/cli ; https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/mcp/mcp-client/README.md

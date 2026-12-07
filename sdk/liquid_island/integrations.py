@@ -1,0 +1,184 @@
+"""Explicit, local-only integration. No subprocess config editors, no network.
+Only owned entries are removed; foreign changes are never overwritten on uninstall.
+"""
+import contextlib
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import tempfile
+import tomllib
+from .policy import GrantStore, PolicyError
+
+ROOT=Path(__file__).resolve().parents[2]
+HOSTS={'codex':('Codex','codex'), 'zcode':('ZCode','zcode'), 'dsh':('DeepSeek Harness','dsh')}
+SERVER='liquid_island'
+BEGIN='# BEGIN Liquid Island managed MCP'
+END='# END Liquid Island managed MCP'
+LIMIT=2*1024*1024
+def digest(value):return hashlib.sha256(value).hexdigest()
+def read(path):
+    try:
+        st=path.lstat()
+    except FileNotFoundError:return None
+    if not stat.S_ISREG(st.st_mode) or st.st_uid!=os.getuid() or st.st_size>LIMIT:
+        raise PolicyError('Refusing nonregular, foreign or oversized file: '+str(path))
+    with path.open('rb') as stream:
+        data=stream.read(LIMIT+1)
+    if len(data)>LIMIT:raise PolicyError('File too large')
+    return data
+def atomic(path,data,expected):
+    if read(path)!=expected:raise PolicyError('Concurrent edit: '+str(path))
+    if data==expected:return
+    if data is None:
+        path.unlink();return
+    path.parent.mkdir(parents=True,exist_ok=True)
+    fd,tmp=tempfile.mkstemp(prefix='.liquid-',dir=path.parent)
+    try:
+        with os.fdopen(fd,'wb') as stream:stream.write(data);stream.flush();os.fsync(stream.fileno())
+        if read(path)!=expected:raise PolicyError('Concurrent edit: '+str(path))
+        os.replace(tmp,path)
+    finally:
+        if os.path.exists(tmp):os.unlink(tmp)
+def dump(value):return (json.dumps(value,ensure_ascii=False,indent=2)+'\n').encode()
+def obj(raw):
+    def pairs(items):
+        result={}
+        for k,v in items:
+            if k in result:raise PolicyError('Duplicate JSON key')
+            result[k]=v
+        return result
+    value=json.loads(raw or b'{}',object_pairs_hook=pairs)
+    if not isinstance(value,dict):raise PolicyError('Expected JSON object')
+    return value
+def check_tree(path,home):
+    # Never traverse a symlink outside the selected user home.
+    if not path.is_relative_to(home):raise PolicyError('Path outside user home')
+    for p in (path,*path.parents):
+        if p==home:break
+        if p.is_symlink():raise PolicyError('Symlink path requires manual setup: '+str(p))
+def toml_block(entry):
+    return ('\n'+BEGIN+'\n[mcp_servers.'+SERVER+']\ncommand = '+json.dumps(entry['command'],ensure_ascii=False)+
+            '\nargs = '+json.dumps(entry['args'],ensure_ascii=False)+'\n'+END+'\n').encode()
+def config_change(host,raw,entry,old=None,remove=False):
+    if host=='codex':
+        text=(raw or b'').decode()
+        parsed=tomllib.loads(text)
+        servers=parsed.get('mcp_servers',{})
+        if not isinstance(servers,dict):raise PolicyError('Invalid MCP table')
+        existing=servers.get(SERVER)
+        if old is not None:
+            block=toml_block(old).decode()
+            if existing!=old or text.count(block)!=1:raise PolicyError('Managed Codex entry changed; edit manually')
+            text=text.replace(block,'',1)
+        elif existing is not None or BEGIN in text or END in text:raise PolicyError('Existing Codex MCP entry; no overwrite')
+        if not remove:text+=toml_block(entry).decode()
+        tomllib.loads(text)
+        return text.encode()
+    data=obj(raw)
+    mcp=data.get('mcp',{})
+    if not isinstance(mcp,dict):raise PolicyError('Invalid ZCode MCP configuration')
+    servers=mcp.get('servers',{})
+    if not isinstance(servers,dict):raise PolicyError('Invalid ZCode servers')
+    existing=servers.get(SERVER)
+    if old is not None and existing!=old:raise PolicyError('Managed ZCode entry changed; edit manually')
+    if old is None and SERVER in servers:raise PolicyError('Existing ZCode MCP entry; no overwrite')
+    if remove:servers.pop(SERVER,None)
+    else:servers[SERVER]=entry
+    mcp['servers']=servers;data['mcp']=mcp
+    return dump(data)
+
+class Integrations:
+    def __init__(self,home=None,store=None,root=ROOT):
+        self.home=Path(home or Path.home()).resolve()
+        self.store=store or GrantStore()
+        self.root=Path(root).resolve()
+    def paths(self,host):
+        if host not in HOSTS:raise PolicyError('Unsupported host')
+        # Default documented user paths. Custom DSH_HOME/CODEX_HOME require manual setup.
+        skills={'codex':'.agents/skills','zcode':'.zcode/skills','dsh':'.dsh/skills'}
+        skill=self.home/skills[host]/'liquid-island'/'SKILL.md'
+        config=self.home/({'codex':'.codex/config.toml','zcode':'.zcode/cli/config.json','dsh':'.dsh/skills/liquid-island/mcp-entry.yml'}[host])
+        manifest=self.store.root/('.integration-'+host+'.json')
+        for path in (skill,config):check_tree(path,self.home)
+        return skill,config,manifest
+    def entry(self,host):
+        python=self.home/'.local/share/liquid-shell/mcp-venv/bin/python'
+        return {'command':str(python),'args':[str(self.root/'bin/liquid-agent'),'serve','--profile',host]}
+    def skill(self):
+        return (self.root/'skills/liquid-island/SKILL.md').read_bytes()
+    def _manifest(self,path):
+        raw=read(path)
+        return obj(raw) if raw else None
+    def plan(self,host):
+        skill,config,manifest=self.paths(host)
+        result={'host':host,'name':HOSTS[host][0],'detected':bool(shutil.which(HOSTS[host][1]) or (self.home/('.'+host)).is_dir()),
+                'skill':str(skill),'config':str(config),'mcpMode':'manual-profile-snippet' if host=='dsh' else 'automatic',
+                'runtimeReady':Path(self.entry(host)['command']).is_file(),
+                'managed':self._manifest(manifest) is not None,
+                'profile':host,'defaultScopes':['display','interact','weather.read'],'requiresRestart':True}
+        return result
+    def list(self):
+        rows=[]
+        for host in HOSTS:
+            try:rows.append(self.plan(host))
+            except (OSError,ValueError,PolicyError) as exc:rows.append({'host':host,'name':HOSTS[host][0],'blocked':str(exc)})
+        return rows
+    def _snippet(self,entry):
+        return ('# Add this entry to the intended DSH profile using its MCP manager.\n'
+                '- id: mcp-liquid-island\n  name: "@deepseek-ai/dsh-mcp-client"\n  config:\n'
+                '    serverName: liquid_island\n    transport: stdio\n    command: '+json.dumps(entry['command'])+
+                '\n    args: '+json.dumps(entry['args'])+'\n    toolLoading: on-demand\n').encode()
+    def apply(self,host,remove=False):
+        skill,config,manifest=self.paths(host)
+        with self.store._lock():
+            old=self._manifest(manifest)
+            sr,cr,mr=read(skill),read(config),read(manifest)
+            entry=self.entry(host)
+            if remove and old is None:return {'ok':True,'changed':False}
+            if old is not None:
+                if old.get('host')!=host or old.get('skillHash')!=digest(sr or b'') or not isinstance(old.get('entry'),dict):
+                    raise PolicyError('Managed Skill or manifest changed; no overwrite')
+            elif sr is not None or skill.parent.exists():
+                raise PolicyError('Existing skill directory; no overwrite')
+            if host=='zcode' and not remove:
+                # Native config takes precedence over all .agents MCP servers.
+                # Refuse to silently disable them.
+                shared=self.home/'.agents/mcp.json';check_tree(shared,self.home)
+                native=obj(cr).get('mcp',{}).get('servers',{})
+                if not native and obj(read(shared)).get('mcpServers'):
+                    raise PolicyError('ZCode shared MCP servers would be shadowed; migrate them manually first')
+            if host=='dsh':
+                if old and cr!=self._snippet(old['entry']):raise PolicyError('Managed snippet changed')
+                if not old and cr is not None:raise PolicyError('Existing DSH snippet')
+                new_config=None if remove else self._snippet(entry)
+            else:
+                new_config=config_change(host,cr,entry,old['entry'] if old else None,remove)
+                if remove and old.get('originalMissing') and new_config in (b'',b'{\n  "mcp": {\n    "servers": {}\n  }\n}\n'):
+                    new_config=None
+            new_skill=None if remove else self.skill()
+            new_manifest=None if remove else dump({'host':host,'entry':entry,'skillHash':digest(new_skill),
+                'originalMissing':old.get('originalMissing',False) if old else cr is None})
+            # Backup before edits, private mode. Keep one latest backup per host.
+            # The backups may contain existing credentials: never expose them in API or logs.
+            if cr is not None and cr!=new_config:
+                backup=self.store.root/('.integration-'+host+'.backup')
+                atomic(backup,cr,read(backup))
+            changes=[(skill,sr,new_skill),(config,cr,new_config),(manifest,mr,new_manifest)]
+            completed=[]
+            try:
+                for path,before,after in changes:
+                    atomic(path,after,before)
+                    completed.append((path,before,after))
+            except BaseException:
+                for path,before,after in reversed(completed):
+                    atomic(path,before,after)
+                raise
+            if remove:
+                try:skill.parent.rmdir()
+                except OSError:pass
+            return {'ok':True,'changed':any(a!=b for _,a,b in changes),'host':host,
+                    'mcpMode':'manual-profile-snippet' if host=='dsh' else 'automatic',
+                    'profile':host,'requiresRestart':True}

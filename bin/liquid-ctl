@@ -285,8 +285,47 @@ def gio_modules():
         raise ValueError('PyGObject required; run /usr/bin/python3 bin/liquid-ctl (python3-gi)') from exc
     return Gio, GLib
 
+from contextvars import ContextVar
+_local_result = ContextVar('liquid_local_result', default=None)
+
 def json_out(value):
-    print(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False))
+    sink=_local_result.get()
+    if sink is not None:
+        sink.append(value)
+    else:
+        print(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False))
+
+def execute_agent_local(argv, token=None):
+    """In-process entry point, never capture or redirect process stdout."""
+    args=build_parser().parse_args(argv)
+    if args.command not in ('capabilities','weather','config','island','notify','activity','ask','watch'):
+        raise ValueError('Not a supported SDK operation')
+    if args.command=='config' and args.subcommand not in ('get','set'):
+        raise ValueError('Not a supported SDK configuration operation')
+    if args.command=='activity' and args.subcommand not in ('create','update','finish','clear'):
+        raise ValueError('Not a supported SDK activity operation')
+    if hasattr(args,'token'):
+        args.token=token or ''
+    if args.command=='ask' and not args.no_wait:
+        raise ValueError('SDK requires nonblocking ask')
+    sink=[]
+    ctx=_local_result.set(sink)
+    try:
+        run_agent(args)
+        if len(sink)!=1:raise ValueError('Unexpected local result')
+        return sink[0]
+    finally:
+        _local_result.reset(ctx)
+
+def execute_card_local(payload,token=None):
+    data=dict(payload)
+    id=checked_id(data.pop('id',None))
+    if 'interaction' in data or (token is None and 'components' not in data):
+        raise ValueError('Invalid card')
+    key=secrets.token_hex(32) if token is None else checked_token(token)
+    result=require_ok(agent_call({'op':'create' if token is None else 'update','id':id,'token':key,'payload':data}))
+    if token is None:result['token']=key
+    return result
 
 def typed_call(bus,path,iface,method,signature,args,timeout_ms=3000):
     Gio,GLib=gio_modules()

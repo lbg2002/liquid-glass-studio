@@ -9,6 +9,7 @@ sys.path.insert(0,str(ROOT/'sdk'))
 from liquid_island.policy import GrantStore, PolicyError, SCOPES
 from liquid_island.client import IslandError
 from liquid_island.monitor import AgentMonitor
+from liquid_island.integrations import Integrations, HOSTS
 def main(argv=None):
     p=argparse.ArgumentParser(description='Manage local Liquid Island agent grants (not an MCP tool)')
     sub=p.add_subparsers(dest='command',required=True)
@@ -16,6 +17,10 @@ def main(argv=None):
     g.add_argument('--hours',type=int,default=8);g.add_argument('--replace',action='store_true')
     r=sub.add_parser('revoke');r.add_argument('profile')
     sub.add_parser('list')
+    integration=sub.add_parser('integration').add_subparsers(dest='action',required=True)
+    integration.add_parser('list')
+    for action in ('plan','install','uninstall'):
+        integration.add_parser(action).add_argument('host',choices=sorted(HOSTS))
     sub.add_parser('status',help='local grants, running MCP process leases and metadata journal')
     sub.add_parser('clear-history',help='clear local operation metadata')
     s=sub.add_parser('serve');s.add_argument('--profile',required=True)
@@ -25,6 +30,12 @@ def main(argv=None):
             from liquid_island.mcp_server import serve
             serve(a.profile);return 0
         monitor=AgentMonitor(store)
+        if a.command=='integration':
+            manager=Integrations(store=store)
+            if a.action=='list':result=manager.list()
+            elif a.action=='plan':result=manager.plan(a.host)
+            else:result=manager.apply(a.host,remove=a.action=='uninstall')
+            print(json.dumps(result,ensure_ascii=False,indent=2));return 0
         if a.command=='grant':
             result=store.grant(a.profile,a.scope,a.hours,a.replace)
             monitor.safe_record(a.profile,'grant','ok')

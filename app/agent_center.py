@@ -6,6 +6,7 @@ from gi.repository import Adw, Gtk
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'sdk'))
 from liquid_island.policy import GrantStore, PolicyError
 from liquid_island.monitor import AgentMonitor
+from liquid_island.integrations import Integrations
 
 SCOPE_LABELS={
     'display':'通知、进度与卡片','interact':'提问与接收回复','weather.read':'读取天气',
@@ -27,6 +28,9 @@ class AgentCenter(Gtk.Box):
         refresh=Gtk.Button(icon_name='view-refresh-symbolic',valign=Gtk.Align.CENTER)
         refresh.set_tooltip_text('刷新状态');refresh.connect('clicked',lambda *_:self.refresh())
         self.summary.add_suffix(refresh);top.add(self.summary);self.append(top)
+        self.integrations=Integrations(store=self.store)
+        self.integration_group=Adw.PreferencesGroup(title='本地智能体集成',description='先预览路径，再安装；MCP 环境需提前准备。授权独立管理。')
+        self.integration_rows=[];self.append(self.integration_group)
         self.grants=Adw.PreferencesGroup(title='授权档案');self.append(self.grants)
         form=Adw.PreferencesGroup(title='新增 / 更新授权')
         self.name=Adw.EntryRow(title='智能体名称（英文 ID）')
@@ -37,8 +41,8 @@ class AgentCenter(Gtk.Box):
             check=Gtk.CheckButton(valign=Gtk.Align.CENTER)
             row.add_suffix(check);row.set_activatable_widget(check);form.add(row)
             self.scope_checks[scope]=check
-        duration=Adw.ActionRow(title='有效期（小时）')
-        self.hours=Gtk.SpinButton.new_with_range(1,24,1);self.hours.set_value(8);self.hours.set_valign(Gtk.Align.CENTER)
+        duration=Adw.ActionRow(title='有效期（小时）',subtitle='0 = 长期授权，直到撤销；其余 1–168 小时')
+        self.hours=Gtk.SpinButton.new_with_range(0,168,1);self.hours.set_value(8);self.hours.set_valign(Gtk.Align.CENTER)
         duration.add_suffix(self.hours);form.add(duration)
         replace=Adw.ActionRow(title='替换已有授权',subtitle='替换后旧会话失效')
         self.replace=Gtk.CheckButton(valign=Gtk.Align.CENTER)
@@ -46,7 +50,7 @@ class AgentCenter(Gtk.Box):
         apply=Gtk.Button(label='应用授权',valign=Gtk.Align.CENTER);apply.add_css_class('suggested-action')
         apply.connect('clicked',lambda *_:self.apply())
         action=Adw.ActionRow(title='保存授权');action.add_suffix(apply);form.add(action);self.append(form)
-        self.sessions=Adw.PreferencesGroup(title='本地 MCP 进程',description='进程存活不代表远程模型在线')
+        self.sessions=Adw.PreferencesGroup(title='本地 MCP 进程',description='本地 MCP 进程按需运行')
         self.append(self.sessions)
         self.events=Adw.PreferencesGroup(title='最近操作',description='仅记录时间、档案、操作和结果；不保存消息或回复')
         self.append(self.events)
@@ -85,7 +89,39 @@ class AgentCenter(Gtk.Box):
     def clear_history(self):
         try:self.monitor.clear();self.refresh();self.toast('操作记录已清空')
         except (PolicyError,OSError,ValueError) as error:self.toast('清理失败：'+str(error))
+    def _integration_preview(self,host,remove=False):
+        try:plan=self.integrations.plan(host)
+        except (OSError,ValueError,PolicyError) as error:self.toast(str(error));return
+        detail=('Skill: '+plan['skill']+'\nMCP: '+plan['config']+'\n'+('仅删除本程序管理的内容，不自动撤销授权。' if remove else '不自动授予权限。DSH 需要将生成的片段导入实际 Profile。'))
+        dialog=Adw.MessageDialog(transient_for=self.get_root(),heading='卸载集成' if remove else '配置 '+plan['name'],body=detail)
+        dialog.add_response('cancel','取消');dialog.add_response('apply','确认');dialog.set_close_response('cancel')
+        def response(_dialog,choice):
+            if choice!='apply':return
+            try:
+                self.integrations.apply(host,remove=remove)
+                if not remove:
+                    self.name.set_text(host)
+                    for key,check in self.scope_checks.items():check.set_active(key in plan['defaultScopes'])
+                self.toast('集成已更新；请检查授权并重启智能体');self.refresh()
+            except (OSError,ValueError,PolicyError) as error:self.toast('集成失败：'+str(error))
+        dialog.connect('response',response);dialog.present()
+    def _refresh_integrations(self):
+        self._reset(self.integration_group,self.integration_rows)
+        for item in self.integrations.list():
+            if item.get('blocked'):
+                row=self._row(item['name'],item['blocked'])
+            else:
+                status=('已管理' if item['managed'] else '未配置')+' · '+('已检测到' if item['detected'] else '未检测到')+' · '+('MCP 解释器存在' if item['runtimeReady'] else 'MCP 环境待安装')
+                if item['host']=='dsh':status+=' · MCP 需导入 Profile'
+                row=self._row(item['name'],status)
+                button=Gtk.Button(label='修复 / 升级' if item['managed'] else '一键配置',valign=Gtk.Align.CENTER)
+                button.connect('clicked',lambda *_,h=item['host']:self._integration_preview(h));row.add_suffix(button)
+                if item['managed']:
+                    remove=Gtk.Button(label='卸载',valign=Gtk.Align.CENTER)
+                    remove.connect('clicked',lambda *_,h=item['host']:self._integration_preview(h,True));row.add_suffix(remove)
+            self.integration_group.add(row);self.integration_rows.append(row)
     def refresh(self):
+        self._refresh_integrations()
         try:data=self.monitor.snapshot()
         except (PolicyError,OSError,ValueError) as error:
             self.summary.set_subtitle('读取失败：'+str(error));return
@@ -94,7 +130,7 @@ class AgentCenter(Gtk.Box):
         self.summary.set_subtitle(f'{count} 个有效授权 · {len(data["sessions"])} 个运行中的 MCP 进程')
         for entry in data['grants']:
             scope=' / '.join(SCOPE_LABELS.get(s,s) for s in entry['scopes'])
-            row=self._row(entry['profile'],('有效至 '+date_text(entry['expiresAt']) if entry['active'] else '已过期')+' · '+scope)
+            row=self._row(entry['profile'],(('长期有效' if entry['expiresAt']==0 else '有效至 '+date_text(entry['expiresAt'])) if entry['active'] else '已过期')+' · '+scope)
             edit=Gtk.Button(icon_name='document-edit-symbolic',valign=Gtk.Align.CENTER)
             edit.set_tooltip_text('编辑授权');edit.connect('clicked',lambda *_,e=entry:self.edit_grant(e));row.add_suffix(edit)
             revoke=Gtk.Button(label='撤销',valign=Gtk.Align.CENTER);revoke.add_css_class('destructive-action')

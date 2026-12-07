@@ -4,6 +4,7 @@ import math
 import os
 from pathlib import Path
 import secrets
+import runpy
 import subprocess
 import tempfile
 import threading
@@ -44,6 +45,29 @@ class CliTransport:
                 json.dump(payload,stream,ensure_ascii=False,allow_nan=False)
             return self.call(['card','show' if token is None else 'update','--file',str(path)],token)
 
+class DirectTransport:
+    """Reuse the same typed CLI validators in process, without shell or subprocess."""
+    def __init__(self):
+        from gi.repository import Gio, GLib
+        self.api=runpy.run_path(str(ROOT/'bin'/'liquid-ctl'))
+        self.api['gio_modules']()
+    def call(self,args,token=None,timeout=8):
+        try:
+            return self.api['execute_agent_local'](args,token)
+        except (ValueError,OSError,RuntimeError,SystemExit) as exc:
+            raise IslandError('Local interface rejected request; check parameters and liquid-ctl doctor') from exc
+    def card(self,payload,token=None):
+        try:
+            return self.api['execute_card_local'](payload,token)
+        except (ValueError,OSError,RuntimeError,SystemExit) as exc:
+            raise IslandError('Local interface rejected card') from exc
+
+def default_transport():
+    # Compatibility for existing isolated MCP venvs without distro PyGObject.
+    # Do not retry mutations through another transport after dispatch.
+    try:return DirectTransport()
+    except ImportError:return CliTransport()
+
 def bounded_text(value,limit,required=True):
     if not isinstance(value,str) or len(value)>limit or '\0' in value or (required and not value.strip()):
         raise IslandError('Invalid text or length')
@@ -60,7 +84,7 @@ class AgentSession:
     """One profile per instance. Model-visible handles are not D-Bus tokens."""
     def __init__(self,profile,store=None,transport=None,clock=time.monotonic):
         self.profile=profile_name(profile);self.store=store or GrantStore()
-        self.transport=transport or CliTransport()
+        self.transport=transport or default_transport()
         self.monitor=AgentMonitor(self.store)
         self.clock=clock;self.generation=self.store.authorize(profile)['generation']
         self.handles={};self._last_mutation=-math.inf;self._lock=threading.RLock()
@@ -98,7 +122,7 @@ class AgentSession:
             self._check()
             return {'profile':self.profile,'scopes':grant['scopes'],'expiresAt':grant['expiresAt'],
                 'apiVersion':api.get('api',{}).get('apiVersion'),'ask':bool(api.get('ask')),'cards':bool(api.get('interactiveCards')),
-                'maxTTLSeconds':120,'maxHandles':8,'configKeys':sorted(CONFIG_KEYS)}
+                'maxTTLSeconds':120,'maxHandles':8,'configKeys':sorted(CONFIG_KEYS),'transport':'direct-gio' if isinstance(self.transport,DirectTransport) else 'cli-compatible'}
     @audited
     def weather(self,period='current'):
         with self._lock:

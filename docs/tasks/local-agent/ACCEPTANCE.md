@@ -1,0 +1,2 @@
+# Acceptance
+Test isolated session D-Bus with subprocess.run forbidden during direct SDK calls. Test actual MCP handshake with system-site-packages venv; compatibility fallback remains. Test idempotent install, conflict refusal, uninstall preserving subsequent unrelated edits, explicit permanent authorization and revoke. GNOME real desktop, ZCode/Codex/DSH live host discovery, RSS/P95/CPU measurements blocked until actual local environment. Do not claim Rust or full DSH automation.

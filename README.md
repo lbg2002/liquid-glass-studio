@@ -239,3 +239,7 @@ gjs -m tests/test_power_policy.js
 
 ### 2.6 智能体管理中心（候选）
 设置新增「智能体」页面，管理限时授权、MCP 进程状态及仅含元数据的操作记录；文件中转站新增打开所在文件夹。详见 [Agent Center](docs/AGENT-CENTER.md)。尚未接入云端远程桥接。
+
+
+### 2.7 本地智能体接口与集成（候选）
+SDK/MCP 优先使用进程内 Gio，兼容旧环境。设置中提供三种本地智能体 Skill 安装、Codex/ZCode MCP 注册、DSH Profile 配置片段、长期授权。详见 [本地集成](docs/LOCAL-INTEGRATION.md) 和 [开发任务](docs/tasks/local-agent/README.md)。Rust 重写及实际客户端验收尚未完成，不含远程桥接。
