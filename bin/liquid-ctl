@@ -88,13 +88,14 @@ def build_parser():
     timer.add_argument('seconds', type=seconds)
 
     commands.add_parser('clear', help='clear an activity').add_argument('app_id')
-    commands.add_parser('status', help='print extension runtime status')
+    commands.add_parser('status', help='print extension runtime status').add_argument('--json',action='store_true')
     share = commands.add_parser('share', help='serve one file temporarily over unencrypted LAN HTTP')
     share.add_argument('filepath', type=Path)
     share.add_argument('--port', type=port_number, default=0)
     share.add_argument('--timeout', type=bounded_float(0.001, 86400), default=120)
     commands.add_parser('hook-install', help='install the shell hook in existing startup files')
     commands.add_parser('hook-uninstall', help='remove the managed shell hook')
+    add_agent_commands(commands)
     return parser
 
 
@@ -241,6 +242,274 @@ def share_file(path, port, timeout):
                 server.handle_request()
 
 
+
+# Agent commands use typed D-Bus via Gio: no shell interpolation, no token in
+# gdbus process arguments. Existing legacy commands retain their original path.
+SCHEMA_ID = 'org.gnome.shell.extensions.liquid-glass-studio'
+ROOT = Path(__file__).resolve().parent.parent
+PRIVATE_KEYS = {'runtime-status-json', 'bms-backup-json'}
+CHOICES = {
+    'island-idle-style': ('whale','fish','weather','signature','wave','minimal','hidden'),
+    'island-expand-trigger': ('hover','click'),
+    'island-animation-style': ('spring','smooth','fade','none'),
+    'island-weather-source': ('auto','nmc','open-meteo','wttr'),
+    'island-weather-card-mode': ('auto','current','hourly','weekly'),
+    'island-weather-left': ('sunrise','sunset','wind','humidity','feels','none'),
+    'island-weather-right': ('sunrise','sunset','wind','humidity','feels','none'),
+    'island-position': ('center','center-left','center-right','left','right'),
+    'island-clock-mode': ('auto','always','keep-center'),
+    'island-card-style': ('liquid-glass','frosted-css'),
+    'render-mode': ('touch-only','adaptive','eco-css','paused'),
+    'idle-dock-backdrop': ('smart-live','static-glass','css-only','keep-dynamic'),
+    'top-bar-style': ('static-glass','floating-pill','eco-css'),
+    'shimmer-style': ('none','crystal','aurora','warm-gold','prism','custom'),
+}
+# Explicit allowlist: do not let generic config commands disable the D-Bus
+# service, modify notification/privacy rules, launch services or change power policies.
+WRITABLE = set(CHOICES) | {
+    'island-signature-text','island-signature-color','island-signature-bold',
+    'island-whale-period-sec','island-weather-city','island-weather-compact',
+    'island-weather-show-city','island-weather-solar-tint','island-weather-interval-min',
+    'island-enable-weather','island-pill-height','island-pill-font-size',
+    'island-compact-max-width','island-card-width','island-card-height','island-card-font-size',
+    'island-toast-duration-sec','island-animation-duration-ms','island-follow-accent',
+    'island-pill-glow','island-glass-refraction','island-lyric-marquee','reduce-motion',
+    'top-bar-opacity','refraction-strength','blur-radius','tint-strength','corner-radius',
+    'shimmer-intensity','frost-noise','top-bar-tint-color','tint-color','dark-mode-tint-color',
+    'shimmer-primary-color','shimmer-secondary-color',
+}
+def gio_modules():
+    try:
+        from gi.repository import Gio, GLib
+    except ImportError as exc:
+        raise ValueError('PyGObject required; run /usr/bin/python3 bin/liquid-ctl (python3-gi)') from exc
+    return Gio, GLib
+
+def json_out(value):
+    print(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False))
+
+def typed_call(bus,path,iface,method,signature,args):
+    Gio,GLib=gio_modules()
+    try:
+        connection=Gio.bus_get_sync(Gio.BusType.SESSION,None)
+        return connection.call_sync(bus,path,iface,method,GLib.Variant(signature,tuple(args)),None,
+            Gio.DBusCallFlags.NO_AUTO_START,3000,None).unpack()[0]
+    except GLib.Error as exc:
+        raise ValueError('D-Bus unavailable or call failed: '+str(exc)) from exc
+
+def agent_call(request):
+    raw=typed_call(ISLAND_BUS,ISLAND_PATH,ISLAND_INTERFACE,'AgentActivity','(s)',
+                   [json.dumps(request,ensure_ascii=False,allow_nan=False)])
+    return json.loads(raw)
+
+def runtime_call(command,argument=''):
+    return json.loads(typed_call(STATUS_BUS,STATUS_PATH,STATUS_BUS,'AgentRuntime','(ss)',[command,argument]))
+
+def require_ok(result):
+    if not isinstance(result,dict) or result.get('ok') is not True:
+        err=result.get('error',{}) if isinstance(result,dict) else {}
+        raise ValueError(str(err.get('code','REJECTED'))+': '+str(err.get('message','request failed')))
+    return result
+
+def load_settings():
+    Gio,GLib=gio_modules()
+    source=Gio.SettingsSchemaSource.new_from_directory(str(ROOT/'extension'/'schemas'),Gio.SettingsSchemaSource.get_default(),False)
+    schema=source.lookup(SCHEMA_ID,False)
+    if schema is None: raise ValueError('Schema not compiled; run install.sh')
+    return Gio.Settings.new_full(schema,None,None),schema,GLib
+
+def setting_keys(schema):
+    return sorted(set(schema.list_keys())-PRIVATE_KEYS)
+
+def validate_setting(settings,schema,GLib,key,value,allowed=WRITABLE):
+    if key not in allowed or not schema.has_key(key) or key in PRIVATE_KEYS:
+        raise ValueError('Not writable through agent CLI: '+key)
+    if not settings.is_writable(key):raise ValueError('Setting locked: '+key)
+    sk=schema.get_key(key)
+    t=sk.get_value_type().dup_string()
+    valid=(t=='b' and type(value) is bool or t=='i' and type(value) is int and -(2**31)<=value<2**31
+        or t=='d' and type(value) in (int,float) and math.isfinite(value)
+        or t=='s' and isinstance(value,str) and len(value)<=2048 and '\0' not in value
+        or t=='as' and isinstance(value,list) and len(value)<=128 and all(isinstance(x,str) and len(x)<=256 and '\0' not in x for x in value))
+    if not valid:raise ValueError('Invalid type or value for '+key)
+    if key in CHOICES and value not in CHOICES[key]:raise ValueError('Invalid choice for '+key)
+    if key=='island-signature-text' and len(value)>120:raise ValueError('Signature exceeds 120 characters')
+    if key=='island-weather-city' and len(value)>256:raise ValueError('Location exceeds 256 characters')
+    if key=='island-signature-color' and not re.fullmatch(r'#[0-9a-fA-F]{6}',value):raise ValueError('Expected #RRGGBB')
+    if key.endswith('color') and key!='island-signature-color':
+        # Only colors, never arbitrary CSS.
+        if not re.fullmatch(r'#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0(?:\.\d+)?|1(?:\.0+)?))?\s*\)',value):
+            raise ValueError('Invalid color for '+key)
+    variant=GLib.Variant(t,value)
+    if not sk.range_check(variant):raise ValueError('Out of range: '+key)
+    return variant
+
+def parse_setting(schema,key,text):
+    if not schema.has_key(key) or key in PRIVATE_KEYS:raise ValueError('Unknown setting: '+key)
+    t=schema.get_key(key).get_value_type().dup_string()
+    if t=='s':return text
+    try:return json.loads(text)
+    except ValueError as exc:raise ValueError('Use JSON for non-string values') from exc
+
+def apply_settings(settings,schema,GLib,updates,allowed=WRITABLE,dry_run=False):
+    if not isinstance(updates,dict) or not updates or len(updates)>128:raise ValueError('Expected a nonempty config object')
+    validated={key:validate_setting(settings,schema,GLib,key,val,allowed) for key,val in updates.items()}
+    before={key:settings.get_value(key).unpack() for key in updates}
+    if not dry_run:
+        settings.delay()
+        try:
+            for key,value in validated.items():
+                if not settings.set_value(key,value):raise ValueError('Rejected setting: '+key)
+            settings.apply()
+            # Flush dconf writes before this short-lived CLI exits.
+            Gio,_=gio_modules();Gio.Settings.sync()
+        except Exception:
+            settings.revert()
+            raise
+    return {'ok':True,'dryRun':dry_run,'before':before,'after':updates}
+
+def read_json_file(path):
+    with open(path,'rb') as stream:
+        data=stream.read(65537)
+    if len(data)>65536:raise ValueError('JSON input exceeds 64 KiB')
+    return json.loads(data)
+
+def agent_flags(parser,create=False):
+    if create:parser.add_argument('--title',required=True)
+    else:parser.add_argument('--title')
+    parser.add_argument('--subtitle');parser.add_argument('--body')
+    parser.add_argument('--source');parser.add_argument('--icon')
+    parser.add_argument('--color', '--accent',dest='accent',type=accent)
+    parser.add_argument('--progress',type=bounded_float(0,1))
+    parser.add_argument('--ttl',type=bounded_float(1,600))
+    parser.add_argument('--kind',choices=('status','progress','alert'))
+    parser.add_argument('--silent',action='store_true',default=None)
+
+def add_agent_commands(commands):
+    def leaf(group,name,help=''):
+        p=group.add_parser(name,help=help);p.add_argument('--json',action='store_true',help='JSON output (default)');return p
+    config=commands.add_parser('config',help='inspect and change validated settings')
+    c=config.add_subparsers(dest='subcommand',required=True)
+    leaf(c,'list');leaf(c,'get').add_argument('key');leaf(c,'describe').add_argument('key')
+    p=leaf(c,'set');p.add_argument('key');p.add_argument('value');p.add_argument('--dry-run',action='store_true')
+    p=leaf(c,'export');p.add_argument('file',type=Path)
+    p=leaf(c,'import');p.add_argument('file',type=Path);p.add_argument('--dry-run',action='store_true')
+    p=leaf(c,'reset');p.add_argument('key');p.add_argument('--dry-run',action='store_true')
+    idle=commands.add_parser('idle',help='set idle appearance').add_subparsers(dest='subcommand',required=True)
+    leaf(idle,'get')
+    p=leaf(idle,'set');p.add_argument('style',choices=CHOICES['island-idle-style']);p.add_argument('--text');p.add_argument('--color',type=accent);p.add_argument('--dry-run',action='store_true')
+    theme=commands.add_parser('theme',help='list and apply packaged themes').add_subparsers(dest='subcommand',required=True)
+    leaf(theme,'list');p=leaf(theme,'apply');p.add_argument('id');p.add_argument('--dry-run',action='store_true')
+    act=commands.add_parser('activity',help='managed agent activity lifecycle').add_subparsers(dest='subcommand',required=True)
+    leaf(act,'list')
+    for name in ('create','update','finish','clear'):
+        p=leaf(act,name);p.add_argument('id')
+        if name!='create':p.add_argument('--token',help='or LIQUID_ACTIVITY_TOKEN')
+        if name!='clear':agent_flags(p,name=='create')
+    p=commands.add_parser('notify',help='direct island notification (not system notification)')
+    p.add_argument('--app',required=True);p.add_argument('--id');p.add_argument('--json',action='store_true');agent_flags(p,True)
+    island=commands.add_parser('island',help='view control').add_subparsers(dest='subcommand',required=True)
+    for name in ('expand','collapse'):leaf(island,name)
+    w=commands.add_parser('weather',help='cached weather and refresh').add_subparsers(dest='subcommand',required=True)
+    for name in ('current','hourly','weekly','refresh'):leaf(w,name)
+    p=leaf(w,'location');p.add_argument('location');p.add_argument('--source',choices=CHOICES['island-weather-source']);p.add_argument('--dry-run',action='store_true')
+    tool=commands.add_parser('tool',help='open a native tool').add_subparsers(dest='subcommand',required=True)
+    p=leaf(tool,'open');p.add_argument('tool',choices=('weather','calc','scratch','pomodoro','sysmon','mixer'))
+    for name in ('capabilities','doctor'):
+        p=commands.add_parser(name);p.add_argument('--json',action='store_true')
+    return
+
+def managed_payload(args):
+    p={}
+    for field,key in [('title','title'),('subtitle','subtitle'),('body','body'),('source','sourceLabel'),('icon','iconName'),('accent','accentHex'),('progress','progress'),('kind','kind'),('silent','silent')]:
+        val=getattr(args,field,None)
+        if val is not None:p[key]=val
+    if getattr(args,'ttl',None) is not None:p['ttlMs']=math.ceil(args.ttl*1000)
+    return p
+
+def run_agent(args):
+    cmd=args.command;sub=getattr(args,'subcommand',None)
+    if cmd in ('activity','notify'):
+        if sub=='list':
+            json_out(require_ok(agent_call({'op':'list'})));return
+        op='create' if cmd=='notify' else sub
+        if cmd=='notify':
+            id=args.id or args.app+':'+secrets.token_hex(6)
+        else:id=args.id
+        token=secrets.token_hex(32) if op=='create' else (args.token or os.environ.get('LIQUID_ACTIVITY_TOKEN',''))
+        if not re.fullmatch(r'[a-f0-9]{64}',token):raise ValueError('Activity token required')
+        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}',id) or id.startswith('agent:'):raise ValueError('Invalid activity ID')
+        payload=managed_payload(args)
+        if cmd=='notify':
+            payload.setdefault('sourceLabel',args.app);payload.setdefault('ttlMs',15000)
+        result=require_ok(agent_call({'op':op,'id':id,'token':token,'payload':payload}))
+        if op=='create':result['token']=token
+        json_out(result);return
+    if cmd=='capabilities':
+        api=json.loads(typed_call(ISLAND_BUS,ISLAND_PATH,ISLAND_INTERFACE,'GetApiInfo','()',[]))
+        json_out({'cliVersion':'2.3','api':api,'commands':['config','idle','theme','notify','activity','island','weather','tool','doctor'],
+                  'writableKeys':sorted(WRITABLE),'managedActivity':{'maxTTLSeconds':600,'maxActive':32,'updateMinMs':250},
+                  'interactiveCards':False,'ask':False});return
+    if cmd=='doctor':
+        checks={}
+        try:
+            settings,schema,_=load_settings();checks['schema']=True
+        except Exception as exc:checks['schema']=False;checks['schemaError']=str(exc)
+        try:
+            info=json.loads(typed_call(ISLAND_BUS,ISLAND_PATH,ISLAND_INTERFACE,'GetApiInfo','()',[]))
+            checks['islandApi']=info.get('apiVersion');checks['agentActivities']='managed-agent-activities' in info.get('capabilities',[])
+        except Exception as exc:checks['islandApi']=None;checks['dbusError']=str(exc)
+        json_out({'ok':bool(checks.get('schema') and checks.get('agentActivities')),'checks':checks});return
+    if cmd=='island':
+        json_out(require_ok(runtime_call(sub)));return
+    if cmd=='tool':
+        json_out(require_ok(runtime_call('tool-open',args.tool)));return
+    if cmd=='weather' and sub!='location':
+        result=require_ok(runtime_call('weather-refresh' if sub=='refresh' else 'weather-get'))
+        if sub in ('hourly','weekly'):
+            w=result.get('weather') or {};key='daily' if sub=='weekly' else 'hourly'
+            result={'ok':True,'city':w.get('city'),'source':w.get(key+'Source'),'available':bool(w.get(key)),key:w.get(key,[]),'updatedAtMs':w.get('updatedAtMs')}
+        json_out(result);return
+    settings,schema,GLib=load_settings()
+    if cmd=='config':
+        if sub=='list':
+            json_out({k:{'value':settings.get_value(k).unpack(),'writable':k in WRITABLE and settings.is_writable(k)} for k in setting_keys(schema)});return
+        if sub in ('get','describe'):
+            if args.key not in setting_keys(schema):raise ValueError('Unknown setting')
+            sk=schema.get_key(args.key)
+            result={'key':args.key,'value':settings.get_value(args.key).unpack()}
+            if sub=='describe':result.update(type=sk.get_value_type().dup_string(),default=sk.get_default_value().unpack(),range=sk.get_range().unpack(),choices=CHOICES.get(args.key),writable=args.key in WRITABLE and settings.is_writable(args.key))
+            json_out(result);return
+        if sub=='export':
+            data={k:settings.get_value(k).unpack() for k in setting_keys(schema) if k in WRITABLE}
+            with args.file.open('x',encoding='utf-8') as stream:json.dump(data,stream,ensure_ascii=False,indent=2)
+            json_out({'ok':True,'file':str(args.file),'count':len(data)});return
+        if sub=='import':updates=read_json_file(args.file)
+        elif sub=='reset':
+            if not schema.has_key(args.key):raise ValueError('Unknown setting')
+            updates={args.key:settings.get_default_value(args.key).unpack()}
+        else:updates={args.key:parse_setting(schema,args.key,args.value)}
+    elif cmd=='idle':
+        if sub=='get':
+            json_out({k:settings.get_value(k).unpack() for k in sorted(WRITABLE) if k.startswith('island-idle') or k.startswith('island-signature') or k.startswith('island-whale')});return
+        updates={'island-idle-style':args.style}
+        if args.text is not None:updates['island-signature-text']=args.text
+        if args.color is not None:updates['island-signature-color']=args.color
+    elif cmd=='weather':
+        updates={'island-weather-city':args.location}
+        if args.source is not None:updates['island-weather-source']=args.source
+        elif args.location.startswith('nmc:') or args.location.startswith('https://www.nmc.cn/'):updates['island-weather-source']='auto'
+    elif cmd=='theme':
+        presets=read_json_file(ROOT/'shared'/'presets.json')['presets']
+        if sub=='list':json_out([{'id':p['id'],'name':p.get('name',p['id'])} for p in presets]);return
+        preset=next((p for p in presets if p['id']==args.id),None)
+        if not preset:raise ValueError('Unknown preset')
+        updates={**preset['values'],'preset':preset['id']}
+        json_out(apply_settings(settings,schema,GLib,updates,set(updates),args.dry_run));return
+    else:raise ValueError('Unsupported command')
+    json_out(apply_settings(settings,schema,GLib,updates,dry_run=args.dry_run))
+
+
 def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
@@ -256,12 +525,14 @@ def main(argv=None):
             print(json.dumps(json.loads(status), indent=2, ensure_ascii=False))
         elif args.command == 'share':
             share_file(args.filepath, args.port, args.timeout)
-        else:
+        elif args.command in ('hook-install','hook-uninstall'):
             update_hooks(args.command == 'hook-install')
+        else:
+            run_agent(args)
     except subprocess.CalledProcessError as error:
         print(f'liquid-ctl: {error.stderr.strip() or error}', file=sys.stderr)
         return 1
-    except (OSError, SyntaxError, ValueError, subprocess.TimeoutExpired) as error:
+    except (OSError, SyntaxError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
         print(f'liquid-ctl: {error}', file=sys.stderr)
         return 1
     except KeyboardInterrupt:

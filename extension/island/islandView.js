@@ -1887,7 +1887,7 @@ export class IslandView {
                     return Clutter.EVENT_STOP;
                 }
                 if (!this._overlay?.contains(targetActor)) {
-                    const hoverOpened = this._hoverOpened;
+                    const hoverOpened = this._hoverOpened || this._externalOpened;
                     this.collapse(false);
                     return hoverOpened ? Clutter.EVENT_PROPAGATE : Clutter.EVENT_STOP;
                 }
@@ -2199,10 +2199,11 @@ export class IslandView {
         });
     }
 
-    openQuickTool(toolId) {
-        this._tools?.openTool(toolId);
+    openQuickTool(toolId, external=false) {
+        if(!external||this._tools?.activeTool!==toolId)
+            this._tools?.openTool(toolId);
         if (this._mode !== 'expanded')
-            this.expand(true);
+            this.expand(true,false,external);
         else
             this._positionOverlay();
     }
@@ -2218,7 +2219,7 @@ export class IslandView {
         this._tools?.showPinnedScreenshot(filePath);
     }
 
-    expand(allowEmpty = false, hoverOpened = false) {
+    expand(allowEmpty = false, hoverOpened = false, externalOpened = false) {
         const autoWeather = !this._activities.length && this._config?.islandIdleStyle==='weather' && !this._tools?.activeTool;
         if (!this._activities.length && !allowEmpty && !this._tools?.activeTool && !autoWeather)
             return;
@@ -2231,6 +2232,7 @@ export class IslandView {
         const reversing = this._mode === 'closed' && this._overlay?.visible;
         this._mode = 'expanded';
         this._hoverOpened = hoverOpened;
+        this._externalOpened = externalOpened;
         this._autoWeather = autoWeather;
         this._cancelHoverClose();
         this._stopIdleAnimation();
@@ -2249,7 +2251,7 @@ export class IslandView {
             this._revealOverlay(reversing);
         }
 
-        if (!hoverOpened)
+        if (!hoverOpened && !externalOpened)
             this._acquireModal();
         this._connectStageEvents();
         this._schedulePostLayoutReposition();
@@ -2261,6 +2263,7 @@ export class IslandView {
         const prevMode = this._mode;
         this._mode = 'closed';
         this._hoverOpened = false;
+        this._externalOpened = false;
         this._autoWeather = false;
         this._cancelHoverClose();
         this._cancelReveal();

@@ -104,3 +104,7 @@ bus.call_sync(
     None,
 )
 ```
+
+
+## Agent API 1.1 / 2.3
+New managed AgentActivity method and AgentRuntime status method; tests validate token ownership, update throttling, expiry cleanup simulation, bounded input, configuration dry run and batch validation. Run a GNOME 50 local session integration test: create/update/finish/clear, expired activity, legacy push, locked/overview control, UI settings and native weather, no modal grab, disable/re-enable and idle resource usage. Cloud bridge and v2.4 interaction not implemented. Candidate only.

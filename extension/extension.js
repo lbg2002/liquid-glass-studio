@@ -35,6 +35,11 @@ const DBUS_IFACE_XML = `
       <arg type="s" direction="in" name="toolName"/>
       <arg type="b" direction="out" name="ok"/>
     </method>
+    <method name="AgentRuntime">
+      <arg type="s" direction="in" name="command"/>
+      <arg type="s" direction="in" name="argument"/>
+      <arg type="s" direction="out" name="resultJson"/>
+    </method>
     <method name="ExportConfig">
       <arg type="s" direction="out" name="configJson"/>
     </method>
@@ -522,6 +527,15 @@ export default class LiquidGlassStudioExtension extends Extension {
 
     TriggerQuickTool(toolName) {
         return this._island?.triggerQuickTool(toolName) ?? false;
+    }
+
+    AgentRuntime(command, argument) {
+        try {
+            return JSON.stringify(this._island?.agentRuntime(command,argument)||
+                {ok:false,error:{code:'DISABLED',message:'Island unavailable'}});
+        }catch(_error){
+            return JSON.stringify({ok:false,error:{code:'FAILED',message:'Runtime command failed'}});
+        }
     }
 
     ExportConfig() {

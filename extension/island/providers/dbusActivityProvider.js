@@ -2,6 +2,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 import {shouldToastDbusActivity} from '../islandLogic.js';
+import {AgentActivityRegistry,agentError} from '../agentProtocol.js';
 
 const ISLAND_BUS_NAME = 'io.github.lbg2002.LiquidShell';
 const ISLAND_DBUS_PATH = '/io/github/lbg2002/LiquidShell/Island';
@@ -23,6 +24,10 @@ const ISLAND_IFACE_XML = `
     </method>
     <method name="ListActivities">
       <arg type="s" direction="out" name="activitiesJson"/>
+    </method>
+    <method name="AgentActivity">
+      <arg type="s" direction="in" name="requestJson"/>
+      <arg type="s" direction="out" name="resultJson"/>
     </method>
     <method name="SendTestActivity">
       <arg type="b" direction="out" name="ok"/>
@@ -70,6 +75,10 @@ export class DbusActivityProvider {
         this._dbusNameId = 0;
         this._ownerSubId = 0;
         this._alertSerial = 0;
+        this._agents=new AgentActivityRegistry({
+            put:(id,payload)=>this.upsertActivity(id,payload,''),
+            remove:id=>this.dismissActivity(id,'cleared'),
+        });
     }
 
     start() {
@@ -192,6 +201,7 @@ export class DbusActivityProvider {
             return false;
         this._cancelTtl(appId);
         this._activities.delete(appId);
+        this._agents.forget(appId);
         this._emitDismissedSignal(appId, reason);
         if (rec.kind === 'alert') {
             try {
@@ -307,7 +317,7 @@ export class DbusActivityProvider {
 
     GetApiInfoAsync(_params, invocation) {
         const info = JSON.stringify({
-            apiVersion: '1.0',
+            apiVersion: '1.1',
             name: 'Liquid Shell Island',
             busName: ISLAND_BUS_NAME,
             objectPath: ISLAND_DBUS_PATH,
@@ -323,6 +333,12 @@ export class DbusActivityProvider {
                 'countdown',
                 'reply-signal',
                 'alert-dismissed-signal',
+                'managed-agent-activities',
+                'partial-update',
+                'agent-token',
+                'agent-config-cli',
+                'weather-control',
+                'island-control',
             ],
         });
         invocation.return_value(new GLib.Variant('(s)', [info]));
@@ -332,8 +348,10 @@ export class DbusActivityProvider {
         const [appId, payloadJson] = params;
         let ok = false;
         try {
-            const parsed = JSON.parse(payloadJson);
-            ok = this.upsertActivity(appId, parsed, invocation.get_sender() || '');
+            if(typeof appId==='string'&&!appId.startsWith('agent:')){
+                const parsed = JSON.parse(payloadJson);
+                ok = this.upsertActivity(appId, parsed, invocation.get_sender() || '');
+            }
         } catch (_e) {
             ok = false;
         }
@@ -342,8 +360,18 @@ export class DbusActivityProvider {
 
     ClearActivityAsync(params, invocation) {
         const [appId] = params;
-        const ok = this.dismissActivity(appId, 'cleared');
+        const ok = typeof appId==='string'&&!appId.startsWith('agent:')&&this.dismissActivity(appId, 'cleared');
         invocation.return_value(new GLib.Variant('(b)', [ok]));
+    }
+
+    AgentActivityAsync(params, invocation) {
+        let result;
+        try{
+            const raw=params[0];
+            result=typeof raw==='string'&&raw.length<=16384?
+                this._agents.run(JSON.parse(raw)):agentError('INVALID','Request too large');
+        }catch(error){result=agentError('INVALID','Invalid activity request');}
+        invocation.return_value(new GLib.Variant('(s)',[JSON.stringify(result)]));
     }
 
     ListActivitiesAsync(_params, invocation) {
@@ -396,5 +424,6 @@ export class DbusActivityProvider {
             this._dbusNameId = 0;
         }
         this._activities.clear();
+        this._agents.clear();
     }
 }

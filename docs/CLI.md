@@ -1,0 +1,52 @@
+# Agent CLI 2.3 (candidate)
+All new commands print JSON on stdout; errors go to stderr and return nonzero (doctor returns its diagnostic report even if a check fails). Existing push/progress/timer/clear/share/status/hooks remain compatible. New commands require Python 3 + PyGObject (Ubuntu python3-gi); no new daemon or network listener. Use the desktop user's own session, no sudo.
+
+## Discover
+```sh
+liquid-ctl capabilities --json
+liquid-ctl doctor --json
+liquid-ctl status --json
+```
+## Configure
+```sh
+liquid-ctl config list --json
+liquid-ctl config describe island-weather-card-mode
+liquid-ctl config set island-weather-card-mode hourly --dry-run
+liquid-ctl config set island-weather-card-mode hourly
+liquid-ctl config export island-backup.json
+liquid-ctl config import island-backup.json --dry-run
+liquid-ctl config import island-backup.json
+liquid-ctl idle set signature --text '专注于创造' --color '#8EDBFF'
+liquid-ctl idle set weather
+liquid-ctl weather location '上海 闵行' --source auto
+liquid-ctl theme list
+liquid-ctl theme apply ultra-eco --dry-run
+```
+The export includes only agent-writable configuration; use the GUI for other settings. Batch changes validate the entire object before commit; dry run never writes. Export does not overwrite existing files. Theme apply uses trusted bundled presets and may alter other glass surfaces; explicit user approval recommended. The CLI does not grant OS-level privileges.
+
+## Activities
+```sh
+liquid-ctl notify --app xiaote --title '论文整理完成' --body '发现3篇相关论文' --color '#8EDBFF' --ttl 15
+liquid-ctl activity create xiaote:research --title '检索文献' --kind progress --progress 0.1 --ttl 120
+# Store the returned token privately; set LIQUID_ACTIVITY_TOKEN to it (do not print it).
+liquid-ctl activity update xiaote:research --progress 0.65 --subtitle '13 / 20'
+liquid-ctl activity finish xiaote:research --title '整理完成'
+liquid-ctl activity list --json
+liquid-ctl activity clear xiaote:research
+```
+A create returns a random management token. Update, finish, clear require it via LIQUID_ACTIVITY_TOKEN or --token. Each ID is unique in managed namespace; updates retain unspecified fields, renew TTL and are silent. Max 32 managed active records, TTL 1–600 seconds, update minimum 250ms. Expiry/dismiss/disable clears records. Tokens are not included in list. Legacy external methods cannot overwrite/clear managed IDs. Same-user processes and legacy API are still trusted; this is not a hostile same-UID sandbox. Do not store tokens in logs, command history or remote prompts. No arbitrary markup, commands, file paths, or custom executable actions.
+
+## Desktop controls
+```sh
+liquid-ctl weather current
+liquid-ctl weather hourly
+liquid-ctl weather weekly
+liquid-ctl weather refresh
+liquid-ctl island expand
+liquid-ctl island collapse
+liquid-ctl tool open weather
+```
+Weather reads cached data. Refresh acknowledges request submission, not successful retrieval. Missing forecasts return available:false. Expand uses existing shell actors without acquiring a modal grab; unavailable while locked or overview visible. Tool open requires corresponding enabled setting. For cloud agents a user-authorized local bridge is still required; no remote transport is included.
+
+## Not implemented yet
+Declarative component cards, ask/wait/replies, token-scoped event streaming, per-agent policy UI, remote bridge, temporary theme preview, full media and drop controls. Do not advertise these as available.

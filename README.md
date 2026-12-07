@@ -223,3 +223,7 @@ gjs -m tests/test_power_policy.js
 2.2 RC2：设置中选择省份→加载区县→选中站点→应用站点。按中央气象台站点编号查询；缺测天气文字时尝试 img 编码，仍缺测则显示实况未报而非预警符号。
 
 2.2 RC3：天气胶囊仅显示站点简称；主天气状态不加预报后缀，数据来源保留在详情。分时预报优先解析同站点 NMC 页面，缺失时尝试精确地区 Open-Meteo；AQI 缺失时尝试 NMC 同站点独立接口，不伪造缺测数据。页签始终可点击。
+
+
+### 2.3 Agent CLI 候选版
+新增 config/idle/theme/notify/activity/island/weather/tool/capabilities/doctor；旧命令不变。使用 [CLI 文档](docs/CLI.md)、[Agent API](docs/AGENT-API.md) 和 [本地智能体技能](skills/liquid-island/SKILL.md)。该候选版尚需 GNOME 50 真机验收；双向问答与自定义组件卡片留待下一阶段。

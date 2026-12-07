@@ -215,6 +215,35 @@ export class IslandController {
         }
     }
 
+    agentRuntime(command, argument='') {
+        if(!this._config?.islandEnabled||!this._config?.islandEnableDbusApi)
+            return {ok:false,error:{code:'DISABLED',message:'Island or D-Bus API disabled'}};
+        if(command==='weather-get')return {ok:true,weather:this._workflow.getWeatherSummary()};
+        if(command==='weather-refresh'){
+            if(!this._config.islandEnableWeather&&this._config.islandIdleStyle!=='weather')
+                return {ok:false,error:{code:'DISABLED',message:'Weather is disabled'}};
+            this._workflow.refreshWeather();
+            return {ok:true,accepted:true};
+        }
+        if(Main.sessionMode?.isLocked||Main.overview?.visible)
+            return {ok:false,error:{code:'UNAVAILABLE',message:'Desktop locked or overview visible'}};
+        if(command==='expand')this._view.expand(true,false,true);
+        else if(command==='collapse')this._view.collapse(false);
+        else if(command==='tool-open'){
+            const enabled={
+                weather:Boolean(this._config.islandEnableWeather)||this._config.islandIdleStyle==='weather',
+                calc:this._config.islandEnableQuickTools!==false,
+                scratch:this._config.islandEnableQuickTools!==false,
+                pomodoro:this._config.islandEnableQuickTools!==false,
+                sysmon:Boolean(this._config.islandEnableSysmon),
+                mixer:this._config.islandEnableAudioMixer!==false||this._config.islandEnablePowerEvents!==false,
+            };
+            if(enabled[argument]!==true)return {ok:false,error:{code:'DISABLED',message:'Tool unavailable or disabled'}};
+            this._view.openQuickTool(argument,true);
+        }else return {ok:false,error:{code:'INVALID',message:'Unknown command'}};
+        return {ok:true,viewMode:this._view.mode};
+    }
+
     triggerQuickTool(toolName) {
         if (!this._config?.islandEnabled)
             return false;
