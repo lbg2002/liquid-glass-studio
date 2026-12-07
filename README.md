@@ -252,3 +252,5 @@ SDK/MCP 优先使用进程内 Gio，兼容旧环境。设置中提供三种本�
 
 ### 2.9.1 实验性轻量 MCP
 可选 `liquid-agent serve-lite --profile codex`，无需 MCP SDK 虚拟环境（仍需系统 Gio）。原有 `serve` 保持默认；详见 [MCP Lite](docs/MCP-LITE.md)。
+
+可选本地任务 Hooks：`liquid-agent hook plan codex` 或 `zcode` 生成配置，显式授予 hooks + display 后启用。见 [LOCAL-HOOKS](docs/LOCAL-HOOKS.md)。不读取或保存任务正文。

@@ -23,12 +23,20 @@ def main(argv=None):
     integration.add_parser('runtime-install',help='explicitly install a separate local MCP environment; downloads dependencies')
     for action in ('plan','install','uninstall','test'):
         integration.add_parser(action).add_argument('host',choices=sorted(HOSTS))
+    hook=sub.add_parser('hook',help='optional passive local lifecycle hooks').add_subparsers(dest='hook_action',required=True)
+    hp=hook.add_parser('plan');hp.add_argument('host',choices=('codex','zcode','dsh'))
+    he=hook.add_parser('event');he.add_argument('--profile',choices=('codex','zcode','dsh'),required=True)
     sub.add_parser('status',help='local grants, running MCP process leases and metadata journal')
     sub.add_parser('clear-history',help='clear local operation metadata')
     s=sub.add_parser('serve');s.add_argument('--profile',required=True)
     s=sub.add_parser('serve-lite',help='experimental stdio MCP without third-party MCP SDK');s.add_argument('--profile',required=True)
     a=p.parse_args(argv);store=GrantStore()
     try:
+        if a.command=='hook':
+            from liquid_island.hooks import event,plan
+            if a.hook_action=='event':event(a.profile)
+            else:print(json.dumps(plan(a.host),ensure_ascii=False,indent=2))
+            return 0
         if a.command in ('serve','serve-lite'):
             if a.command=='serve-lite':
                 from liquid_island.mcp_lite import serve

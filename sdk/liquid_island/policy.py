@@ -10,7 +10,7 @@ import stat
 import tempfile
 import time
 
-SCOPES = frozenset(('weather.read','weather.refresh','display','interact','config.read','config.write','view'))
+SCOPES = frozenset(('weather.read','weather.refresh','display','interact','config.read','config.write','view','hooks'))
 PROFILE = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,31}\Z')
 class PolicyError(RuntimeError):
     pass

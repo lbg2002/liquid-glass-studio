@@ -11,9 +11,9 @@ from liquid_island.integrations import Integrations
 
 SCOPE_LABELS={
     'display':'通知、进度与卡片','interact':'提问与接收回复','weather.read':'读取天气',
-    'weather.refresh':'刷新天气','config.read':'读取外观配置','config.write':'修改外观配置','view':'展开或收纳灵动岛',
+    'weather.refresh':'刷新天气','config.read':'读取外观配置','config.write':'修改外观配置','view':'展开或收纳灵动岛','hooks':'自动任务状态联动（可选）',
 }
-OP_LABELS={'capabilities':'能力查询','weather':'读取天气','refresh_weather':'刷新天气','config_get':'读取配置','config_set':'配置请求（含预演）','view':'灵动岛视图','notify':'通知','activity':'创建活动','update':'更新活动','finish':'完成活动','card':'卡片','ask':'交互请求','result':'读取交互结果','clear':'清除活动','connect':'启动 MCP','disconnect':'退出 MCP','grant':'授权','revoke':'撤销授权'}
+OP_LABELS={'capabilities':'能力查询','weather':'读取天气','refresh_weather':'刷新天气','config_get':'读取配置','config_set':'配置请求（含预演）','view':'灵动岛视图','notify':'通知','activity':'创建活动','update':'更新活动','finish':'完成活动','card':'卡片','ask':'交互请求','result':'读取交互结果','clear':'清除活动','connect':'启动 MCP','disconnect':'退出 MCP','grant':'授权','revoke':'撤销授权','hook_start':'任务开始（Hook）','hook_stop':'任务结束（Hook）'}
 STATUS_LABELS={'ok':'完成','denied':'拒绝','failed':'失败','started':'启动','closed':'结束'}
 def date_text(value):
     try:return datetime.fromtimestamp(value).strftime('%m-%d %H:%M')

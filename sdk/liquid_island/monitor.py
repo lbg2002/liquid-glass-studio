@@ -10,7 +10,7 @@ import time
 from functools import wraps
 from .policy import GrantStore, PolicyError, profile_name
 
-OPERATIONS=frozenset(('capabilities','weather','refresh_weather','config_get','config_set','view','notify','activity','update','finish','card','ask','result','clear','connect','disconnect','grant','revoke'))
+OPERATIONS=frozenset(('capabilities','weather','refresh_weather','config_get','config_set','view','notify','activity','update','finish','card','ask','result','clear','connect','disconnect','grant','revoke','hook_start','hook_stop'))
 OUTCOMES=frozenset(('ok','denied','failed','started','closed'))
 MAX_EVENTS=128
 
