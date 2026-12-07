@@ -170,7 +170,7 @@ export function normalizeNmc(raw, queryCity, now=Date.now()) {
     const summary={city,
         stationCity,province,stationCode:str(r.station.code),stationPage:nmcForecastPage(r.station.url),queryCity,source:'中央气象台',temperatureC,
         feelsLikeC:weatherNumber(cur.feelst),humidity:weatherNumber(cur.humidity),description:condition,conditionSource:condition?'中央气象台实况':'',
-        windDirection:str(r.wind?.direct),windPower:str(r.wind?.power),windSpeed:weatherNumber(r.wind?.speed),
+        windDirection:str(r.wind?.direct),windPower:str(r.wind?.power),windSpeed:weatherNumber(r.wind?.speed),windSpeedUnit:'m/s',
         precipitation:(weatherNumber(cur.rain)||0)>0||/雨|雪/.test(condition),alert:Boolean(str(r.warn?.alert)),
         alertText:str(r.warn?.alert),aqi:null,airQuality:'',...(normalizeNmcAir(d.air)||{}),
         sunrise,sunset,solarDate,utcOffsetSeconds:28800,observedAt:str(r.publish_time),updatedAtMs:now,
@@ -208,7 +208,7 @@ export function normalizeMeteo(d,location,queryCity,now=Date.now()) {
     const local=String(c.time||'').replace(' ','T');
     return {city:location.city,queryCity,source:'Open-Meteo',temperatureC:t,description:desc,
         iconName:weatherIcon(desc,c.is_day===0),feelsLikeC:weatherNumber(c.apparent_temperature),humidity:weatherNumber(c.relative_humidity_2m),
-        windDirection:windDirection(weatherNumber(c.wind_direction_10m)),windSpeed:weatherNumber(c.wind_speed_10m),
+        windDirection:windDirection(weatherNumber(c.wind_direction_10m)),windSpeed:weatherNumber(c.wind_speed_10m),windSpeedUnit:'m/s',
         minTempC:weatherNumber(daily.temperature_2m_min?.[0]),maxTempC:weatherNumber(daily.temperature_2m_max?.[0]),
         sunrise:clockText(daily.sunrise?.[0]),sunset:clockText(daily.sunset?.[0]),solarDate:date,utcOffsetSeconds,
         precipitation:(weatherNumber(c.precipitation)||0)>0||/雨|雪/.test(desc),alert:false,observedAt:local,updatedAtMs:now,

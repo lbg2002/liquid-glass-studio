@@ -41,6 +41,17 @@ class Tests(unittest.TestCase):
         self.assertEqual(json.loads(denied['content'][0]['text'])['code'],'PERMISSION_DENIED')
         invalid=self.req('tools/call',{'name':'notify','arguments':{'title':'a','ttl':True}})['result']
         self.assertEqual(json.loads(invalid['content'][0]['text'])['code'],'INVALID_ARGUMENTS')
+    def test_choice_schema(self):
+        self.initialize()
+        tools=self.req('tools/list')['result']['tools']
+        ask=next(x for x in tools if x['name']=='ask')
+        self.assertEqual(ask['inputSchema']['properties']['options']['items']['required'],['id','label'])
+        self.stub.ask=lambda **kw:{'ok':True,'options':kw['options']}
+        choices=[{'id':'code','label':'编写代码'},{'id':'paper','label':'分析论文'},{'id':'cancel','label':'取消任务'}]
+        response=self.req('tools/call',{'name':'ask','arguments':{'title':'接下来做什么？','mode':'choice','options':choices}})
+        self.assertEqual(response['result']['structuredContent']['options'],choices)
+        for invalid in ([{'label':'a','value':'b'},{'label':'b','value':'c'}],['a','b'],[{'id':'a','label':'a'}]):
+            self.assertTrue(self.req('tools/call',{'name':'ask','arguments':{'title':'test','mode':'choice','options':invalid}})['result']['isError'])
     def test_framing(self):
         out=io.BytesIO()
         self.s.run(io.BytesIO(b'{"jsonrpc":"2.0","jsonrpc":"2.0"}\n'+b'['+b'x'*LIMIT+b'\n'),out)

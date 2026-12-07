@@ -105,6 +105,7 @@ class TestIntegration(unittest.TestCase):
             path,manifest=h.paths(host)
             self.put(path,b'{"other":1}')
             self.assertTrue(h.apply(host)['changed'])
+            self.assertTrue(h.status(host)['enabled'])
             self.assertFalse(h.apply(host)['changed'])
             data=json.loads(path.read_bytes());data['extra']=2;self.put(path,json.dumps(data).encode())
             self.assertTrue(h.apply(host,remove=True)['changed'])

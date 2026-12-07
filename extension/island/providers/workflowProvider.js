@@ -544,11 +544,12 @@ export class WorkflowProvider {
             // Use the same station's own published future table first.
             // The JSON passedchart is observation history and is never a forecast.
             const page=summary.stationPage||nmcForecastPage(cachedStation.url);
+            summary.hourlyDiagnostic=page?'NMC_PAGE_NO_FUTURE_SLOTS':'NMC_PAGE_MISSING';
             if(page){
                 try{
                     summary.hourly=parseNmcHourlyPage(await request(page,token,true),Date.now(),summary.stationCity);
-                    if(summary.hourly.length)summary.hourlySource='中央气象台 · 3小时';
-                }catch(error){ /* Nonessential supplemental data. */ }
+                    if(summary.hourly.length){summary.hourlySource='中央气象台 · 3小时';summary.hourlyDiagnostic='NMC_OK';}
+                }catch(error){summary.hourlyDiagnostic='NMC_PAGE_FETCH_FAILED';}
             }
             if(summary.aqi===null){
                 try{
@@ -565,7 +566,7 @@ export class WorkflowProvider {
                     if(loc?.country==='CN'&&norm(loc.city)===norm(summary.stationCity)&&nmcQuery(loc.admin||'')?.province===nmcQuery(summary.province)?.province){
                         const extra=await meteo(city,token,loc);
                         summary.hourly=extra.hourly;
-                        if(summary.hourly.length)summary.hourlySource='Open-Meteo';
+                        if(summary.hourly.length){summary.hourlySource='Open-Meteo';summary.hourlyDiagnostic='OPEN_METEO_FALLBACK';}
                         if(!summary.description&&extra.description){
                             summary.description=extra.description;
                             summary.iconName=extra.iconName;

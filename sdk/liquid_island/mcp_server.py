@@ -37,7 +37,7 @@ def build_server(session):
         return session.card(title,components,body,color,ttl)
     @mcp.tool()
     def ask(title: str, mode: str='confirm', body: str='', options: list[dict]|None=None, placeholder: str='', ttl: int=120) -> dict:
-        """Request confirm/choice/input/approve; returns a handle, not consent. Never request secrets."""
+        """Request confirm/choice/input/approve; for choice pass 2–3 objects {"id":"code","label":"编写代码"} in options. Return handle to result, wait_seconds 0–5; never choose for user. Never request secrets."""
         return session.ask(title,mode,body,options,placeholder,ttl)
     @mcp.tool()
     def result(handle: str, wait_seconds: float=0) -> dict:

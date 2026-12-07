@@ -894,6 +894,9 @@ export class IslandView {
             visible: false,
         });
         rec.actionsBox = actionsBox;
+        rec.normalActionsBox = actionsBox;
+        rec.richActionsBox = new St.BoxLayout({orientation:Clutter.Orientation.VERTICAL,style_class:'ls-island-card-right',x_expand:true,visible:false});
+        centerCol.add_child(rec.richActionsBox);
 
         rightBox.add_child(mediaBox);
         rightBox.add_child(actionsBox);
@@ -1082,12 +1085,15 @@ export class IslandView {
         // Rich cards retain the original glass/lens actors and use bounded
         // vertical native widgets. Ordinary notification geometry is untouched.
         if(rich){
-            if(rec.actionsBox.get_parent()!==rec.centerCol){
-                rec.rightBox.remove_child(rec.actionsBox);
-                rec.centerCol.add_child(rec.actionsBox);
+            // Do not detach/reparent a live St actor: on newer Shell versions
+            // the old parent may release the actor before it is reused.
+            if(rec.actionsBox!==rec.richActionsBox){
+                rec.normalActionsBox.destroy_all_children();
+                rec.normalActionsBox.visible=false;
+                rec.actionsBox=rec.richActionsBox;
+                rec.last.actionsSig=null;
             }
             rec.rightBox.visible=false;
-            rec.actionsBox.orientation=Clutter.Orientation.VERTICAL;
             rec.actionsBox.x_align=Clutter.ActorAlign.FILL;
             rec.actionsBox.y_align=Clutter.ActorAlign.START;
             let rows=0;
@@ -1129,17 +1135,16 @@ export class IslandView {
             const prompt=act.body||act.subtitle||'';
             const charsPerLine=Math.max(12,Math.floor(((Number(this._config?.islandCardWidth)||640)-160)/font));
             const promptLines=Math.max(1,Math.ceil(prompt.length/charsPerLine),prompt.split('\n').length);
-            const height=Math.min(620,Math.max(120,Math.ceil(68+promptLines*(font+6)+rows*(font+9)+(act.actions?.length||0)*42+(act.agentInteraction==='input'?42:0)+40)));
+            const height=Math.min(620,Math.max(120,Math.ceil(68+promptLines*(font+6)+rows*(font+9)+((act.actions?.length||0)+(act.canDismiss?1:0))*42+(act.agentInteraction==='input'?42:0)+40)));
             rec.root.set_style('height: '+height+'px; min-height: '+height+'px; max-height: '+height+'px;');
         }else{
-            if(rec.actionsBox.get_parent()===rec.centerCol){
-                rec.centerCol.remove_child(rec.actionsBox);
-                rec.rightBox.add_child(rec.actionsBox);
-                rec.actionsBox.orientation=Clutter.Orientation.HORIZONTAL;
-                rec.actionsBox.x_align=Clutter.ActorAlign.FILL;
-                rec.actionsBox.y_align=Clutter.ActorAlign.CENTER;
-                rec.rightBox.visible=true;
+            if(rec.actionsBox!==rec.normalActionsBox){
+                rec.richActionsBox.destroy_all_children();
+                rec.richActionsBox.visible=false;
+                rec.actionsBox=rec.normalActionsBox;
+                rec.last.actionsSig=null;
             }
+            rec.rightBox.visible=true;
             rec.root.set_style('');
         }
     }
@@ -2204,7 +2209,9 @@ export class IslandView {
 
         const hasPinned = cards.some(c => c.isPinned);
         const baseMs = Math.max(2, Math.min(12, Number(this._config?.islandToastDurationSec) || 4)) * 1000;
-        const durMs = hasPinned ? Math.min(14000, baseMs + 2500) : baseMs;
+        // Interactive questions need time to read; normal notification timing is unchanged.
+        const hasQuestion=cards.some(c=>c.agentInteraction||c.agentGeneration&&c.actions?.length);
+        const durMs = hasQuestion ? Math.max(baseMs,12000) : hasPinned ? Math.min(14000, baseMs + 2500) : baseMs;
         this._scheduleToastHide(durMs, Date.now() + Math.max(12000, durMs * 2));
         this._schedulePostLayoutReposition();
         this._syncProgressTimer();
