@@ -8,3 +8,5 @@ Follow-up: on-demand stdio handshake probe in UI and CLI; compatibility guard fo
 2.8 follow-up: bounded audit write coalescing, runtime installer success/failure simulation and real stdio process idle resource benchmark. Final CI pending; no assertion of actual desktop energy savings or Rust implementation.
 
 2.8 final CI passed (47798492093): direct P95 0.764 ms; MCP idle RSS 64.84 MiB, CPU 0% over 5.01s. 2.9 candidate adds presentation-only aggregation, checklist, unknown progress, quiet renewal deduplication and scoped exit cleanup. Native lighter MCP remains open because Python RSS exceeds target. Hooks and actual DSH integration remain open; real GNOME and power acceptance blocked.
+
+2.9 follow-up adds checklist JSON schema and isolated D-Bus quiet-renewal regression, pending CI.

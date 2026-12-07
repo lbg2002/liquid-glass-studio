@@ -31,6 +31,7 @@ jobs:
           /usr/bin/python3 tests/test_liquid_ctl.py
           GSETTINGS_BACKEND=memory /usr/bin/python3 tests/test_agent_cli.py
           dbus-run-session -- /usr/bin/python3 tests/test_agent_dbus.py
+          dbus-run-session -- gjs -m tests/test_agent_renewal.js
           dbus-run-session -- /usr/bin/python3 tests/test_agent_interaction_dbus.py
           dbus-run-session -- xvfb-run -a /usr/bin/python3 -X faulthandler tests/test_drop_hub.py
           /usr/bin/python3 tests/test_agent_sdk.py
