@@ -22,9 +22,12 @@ def main(argv=None):
     integration.add_parser('runtime-status')
     integration.add_parser('runtime-install',help='explicitly install a separate local MCP environment; downloads dependencies')
     for action in ('plan','install','uninstall','test'):
-        integration.add_parser(action).add_argument('host',choices=sorted(HOSTS))
+        parser=integration.add_parser(action);parser.add_argument('host',choices=sorted(HOSTS))
+        if action in ('plan','install'):parser.add_argument('--mode',choices=('standard','lite'))
     hook=sub.add_parser('hook',help='optional passive local lifecycle hooks').add_subparsers(dest='hook_action',required=True)
     hp=hook.add_parser('plan');hp.add_argument('host',choices=('codex','zcode','dsh'))
+    for action in ('install','uninstall','status'):
+        hp=hook.add_parser(action);hp.add_argument('host',choices=('codex','zcode'))
     he=hook.add_parser('event');he.add_argument('--profile',choices=('codex','zcode','dsh'),required=True)
     sub.add_parser('status',help='local grants, running MCP process leases and metadata journal')
     sub.add_parser('clear-history',help='clear local operation metadata')
@@ -35,7 +38,12 @@ def main(argv=None):
         if a.command=='hook':
             from liquid_island.hooks import event,plan
             if a.hook_action=='event':event(a.profile)
-            else:print(json.dumps(plan(a.host),ensure_ascii=False,indent=2))
+            elif a.hook_action=='plan':print(json.dumps(plan(a.host),ensure_ascii=False,indent=2))
+            else:
+                from liquid_island.hook_install import HookInstall
+                manager=HookInstall()
+                result=manager.status(a.host) if a.hook_action=='status' else manager.apply(a.host,remove=a.hook_action=='uninstall')
+                print(json.dumps(result,ensure_ascii=False,indent=2))
             return 0
         if a.command in ('serve','serve-lite'):
             if a.command=='serve-lite':
@@ -50,9 +58,9 @@ def main(argv=None):
             if a.action=='list':result=manager.list()
             elif a.action=='runtime-status':result=manager.runtime_status()
             elif a.action=='runtime-install':result=manager.install_runtime()
-            elif a.action=='plan':result=manager.plan(a.host)
+            elif a.action=='plan':result=manager.plan(a.host,a.mode)
             elif a.action=='test':result=manager.probe(a.host)
-            else:result=manager.apply(a.host,remove=a.action=='uninstall')
+            else:result=manager.apply(a.host,remove=a.action=='uninstall',mode=getattr(a,'mode',None))
             print(json.dumps(result,ensure_ascii=False,indent=2));return 0
         if a.command=='grant':
             result=store.grant(a.profile,a.scope,a.hours,a.replace)

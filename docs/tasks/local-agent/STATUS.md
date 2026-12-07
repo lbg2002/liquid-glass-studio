@@ -16,3 +16,5 @@ Follow-up: on-demand stdio handshake probe in UI and CLI; compatibility guard fo
 2.9.1 follow-up: passive Codex/ZCode lifecycle hook adapter, explicit hooks scope, plan command and bounded private correlation state. DSH host hooks/automatic registration remain blocked on actual profile validation. No host configuration overwritten; fixture tests and CI pending.
 
 Follow-up: isolated actual hook D-Bus test, lazy integration import for MCP startup, PSS reporting in resource comparison. Await final CI; keep official MCP default.
+
+2.9.1 final CI 47800975721 passed, standard PSS 50.52 MiB / lite 19.39 MiB; P95 .876 ms. 2.9.2 candidate: explicit Lite mode and bounded local probe, reversible Codex/ZCode hook registration. Host-specific and desktop acceptance pending; native Rust and DSH automatic profile remain open.

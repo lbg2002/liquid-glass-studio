@@ -80,6 +80,38 @@ class TestIntegration(unittest.TestCase):
         self.put(config,b'{"features":{"mcp":false}}')
         with self.assertRaises(PolicyError):self.m.apply('zcode')
         self.assertFalse(skill.exists())
+    def test_lite_switch(self):
+        for host in ('codex','zcode','dsh'):
+            self.m.apply(host)
+            self.m.apply(host,mode='lite')
+            self.assertEqual(self.m.plan(host)['mode'],'lite')
+            self.assertFalse(self.m.apply(host)['changed'])
+            self.m.apply(host,mode='standard')
+            self.assertEqual(self.m.plan(host)['mode'],'standard')
+            self.m.apply(host,remove=True)
+    def test_hook_install(self):
+        from liquid_island.hook_install import HookInstall
+        h=HookInstall(self.m)
+        for host in ('codex','zcode'):
+            path,manifest=h.paths(host)
+            self.put(path,b'{"other":1}')
+            self.assertTrue(h.apply(host)['changed'])
+            self.assertFalse(h.apply(host)['changed'])
+            data=json.loads(path.read_bytes());data['extra']=2;self.put(path,json.dumps(data).encode())
+            self.assertTrue(h.apply(host,remove=True)['changed'])
+            self.assertEqual(json.loads(path.read_bytes()),{'other':1,'extra':2})
+            self.assertFalse(manifest.exists())
+    def test_hook_conflict(self):
+        from liquid_island.hook_install import HookInstall
+        h=HookInstall(self.m)
+        path,_=h.paths('zcode')
+        self.put(path,b'{"hooks":{"enabled":false}}')
+        with self.assertRaises(PolicyError):h.apply('zcode')
+        self.assertEqual(path.read_bytes(),b'{"hooks":{"enabled":false}}')
+        path,_=h.paths('codex');h.apply('codex')
+        x=json.loads(path.read_bytes());x['hooks']['Stop'][0]['hooks'][0]['timeout']=9
+        self.put(path,json.dumps(x).encode())
+        with self.assertRaises(PolicyError):h.apply('codex',remove=True)
     def test_long_grant(self):
         g=self.store.grant('codex',['display'],hours=0)
         self.assertTrue(g['active']);self.assertEqual(g['expiresAt'],0)

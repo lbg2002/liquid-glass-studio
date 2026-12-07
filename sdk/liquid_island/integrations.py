@@ -147,10 +147,12 @@ class Integrations:
                 raise PolicyError('Runtime setup failed; check python3-venv, PyGObject and pip network access') from exc
             return {'ok':True,'changed':True,**self.runtime_status()}
         finally:os.close(fd)
-    def entry(self,host):
+    def entry(self,host,mode='standard'):
         managed,legacy=self.runtime_paths()
         python=(managed if self.runtime_status()['managedReady'] else legacy)/'bin/python'
-        entry={'command':str(python),'args':[str(self.root/'bin/liquid-agent'),'serve','--profile',host]}
+        if mode not in ('standard','lite'):raise PolicyError('Invalid MCP mode')
+        if mode=='lite':python=Path('/usr/bin/python3')
+        entry={'command':str(python),'args':[str(self.root/'bin/liquid-agent'),'serve-lite' if mode=='lite' else 'serve','--profile',host]}
         if host=='zcode':entry['type']='stdio'
         return entry
     def skill(self):
@@ -158,11 +160,16 @@ class Integrations:
     def _manifest(self,path):
         raw=read(path)
         return obj(raw) if raw else None
-    def plan(self,host):
+    def plan(self,host,mode=None):
         skill,config,manifest=self.paths(host)
+        existing=self._manifest(manifest)
+        current_mode='lite' if existing and existing.get('entry',{}).get('args',[None,None])[1:2]==['serve-lite'] else 'standard'
+        mode=mode or current_mode
+        entry=self.entry(host,mode)
         result={'host':host,'name':HOSTS[host][0],'detected':bool(shutil.which(HOSTS[host][1]) or (self.home/('.'+host)).is_dir()),
                 'skill':str(skill),'config':str(config),'mcpMode':'manual-profile-snippet' if host=='dsh' else 'automatic',
-                'runtimeReady':Path(self.entry(host)['command']).is_file(),
+                'runtimeReady':Path(entry['command']).is_file(),
+                'mode':mode,'currentMode':current_mode if existing else None,
                 'runtimeManaged':self.runtime_status()['managedReady'],
                 'managed':self._manifest(manifest) is not None,
                 'profile':host,'defaultScopes':['display','interact','weather.read'],'requiresRestart':True}
@@ -181,7 +188,10 @@ class Integrations:
         # Test the command that is actually registered, not a newer unused runtime.
         _,_,manifest=self.paths(host)
         entry=self._manifest(manifest)['entry']
-        if entry!=self.entry(host):raise PolicyError('Integration needs upgrade before testing')
+        if entry!=self.entry(host,plan['mode']):raise PolicyError('Integration needs upgrade before testing')
+        if plan['mode']=='lite':
+            from .lite_probe import probe
+            return probe(entry,host)
         # Local self-test only, no host launch or network. Never print third-party stderr.
         env=dict(os.environ)
         env.pop('LIQUID_ACTIVITY_TOKEN',None)
@@ -199,12 +209,14 @@ class Integrations:
                 '- id: mcp-liquid-island\n  name: "@deepseek-ai/dsh-mcp-client"\n  config:\n'
                 '    serverName: liquid_island\n    transport: stdio\n    command: '+json.dumps(entry['command'])+
                 '\n    args: '+json.dumps(entry['args'])+'\n    toolLoading: on-demand\n').encode()
-    def apply(self,host,remove=False):
+    def apply(self,host,remove=False,mode=None):
         skill,config,manifest=self.paths(host)
         with self.store._lock():
             old=self._manifest(manifest)
             sr,cr,mr=read(skill),read(config),read(manifest)
-            entry=self.entry(host)
+            current_mode='lite' if old and old.get('entry',{}).get('args',[None,None])[1:2]==['serve-lite'] else 'standard'
+            mode=mode or current_mode
+            entry=self.entry(host,mode)
             if remove and old is None:return {'ok':True,'changed':False}
             if old is not None:
                 if old.get('host')!=host or old.get('skillHash')!=digest(sr or b'') or not isinstance(old.get('entry'),dict):

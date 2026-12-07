@@ -254,3 +254,6 @@ SDK/MCP 优先使用进程内 Gio，兼容旧环境。设置中提供三种本�
 可选 `liquid-agent serve-lite --profile codex`，无需 MCP SDK 虚拟环境（仍需系统 Gio）。原有 `serve` 保持默认；详见 [MCP Lite](docs/MCP-LITE.md)。
 
 可选本地任务 Hooks：`liquid-agent hook plan codex` 或 `zcode` 生成配置，显式授予 hooks + display 后启用。见 [LOCAL-HOOKS](docs/LOCAL-HOOKS.md)。不读取或保存任务正文。
+
+### 2.9.2 本地一键集成（候选）
+支持显式切换 MCP Lite / 标准模式及安装卸载 Codex、ZCode 自动联动。保留原有权限、配置和默认标准模式；无需新增常驻进程。

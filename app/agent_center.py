@@ -8,6 +8,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'sdk'))
 from liquid_island.policy import GrantStore, PolicyError
 from liquid_island.monitor import AgentMonitor
 from liquid_island.integrations import Integrations
+from liquid_island.hook_install import HookInstall
 
 SCOPE_LABELS={
     'display':'通知、进度与卡片','interact':'提问与接收回复','weather.read':'读取天气',
@@ -91,16 +92,17 @@ class AgentCenter(Gtk.Box):
     def clear_history(self):
         try:self.monitor.clear();self.refresh();self.toast('操作记录已清空')
         except (PolicyError,OSError,ValueError) as error:self.toast('清理失败：'+str(error))
-    def _integration_preview(self,host,remove=False):
-        try:plan=self.integrations.plan(host)
+    def _integration_preview(self,host,remove=False,mode=None):
+        try:plan=self.integrations.plan(host,mode)
         except (OSError,ValueError,PolicyError) as error:self.toast(str(error));return
         detail=('Skill: '+plan['skill']+'\nMCP: '+plan['config']+'\n'+('仅删除本程序管理的内容，不自动撤销授权。' if remove else '不自动授予权限。DSH 需要将生成的片段导入实际 Profile。'))
+        detail+='\n运行方式：'+plan['mode']+'（Lite 为实验性，无需额外 MCP SDK）'
         dialog=Adw.MessageDialog(transient_for=self.get_root(),heading='卸载集成' if remove else '配置 '+plan['name'],body=detail)
         dialog.add_response('cancel','取消');dialog.add_response('apply','确认');dialog.set_close_response('cancel')
         def response(_dialog,choice):
             if choice!='apply':return
             try:
-                self.integrations.apply(host,remove=remove)
+                self.integrations.apply(host,remove=remove,mode=mode)
                 if not remove:
                     self.name.set_text(host)
                     self.replace.set_active(False)
@@ -136,6 +138,18 @@ class AgentCenter(Gtk.Box):
                 GLib.idle_add(done,message)
             threading.Thread(target=run,daemon=True).start()
         dialog.connect('response',response);dialog.present()
+    def _hook_preview(self,host,remove):
+        manager=HookInstall(self.integrations)
+        try:status=manager.status(host)
+        except (OSError,ValueError,PolicyError) as error:self.toast(str(error));return
+        dialog=Adw.MessageDialog(transient_for=self.get_root(),heading='卸载自动联动' if remove else '启用自动联动',body=status['path']+'\n仅管理本程序添加的事件。需要 display 与 hooks 授权；Codex 仍需在 /hooks 手动信任。')
+        dialog.add_response('cancel','取消');dialog.add_response('apply','确认');dialog.set_close_response('cancel')
+        def response(_dialog,choice):
+            if choice!='apply':return
+            try:
+                manager.apply(host,remove=remove);self.toast('配置已更新，请重新加载智能体');self.refresh()
+            except (OSError,ValueError,PolicyError) as error:self.toast(str(error))
+        dialog.connect('response',response);dialog.present()
     def _refresh_integrations(self):
         self._reset(self.integration_group,self.integration_rows)
         try:
@@ -154,10 +168,13 @@ class AgentCenter(Gtk.Box):
                 row=self._row(item['name'],item['blocked'])
             else:
                 status=('已管理' if item['managed'] else '未配置')+' · '+('已检测到' if item['detected'] else '未检测到')+' · '+('MCP 解释器存在' if item['runtimeReady'] else 'MCP 环境待安装')
+                if item['currentMode']:status+=' · '+item['currentMode']
                 if item['host']=='dsh':status+=' · MCP 需导入 Profile'
                 row=self._row(item['name'],status)
                 button=Gtk.Button(label='修复 / 升级' if item['managed'] else '一键配置',valign=Gtk.Align.CENTER)
                 button.connect('clicked',lambda *_,h=item['host']:self._integration_preview(h));row.add_suffix(button)
+                switch=Gtk.Button(label='切换标准' if item['currentMode']=='lite' else '使用 Lite',valign=Gtk.Align.CENTER)
+                switch.connect('clicked',lambda *_,h=item['host'],m='standard' if item['currentMode']=='lite' else 'lite':self._integration_preview(h,mode=m));row.add_suffix(switch)
                 if item['managed']:
                     probe=Gtk.Button(label='测试',valign=Gtk.Align.CENTER)
                     probe.set_sensitive(item['runtimeReady'])
@@ -165,6 +182,13 @@ class AgentCenter(Gtk.Box):
                     remove=Gtk.Button(label='卸载',valign=Gtk.Align.CENTER)
                     remove.connect('clicked',lambda *_,h=item['host']:self._integration_preview(h,True));row.add_suffix(remove)
             self.integration_group.add(row);self.integration_rows.append(row)
+            if item['host'] in ('codex','zcode') and not item.get('blocked'):
+                try:
+                    hs=HookInstall(self.integrations).status(item['host']);hr=self._row(item['name']+' 自动联动','已注册 · 需宿主确认' if hs['managed'] else '未注册')
+                    hb=Gtk.Button(label='卸载联动' if hs['managed'] else '安装联动',valign=Gtk.Align.CENTER)
+                    hb.connect('clicked',lambda *_,h=item['host'],remove=hs['managed']:self._hook_preview(h,remove));hr.add_suffix(hb)
+                    self.integration_group.add(hr);self.integration_rows.append(hr)
+                except (OSError,ValueError,PolicyError):pass
     def refresh(self):
         self._refresh_integrations()
         try:data=self.monitor.snapshot()
