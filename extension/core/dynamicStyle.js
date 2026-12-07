@@ -287,12 +287,14 @@ export class DynamicStyle {
 .ls-island-rich-card .ls-island-card-tag {
     font-size: ${Math.max(11,cardFontPx-5)}px;
     font-weight: 500;
+    max-width: 108px;
     padding: 2px 7px;
     background-color: transparent;
     color: ${fgMuted};
 }
 .ls-island-agent-header-icon { color: ${fgMuted}; }
 .ls-island-agent-header-close {
+    margin: 12px 16px 0 0;
     width: 26px;
     height: 26px;
     padding: 0;

@@ -746,12 +746,13 @@ export class IslandView {
             style_class:'ls-island-agent-header-icon',y_align:Clutter.ActorAlign.CENTER,visible:false});
         const agentCloseBtn=new St.Button({style_class:'ls-island-agent-header-close',
             child:new St.Icon({icon_name:'window-close-symbolic',icon_size:14}),
-            reactive:true,can_focus:true,visible:false,y_align:Clutter.ActorAlign.CENTER});
+            reactive:true,can_focus:true,visible:false,x_align:Clutter.ActorAlign.END,y_align:Clutter.ActorAlign.START});
         agentCloseBtn.set_accessible_name?.('关闭交互卡片');
+        const agentCloseSpace=new St.Widget({width:26,visible:false,reactive:false});
         topRow.add_child(agentHeaderIcon);
         topRow.add_child(titleLabel);
         topRow.add_child(tagLabel);
-        topRow.add_child(agentCloseBtn);
+        topRow.add_child(agentCloseSpace);
 
         const midRow = new St.BoxLayout({
             style_class: 'ls-island-card-mid',
@@ -855,6 +856,7 @@ export class IslandView {
             tagLabel,
             agentHeaderIcon,
             agentCloseBtn,
+            agentCloseSpace,
             midRow,
             subLabel,
             timeLabel,
@@ -919,6 +921,8 @@ export class IslandView {
         root.add_child(glassLayer);
         root.add_child(contentBox);
         root.add_child(lensLayer);
+        // Header dismiss is a sibling, not a button nested in bodyBtn.
+        root.add_child(agentCloseBtn);
 
         root.connect('notify::hover', () => {
             if (!rec.lensEffect)
@@ -1046,7 +1050,7 @@ export class IslandView {
         const source=act.sourceLabel||'';
         const shortSource=source.replace(/^Agent\s*·\s*/i,'');
         const knownNames={zcode:'ZCode',codex:'Codex',dsh:'DeepSeek'};
-        const tagText=rich?(knownNames[shortSource]||shortSource):act.groupCount>1
+        const tagText=rich?(Object.hasOwn(knownNames,shortSource)?knownNames[shortSource]:shortSource):act.groupCount>1
             ? `${act.sourceLabel||'通知'} (${act.groupCount})`
             : source;
         if (last.tag !== tagText) {
@@ -1063,6 +1067,7 @@ export class IslandView {
         rec.agentHeaderIcon.visible=rich;
         rec.agentHeaderIcon.icon_name=act.iconName||'dialog-question-symbolic';
         rec.agentCloseBtn.visible=rich&&Boolean(act.canDismiss);
+        rec.agentCloseSpace.visible=rec.agentCloseBtn.visible;
         const multiLine = rich || (isNotif && (Number(this._config?.islandCardHeight) || 104) >= 84);
         if (last.multiLine !== multiLine) {
             last.multiLine = multiLine;
