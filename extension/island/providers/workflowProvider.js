@@ -537,7 +537,10 @@ export class WorkflowProvider {
             if(!cachedStation)throw new Error('NMC district not uniquely matched');
             const summary=normalizeNmc(await request('https://www.nmc.cn/rest/weather?stationid='+encodeURIComponent(cachedStation.code),token),city);
             if(!summary)throw new Error('invalid NMC weather');
-            if(cachedStation.city && summary.stationCity!==cachedStation.city)throw new Error('NMC station mismatch');
+            const returned=summary.stationCity;
+            const stationId=summary.stationCode;
+            if((cachedStation.city && returned!==cachedStation.city) || (stationId && stationId!==cachedStation.code))
+                throw new Error('NMC station mismatch');
             // The site shows 3-hour forecast, but the public JSON hourly forecast schema
             // is not verified. Never interpret passedchart (observations) as future data.
             // Supplement only when a geocoded location matches the exact station and province.
@@ -548,6 +551,11 @@ export class WorkflowProvider {
                     if(loc?.country==='CN'&&norm(loc.city)===norm(summary.stationCity)&&nmcQuery(loc.admin||'')?.province===nmcQuery(summary.province)?.province) {
                         const extra=await meteo(city,token,loc);
                         summary.hourly=extra.hourly;summary.hourlySource='Open-Meteo';
+                        if(!summary.description && extra.description){
+                            summary.description=extra.description;
+                            summary.iconName=extra.iconName;
+                            summary.conditionSource='Open-Meteo 模式估计';
+                        }
                     }
                 }catch(error){ /* Keep NMC data even when supplementary forecast fails. */ }
             }

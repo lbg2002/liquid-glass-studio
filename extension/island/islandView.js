@@ -15,6 +15,7 @@ import {
     computePillGlowCss,
     formatMs,
     normalizeIdleStyle,
+    idleWeatherColor,
     whaleFrame,
     pushToastId,
     resolveIslandCardStyle,
@@ -2459,8 +2460,10 @@ export class IslandView {
         };
         edge(this._solarLeft,config.islandWeatherLeft||'sunrise',palette[2]);
         edge(this._solarRight,config.islandWeatherRight||'sunset',palette[3]);
-        if(solar&&phase==='night'&&activity.weather)
-            activity.iconName=weatherIcon(activity.weather.description,true);
+        if(solar&&activity.weather?.description&&phase!=='neutral'){
+            activity.iconName=weatherIcon(activity.weather.description,phase==='night');
+            activity.iconColor=idleWeatherColor(activity.iconName);
+        }
         const fullWidthIdle = idle && ['whale','wave','signature'].includes(activity.idleStyle);
         this._smCoverWrap.visible = !fullWidthIdle;
         this._statusDot.visible = !idle;

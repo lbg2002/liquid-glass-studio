@@ -24,3 +24,6 @@ Original colored SVG whale (no external asset or trademark copy), 10 Hz position
 NMC JSON schema based on public website interface descriptions; live access from development environment blocked. Tests use synthetic fixtures. Check real NMC Shanghai Minhang endpoint, ambiguous districts, location and source, hourly supplement, missing solar fields, weather hover, new notification while hovering, glass, compact width and GPU on GNOME 50. No stable release until verified.
 
 Native weather tool glass uses the existing LiquidBackdropGlassEffect only while the weather tool is visible, with the original CSS fallback when unsupported or power-limited. Custom symbolic sunrise/sunset assets; no continuously animated weather color. Test actual desktop geometry/contrast and shader lifecycle before release.
+
+## 2.2 RC2
+User live screenshot confirmed NMC current temperatures and solar data, but condition text was '-'. Map NMC img codes when info absent, use neutral icon when both missing, and never trigger warning for placeholders. Both settings interfaces support on-demand province/station list, explicit station codes and async timeouts; real district picker and condition data still need desktop testing. Reference: https://git.nite07.com/nite/skills/src/branch/main/china-weather-query/references/nmc-api.md

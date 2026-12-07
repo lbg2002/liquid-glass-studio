@@ -4,7 +4,17 @@ export function weatherNumber(x) {
     const n = Number(x);
     return Number.isFinite(n) && Math.abs(n) < 9999 ? n : null;
 }
-const str = x => typeof x === 'string' && x.trim() && x.trim() !== '9999' ? x.trim() : '';
+const str = x => typeof x === 'string' && x.trim() && !/^(?:[-—–]+|9999(?:\.0+)?|null|undefined|N\/A|暂无|未知)$/i.test(x.trim()) ? x.trim() : '';
+const nmcConditions = {0:'晴',1:'多云',2:'阴',3:'阵雨',4:'雷阵雨',5:'雷阵雨伴冰雹',6:'雨夹雪',7:'小雨',8:'中雨',9:'大雨',10:'暴雨',11:'大暴雨',12:'特大暴雨',13:'阵雪',14:'小雪',15:'中雪',16:'大雪',17:'暴雪',18:'雾',19:'冻雨',20:'沙尘暴',21:'小到中雨',22:'中到大雨',23:'大到暴雨',24:'暴雨到大暴雨',25:'大暴雨到特大暴雨',26:'小到中雪',27:'中到大雪',28:'大到暴雪',29:'浮尘',30:'扬沙',31:'强沙尘暴',53:'霾'};
+export function nmcCondition(weather) {
+    const info = str(weather?.info);
+    if (info) return info;
+    const code = weatherNumber(weather?.img);
+    return code===null ? '' : nmcConditions[code] || '';
+}
+export function weatherDisplayCondition(w) {
+    return str(w?.description) || '实况未报';
+}
 export function clockText(x) {
     const m = String(x || '').match(/(?:^|[ T])(\d{2}):(\d{2})(?::\d{2})?(?:$|[Z+])/);
     return m && +m[1] < 24 && +m[2] < 60 ? m[1]+':'+m[2] : '';
@@ -32,11 +42,11 @@ export function weatherIcon(desc, night=false) {
     if (/雷|thunder/i.test(desc)) return 'weather-storm-symbolic';
     if (/雪|snow|sleet/i.test(desc)) return 'weather-snow-symbolic';
     if (/雨|rain|shower|drizzle/i.test(desc)) return 'weather-showers-symbolic';
-    if (/雾|霾|fog|haze/i.test(desc)) return 'weather-fog-symbolic';
+    if (/雾|霾|尘|沙|fog|haze|dust/i.test(desc)) return 'weather-fog-symbolic';
     if (/阴|overcast/i.test(desc)) return 'weather-overcast-symbolic';
     if (/云|cloud/i.test(desc)) return night?'weather-few-clouds-night-symbolic':'weather-few-clouds-symbolic';
     if (/晴|clear|sunny/i.test(desc)) return night?'weather-clear-night-symbolic':'weather-clear-symbolic';
-    return 'weather-severe-alert-symbolic';
+    return 'weather-few-clouds-symbolic';
 }
 export function wmoDescription(c) {
     if(c===0)return '晴';
@@ -50,7 +60,7 @@ export function wmoDescription(c) {
 export function windDirection(deg) {
     return Number.isFinite(deg)&&deg>=0&&deg<=360?['北','东北','东','东南','南','西南','西','西北'][Math.round(deg/45)%8]+'风':'';
 }
-const provinces = [['北京','ABJ'],['天津','ATJ'],['上海','ASH'],['重庆','ACQ'],['河北','AHE'],['山西','ASX'],['内蒙古','ANM'],['辽宁','ALN'],['吉林','AJL'],['黑龙江','AHL'],['江苏','AJS'],['浙江','AZJ'],['安徽','AAH'],['福建','AFJ'],['江西','AJX'],['山东','ASD'],['河南','AHA'],['湖北','AHB'],['湖南','AHN'],['广东','AGD'],['广西','AGX'],['海南','AHI'],['四川','ASC'],['贵州','AGZ'],['云南','AYN'],['西藏','AXZ'],['陕西','ASN'],['甘肃','AGS'],['青海','AQH'],['宁夏','ANX'],['新疆','AXJ'],['香港','AXG'],['澳门','AAM'],['台湾','ATW']];
+export const provinces = [['北京','ABJ'],['天津','ATJ'],['上海','ASH'],['重庆','ACQ'],['河北','AHE'],['山西','ASX'],['内蒙古','ANM'],['辽宁','ALN'],['吉林','AJL'],['黑龙江','AHL'],['江苏','AJS'],['浙江','AZJ'],['安徽','AAH'],['福建','AFJ'],['江西','AJX'],['山东','ASD'],['河南','AHA'],['湖北','AHB'],['湖南','AHN'],['广东','AGD'],['广西','AGX'],['海南','AHI'],['四川','ASC'],['贵州','AGZ'],['云南','AYN'],['西藏','AXZ'],['陕西','ASN'],['甘肃','AGS'],['青海','AQH'],['宁夏','ANX'],['新疆','AXJ'],['香港','AXG'],['澳门','AAM'],['台湾','ATW']];
 const clean = x => String(x||'').trim().replace(/(?:特别行政区|自治区|省|市|区|县)$/,'');
 export function nmcQuery(city, admin='') {
     const s=String(city||'').trim();
@@ -78,11 +88,14 @@ export function normalizeNmc(raw, queryCity, now=Date.now()) {
     if(temperatureC===null||!r?.station||!str(r.station.city))return null;
     const sunrise=clockText(r.sunriseSunset?.sunrise),sunset=clockText(r.sunriseSunset?.sunset);
     const solarDate=String(r.sunriseSunset?.sunrise||'').match(/^\d{4}-\d{2}-\d{2}/)?.[0]||'';
-    const summary={city:[str(r.station.province),str(r.station.city)].filter(Boolean).join(' · '),
-        stationCity:str(r.station.city),province:str(r.station.province),queryCity,source:'中央气象台',temperatureC,
-        feelsLikeC:weatherNumber(cur.feelst),humidity:weatherNumber(cur.humidity),description:str(cur.info),
+    const condition=nmcCondition(cur);
+    const province=str(r.station.province),stationCity=str(r.station.city);
+    const city=clean(province)===clean(stationCity)?province:[province,stationCity].filter(Boolean).join(' · ');
+    const summary={city,
+        stationCity,province,stationCode:str(r.station.code),queryCity,source:'中央气象台',temperatureC,
+        feelsLikeC:weatherNumber(cur.feelst),humidity:weatherNumber(cur.humidity),description:condition,conditionSource:condition?'中央气象台实况':'',
         windDirection:str(r.wind?.direct),windPower:str(r.wind?.power),windSpeed:weatherNumber(r.wind?.speed),
-        precipitation:(weatherNumber(cur.rain)||0)>0||/雨|雪/.test(str(cur.info)),alert:Boolean(str(r.warn?.alert)),
+        precipitation:(weatherNumber(cur.rain)||0)>0||/雨|雪/.test(condition),alert:Boolean(str(r.warn?.alert)),
         alertText:str(r.warn?.alert),aqi:weatherNumber(d.air?.aqi),airQuality:str(d.air?.text),
         sunrise,sunset,solarDate,utcOffsetSeconds:28800,observedAt:str(r.publish_time),updatedAtMs:now,
         daily:[],hourly:[],dailySource:'中央气象台'};
@@ -90,7 +103,7 @@ export function normalizeNmc(raw, queryCity, now=Date.now()) {
     const today=new Date(now+28800000).toISOString().slice(0,10);
     summary.daily=(Array.isArray(d.predict?.detail)?d.predict.detail:[]).filter(x=>/^\d{4}-\d{2}-\d{2}$/.test(x.date||'')&&x.date>=today).slice(0,7).map(x=>({
         date:x.date,high:weatherNumber(x.day?.weather?.temperature),low:weatherNumber(x.night?.weather?.temperature),
-        description:str(x.day?.weather?.info),nightDescription:str(x.night?.weather?.info),wind:str(x.day?.wind?.direct),
+        description:nmcCondition(x.day?.weather),nightDescription:nmcCondition(x.night?.weather),wind:str(x.day?.wind?.direct),
         windPower:str(x.day?.wind?.power),precipitation:weatherNumber(x.precipitation)}));
     summary.minTempC=summary.daily[0]?.low??null;summary.maxTempC=summary.daily[0]?.high??null;
     return summary;

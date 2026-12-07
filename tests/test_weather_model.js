@@ -1,4 +1,4 @@
-import {normalizeNmc,normalizeMeteo,solarPhase,nmcQuery,selectNmcStation,weatherNumber,forecastMode,weatherEdge} from '../extension/island/weatherModel.js';
+import {normalizeNmc,normalizeMeteo,solarPhase,nmcQuery,selectNmcStation,weatherNumber,forecastMode,weatherEdge,nmcCondition,weatherIcon,weatherDisplayCondition} from '../extension/island/weatherModel.js';
 function assert(x,msg){if(!x)throw Error(msg);}
 const now=Date.parse('2026-12-07T00:00:00Z');
 const q=nmcQuery('上海 闵行区');
@@ -17,3 +17,14 @@ assert(forecastMode('auto',s)==='weekly'&&weatherEdge('sunrise',s)==='06:42','fa
 const o=normalizeMeteo({utc_offset_seconds:32400,current:{temperature_2m:10,time:'2026-12-07T10:00',weather_code:0},daily:{time:['2026-12-07'],sunrise:['2026-12-07T06:30'],sunset:['2026-12-07T16:30']},hourly:{time:['2026-12-07T09:00','2026-12-07T10:00'],temperature_2m:[9,10]}},{city:'Tokyo'},'Tokyo',now);
 assert(o.hourly.length===1&&o.utcOffsetSeconds===32400&&o.sunrise==='06:30','hourly future only');
 print('WEATHER_MODEL_OK');
+
+assert(nmcCondition({info:'-',img:'0'})==='晴','missing text uses code zero');
+assert(nmcCondition({info:'9999',img:'2'})==='阴','sentinel uses code');
+assert(nmcCondition({info:'小雨',img:0})==='小雨','valid text has priority');
+assert(nmcCondition({info:'-',img:'9999'})==='','no fabricated condition');
+assert(weatherIcon('')!=='weather-severe-alert-symbolic','missing is not alert');
+assert(weatherDisplayCondition({description:'-'})==='实况未报','missing label');
+const missing=JSON.parse(JSON.stringify(raw));
+missing.data.real.weather.info='-';missing.data.real.weather.img='1';missing.data.real.warn={alert:'-'};
+assert(normalizeNmc(missing,'上海 闵行',now).description==='多云'&&!normalizeNmc(missing,'上海 闵行',now).alert,'code and false warning');
+assert(nmcQuery('nmc:Ab123').code==='Ab123','explicit station');

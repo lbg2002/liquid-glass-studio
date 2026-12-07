@@ -561,8 +561,8 @@ export function idlePillActivity(config = {}, weather = null) {
     const activity = {kind: 'idle', id: 'idle:pill', idleStyle: style, iconName: 'weather-clear-symbolic', title: 'Liquid Shell'};
     if (style === 'weather') {
         const valid = weather && Number.isFinite(weather.temperatureC);
-        activity.title = valid ? [`${Math.round(weather.temperatureC)}°C`, config.islandWeatherCompact ? '' : weather.description || '', config.islandWeatherShowCity ? weather.city || '' : ''].filter(Boolean).join('  ') : '天气待更新';
-        activity.iconName = weather?.iconName || 'weather-few-clouds-symbolic';
+        activity.title = valid ? [`${Math.round(weather.temperatureC)}°C`, config.islandWeatherCompact ? '' : (weather.description && !/^[-—–]+$/.test(weather.description) ? weather.description : ''), config.islandWeatherShowCity ? weather.city || '' : ''].filter(Boolean).join('  ') : '天气待更新';
+        activity.iconName = weather?.iconName === 'weather-severe-alert-symbolic' ? 'weather-few-clouds-symbolic' : weather?.iconName || 'weather-few-clouds-symbolic';
         activity.iconColor = idleWeatherColor(activity.iconName);
         activity.weather = weather;
     } else if (style === 'whale') {

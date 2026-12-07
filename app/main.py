@@ -13,6 +13,7 @@ if str(APP_DIR) not in sys.path:
 
 from preview_widget import LiquidGlassPreviewWidget
 from settings_bridge import SettingsBridge, format_rgba, parse_rgba
+from nmc_locations import add_nmc_location_rows
 
 APP_CSS = """
 .lgs-preview-dock {
@@ -812,6 +813,13 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         )
         self._weather_city_combo.connect('notify::selected', self._on_weather_city_combo_changed)
         g_wf.add(self._weather_city_combo)
+        def apply_nmc_station(value, city):
+            if self.bridge.settings.get_string('island-weather-source') not in ('auto', 'nmc'):
+                self.bridge.set_value('island-weather-source', 'auto', mark_custom=False)
+            self.bridge.set_value('island-weather-city', value, mark_custom=False)
+            self._weather_city_entry.set_text(value)
+            self._show_toast('已选择气象站点：'+city)
+        add_nmc_location_rows(g_wf, self.bridge.settings, apply_nmc_station)
 
         weather_custom_row = Adw.ActionRow(
             title='自定义全球城市 / 坐标',

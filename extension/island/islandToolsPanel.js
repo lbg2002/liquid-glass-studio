@@ -7,7 +7,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {formatMs, idleWeatherColor} from './islandLogic.js';
-import {forecastMode,weatherIcon,solarPhase,solarPalette} from './weatherModel.js';
+import {forecastMode,weatherIcon,solarPhase,solarPalette,weatherDisplayCondition} from './weatherModel.js';
 
 const TOOL_SPECS = [
     {id: 'pomodoro', icon: 'alarm-symbolic', tip: '番茄专注', check: c => c.islandEnableQuickTools !== false},
@@ -487,10 +487,12 @@ export class IslandToolsPanel {
         const fmt=(n,unit='')=>Number.isFinite(n)?n+unit:'—';
         const icon=(name,size)=>new St.Icon({icon_name:name,icon_size:size,style:'color: '+idleWeatherColor(name)+';'});
         const row=new St.BoxLayout({style_class:'ls-island-weather-hero',y_align:Clutter.ActorAlign.CENTER});
-        row.add_child(icon(w.iconName||'weather-severe-alert-symbolic',32));
-        row.add_child(label(fmt(w.temperatureC,'°C')+'  '+(w.description||''),'ls-island-weather-temp'));
+        row.add_child(icon(w.iconName==='weather-severe-alert-symbolic'?'weather-few-clouds-symbolic':w.iconName||'weather-few-clouds-symbolic',32));
+        row.add_child(label(fmt(w.temperatureC,'°C')+'  '+weatherDisplayCondition(w),'ls-island-weather-temp'));
         row.add_child(label('体感 '+fmt(w.feelsLikeC,'°')+'   湿度 '+fmt(w.humidity,'%')));
         this._panel.add_child(row);
+        if(w.conditionSource&&w.conditionSource!=='中央气象台实况')
+            this._panel.add_child(label('天气状况：'+w.conditionSource));
         const tabs=new St.BoxLayout({style_class:'ls-island-tool-row'});
         const mode=forecastMode(this._weatherMode||this._config.islandWeatherCardMode||'auto',w);
         for(const [id,name] of [['current','实况'],['hourly','未来24小时'],['weekly','未来7天']]) {

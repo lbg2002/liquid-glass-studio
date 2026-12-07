@@ -2,6 +2,7 @@ import Adw from 'gi://Adw';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
+import {addNmcLocationRows} from './island/nmcLocationPrefs.js';
 import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
 function resolveManagerExecutable() {
@@ -164,6 +165,7 @@ export default class LiquidShellPreferences extends ExtensionPreferences {
             cityBox.append(cityBtn);
             cityRow.add_suffix(cityBox);
             quickGroup.add(cityRow);
+            addNmcLocationRows(quickGroup,settings,cityEntry);
         }
 
         const islandOptions = [["island-idle-style","无活动待机样式",[["whale","鲸游"],["weather","彩色天气"],["signature","个性签名"],["wave","呼吸律动"],["minimal","极简"],["hidden","隐藏（原行为）"]]],["island-expand-trigger","通知展开方式",[["hover","鼠标悬浮"],["click","鼠标点击"]]],["island-animation-style","过渡动画",[["spring","弹性展开"],["smooth","平滑伸缩"],["fade","柔和渐变"],["none","无动画"]]],["island-weather-source","天气数据源",[["auto","自动选择"],["nmc","中央气象台"],["open-meteo","Open-Meteo"],["wttr","wttr.in"]]]];
