@@ -43,11 +43,16 @@ async def main():
                     assert 'handle' in b
                     r=data(await session.call_tool('result',{'handle':b['handle'],'wait_seconds':3}))
                     assert r['status']=='timed_out',r
+                    await asyncio.sleep(.6)
+                    ongoing=data(await session.call_tool('activity_create',{'title':'cleanup on exit','ttl':120}))
+                    assert 'handle' in ongoing
                     subprocess.run(admin+['revoke','qa'],env=env,check=True,capture_output=True)
                     assert (await session.call_tool('notify',{'title':'Revoked'})).isError
                     monitor=json.loads(subprocess.check_output(admin+['status'],env=env))
                     assert not monitor['sessions'][0]['authorized']
                     assert any(e['operation']=='notify' and e['outcome']=='denied' for e in monitor['events'])
+            remaining=json.loads(subprocess.check_output(['/usr/bin/python3',str(ROOT/'bin'/'liquid-ctl'),'activity','list'],env=env))
+            assert not any(x.get('title')=='cleanup on exit' for x in remaining['activities']),remaining
             print('AGENT_MCP_STDIO_OK')
         finally:
             fixture.terminate();fixture.wait(timeout=5)

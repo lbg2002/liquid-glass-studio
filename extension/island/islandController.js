@@ -10,6 +10,7 @@ import {
     mergeActivities,
     normalizeAppRuleKey,
     selectPrimaryActivity,
+    agentPillPresentation,
     idlePillActivity, shouldRelocateClock,
 } from './islandLogic.js';
 import {IslandView} from './islandView.js';
@@ -430,6 +431,7 @@ export class IslandController {
             config: this._config,
             effectiveMode: this._effectiveMode,
             activity: current,
+            pillPresentation: agentPillPresentation(current, list, this._preferredId),
             idleActivity: idle,
             activities: list,
             unreadNotifCount: this._notifications.getUnreadCount(),

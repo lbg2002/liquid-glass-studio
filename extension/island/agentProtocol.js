@@ -103,7 +103,9 @@ export class AgentActivityRegistry {
             p={...p,kind:'status',progress:1,ttlMs:payload?.ttlMs??12000,silent:payload?.silent??false};
         }else if(op==='update')p={...p,silent:true};
         const generation=rec?.generation??++this.serial;
-        const rendered={...p,sourceLabel:'Agent · '+(p.sourceLabel||id.split(':')[0]),priority:50,
+        const rendered={...p,sourceLabel:'Agent · '+(p.sourceLabel||id.split(':')[0]),priority:p.interaction?80:50,
+            agentProfile:id.split(':')[0],
+            agentQuietRenewal:op==='update',
             actions:actionSpec(p),replyPlaceholder:p.interaction?.type==='input'?p.interaction.placeholder:'',
             agentGeneration:generation};
         if(p.interaction?.type==='approve')rendered.title='操作确认 · '+p.title;

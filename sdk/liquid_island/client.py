@@ -87,8 +87,9 @@ class AgentSession:
         self.transport=transport or default_transport()
         self.monitor=AgentMonitor(self.store)
         self.clock=clock;self.generation=self.store.authorize(profile)['generation']
-        self.handles={};self._last_mutation=-math.inf;self._lock=threading.RLock()
+        self.handles={};self._last_mutation=-math.inf;self._lock=threading.RLock();self._closed=False
     def _check(self,scope=None):
+        if self._closed:raise IslandError('Session closed')
         return self.store.authorize(self.profile,self.generation,scope)
     def _mutation(self,scope):
         self._check(scope)
@@ -173,19 +174,19 @@ class AgentSession:
                 '--body='+bounded_text(body,500,False),'--ttl',str(ttl),'--json'])
             return self._track(r,'display',ttl,'notify')
     @audited
-    def activity(self,title,progress=0,ttl=120):
+    def activity(self,title,progress=None,ttl=120):
         with self._lock:
             self._mutation('display');ttl=seconds(ttl);id=self._new()
             r=self.transport.call(['activity','create',id,'--source',self.profile,'--title='+bounded_text(title,160),
-                '--kind','progress','--progress',str(fraction(progress)),'--ttl',str(ttl),'--json'])
+                '--kind','progress',*(['--progress',str(fraction(progress))] if progress is not None else []),'--ttl',str(ttl),'--json'])
             return self._track(r,'display',ttl,'activity')
     @audited
-    def update(self,handle,progress,subtitle='',ttl=120):
+    def update(self,handle,progress=None,subtitle='',ttl=120):
         with self._lock:
             row=self._owned(handle)
             if row['kind']!='activity':raise IslandError('Only progress activities can be updated')
             self._mutation('display');ttl=seconds(ttl)
-            self.transport.call(['activity','update',row['id'],'--progress',str(fraction(progress)),
+            self.transport.call(['activity','update',row['id'],*(['--progress',str(fraction(progress))] if progress is not None else []),
                 '--subtitle='+bounded_text(subtitle,240,False),'--ttl',str(ttl),'--json'],row['token'])
             row['activeUntil']=self.clock()+ttl
             row['until']=row['activeUntil']+120
@@ -197,6 +198,7 @@ class AgentSession:
             if row['kind']!='activity':raise IslandError('Only progress activities can be finished')
             self._mutation('display')
             self.transport.call(['activity','finish',row['id'],'--title='+bounded_text(title,160),'--ttl','12','--json'],row['token'])
+            row['kind']='finished'
             row['activeUntil']=self.clock()+12
             row['until']=row['activeUntil']+120
             return {'ok':True,'handle':handle}
@@ -254,3 +256,19 @@ class AgentSession:
             self.transport.call(['activity','clear',row['id'],'--json'],row['token'])
             self.handles.pop(handle,None)
             return {'ok':True}
+
+    def close(self):
+        """Owner lifecycle cleanup: only own unfinished tasks and questions.
+        No new operations after close, including if a grant was revoked."""
+        with self._lock:
+            if self._closed:return
+            self._closed=True
+            now=self.clock()
+            rows=[dict(r) for r in self.handles.values() if r['activeUntil']>now and r['kind'] in ('activity','ask','card')]
+            self.handles.clear()
+        for row in rows:
+            try:self.transport.call(['activity','clear',row['id'],'--json'],row['token'],timeout=4)
+            except IslandError:pass # TTL remains the crash/failure fallback.
+
+    def __enter__(self):return self
+    def __exit__(self,*_args):self.close()

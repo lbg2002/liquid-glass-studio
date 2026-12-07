@@ -92,6 +92,23 @@ class TestSDK(unittest.TestCase):
         self.assertEqual(len(monitor.events()),2)
         with patch('liquid_island.monitor.time.time',return_value=106):monitor.record('qa','update','ok',coalesce_seconds=5)
         self.assertEqual(len(monitor.events()),3)
+    def test_unknown_progress_and_close(self):
+        s=self.session('display','interact')
+        h=s.activity('Working')['handle']
+        self.assertNotIn('--progress',self.t.calls[-1][0])
+        self.tick+=1;s.update(h,subtitle='Stage two')
+        self.assertNotIn('--progress',self.t.calls[-1][0])
+        self.tick+=1;s.ask('Question')
+        self.tick+=1;s.notify('Notice')
+        self.tick+=1;done=s.activity('Done')['handle']
+        self.tick+=1;s.finish(done,'Finished')
+        self.store.revoke('test')
+        s.close()
+        clears=[c for c in self.t.calls if c[0][:2]==['activity','clear']]
+        self.assertEqual(len(clears),2)
+        self.assertTrue(all(c[1]=='a'*64 for c in clears))
+        s.close()
+        with self.assertRaises(IslandError):s.notify('closed')
     def test_private_files(self):
         self.session('display')
         path=self.store.root/'test.json'

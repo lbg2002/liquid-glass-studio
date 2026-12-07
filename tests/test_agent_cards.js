@@ -43,3 +43,9 @@ for(const payload of [{components:[{type:'html',value:'<script>'}]},{components:
 assert(reg.nextResultExpiry()!==null,'one-shot cleanup scheduling');
 now+=121000;assert(reg.nextResultExpiry()===null&&!result('choice').ok,'bounded retention and physical prune');
 print('AGENT_CARDS_OK');
+
+const checklist=validateAgentPayload({title:'Plan',components:[{type:'checklist',items:[{label:'Tests',done:true},{label:'Build',done:false}]}]});
+assert(checklist.components[0].items.length===2,'checklist validation');
+let badChecklist=false;try{validateAgentPayload({title:'Bad',components:[{type:'checklist',items:[{label:'X',done:'yes'}]}]});}catch{badChecklist=true;}
+assert(badChecklist,'reject nonboolean checklist');
+print('AGENT_CHECKLIST_OK');

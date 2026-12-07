@@ -305,6 +305,7 @@ export class DbusActivityProvider {
             windowHint: typeof payload.windowHint === 'string' ? payload.windowHint.trim() : '',
             actions: this._sanitizeActions(payload.actions),
             agentGeneration: appId.startsWith('agent:') ? payload.agentGeneration : undefined,
+            agentProfile: appId.startsWith('agent:') ? payload.agentProfile : undefined,
             agentComponents: appId.startsWith('agent:') ? payload.components : undefined,
             agentInteraction: appId.startsWith('agent:') ? payload.interaction?.type : undefined,
             updatedAtMs: typeof payload.updatedAtMs === 'number' && payload.updatedAtMs > 0
@@ -313,6 +314,10 @@ export class DbusActivityProvider {
             priority: Number.isFinite(payload.priority) ? Number(payload.priority) : undefined,
         };
         const prev = this._activities.get(appId) || null;
+        const renewal = Boolean(rec.agentGeneration && prev?.agentGeneration === rec.agentGeneration && payload.agentQuietRenewal);
+        // Silent renewals keep their original sort time instead of stealing focus.
+        if (renewal) rec.updatedAtMs = prev.updatedAtMs;
+        const unchanged = renewal && JSON.stringify(prev) === JSON.stringify(rec);
         this._activities.set(appId, rec);
 
         if (hasTtl) {
@@ -324,7 +329,7 @@ export class DbusActivityProvider {
             this._ttlTimers.set(appId, tid);
         }
 
-        this._emit();
+        if (!unchanged) this._emit();
         if (rec.kind === 'alert' && (rec.title || rec.body) &&
             !(appId.startsWith('agent:') && payload.silent === true))
             this._emitAlertSignal(rec.sourceLabel || rec.appId, rec.title, rec.body);

@@ -20,12 +20,12 @@ def build_server(session):
         """Display a direct local island notification, not a system notification."""
         return session.notify(title,body,ttl)
     @mcp.tool()
-    def activity_create(title: str, progress: float=0, ttl: int=120) -> dict:
-        """Display a progress activity; returns an opaque session handle."""
+    def activity_create(title: str, progress: float|None=None, ttl: int=120) -> dict:
+        """Display a task; omit progress if unknown. Returns an opaque session handle."""
         return session.activity(title,progress,ttl)
     @mcp.tool()
-    def activity_update(handle: str, progress: float, subtitle: str='', ttl: int=120) -> dict:
-        """Update your own progress activity, without a new banner."""
+    def activity_update(handle: str, progress: float|None=None, subtitle: str='', ttl: int=120) -> dict:
+        """Update your own task, without a new banner. Omit progress to keep the previous value."""
         return session.update(handle,progress,subtitle,ttl)
     @mcp.tool()
     def activity_finish(handle: str, title: str) -> dict:
@@ -33,7 +33,7 @@ def build_server(session):
         return session.finish(handle,title)
     @mcp.tool()
     def card_show(title: str, components: list[dict], body: str='', color: str='#8EDBFF', ttl: int=120) -> dict:
-        """Show bounded text, metric, list, progress and optional button components. Buttons require interact scope."""
+        """Show bounded text, metric, list, checklist, progress and optional button components. Buttons require interact scope."""
         return session.card(title,components,body,color,ttl)
     @mcp.tool()
     def ask(title: str, mode: str='confirm', body: str='', options: list[dict]|None=None, placeholder: str='', ttl: int=120) -> dict:
@@ -64,4 +64,5 @@ def build_server(session):
 def serve(profile):
     session=AgentSession(profile)
     with session.monitor.session(profile,session.generation):
-        build_server(session).run(transport='stdio')
+        try:build_server(session).run(transport='stdio')
+        finally:session.close()

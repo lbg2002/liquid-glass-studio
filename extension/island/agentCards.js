@@ -10,6 +10,7 @@ export function validateComponents(input){
         if(t==='text'&&keys(item,['type','value'])&&plain(item.value,120)){rows+=2;return {...item};}
         if(t==='metric'&&keys(item,['type','label','value'])&&plain(item.label,40)&&plain(item.value,40)){rows++;return {...item};}
         if(t==='list'&&keys(item,['type','items'])&&Array.isArray(item.items)&&item.items.length>=1&&item.items.length<=3&&item.items.every(x=>plain(x,72))){rows+=item.items.length;return {...item,items:[...item.items]};}
+        if(t==='checklist'&&keys(item,['type','items'])&&Array.isArray(item.items)&&item.items.length>=1&&item.items.length<=3&&item.items.every(x=>keys(x,['label','done'])&&plain(x.label,72)&&typeof x.done==='boolean')){rows+=item.items.length;return {...item,items:item.items.map(x=>({...x}))};}
         if(t==='progress'&&keys(item,['type','label','value'])&&(item.label===undefined||plain(item.label,40))&&Number.isFinite(item.value)&&item.value>=0&&item.value<=1){rows+=2;return {...item};}
         if(t==='button'&&keys(item,['type','id','label'])&&typeof item.id==='string'&&buttonId.test(item.id)&&plain(item.label,32)&&!ids.has(item.id)){ids.add(item.id);buttons++;return {...item};}
         throw Error('Invalid or unsupported '+String(t)+' component');

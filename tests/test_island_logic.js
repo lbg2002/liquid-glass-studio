@@ -20,6 +20,7 @@ import {
     whaleFrame,
     idleSignatureColor,
     selectPrimaryActivity,
+    agentPillPresentation,
     selectToastActivities,
     shouldRelocateClock,
     shouldToastDbusActivity,
@@ -337,3 +338,14 @@ const a = whaleFrame(0,280,25), b = whaleFrame(23000,280,25), c = whaleFrame(460
 assert(a.x+36<0 && b.x>280 && Math.abs(a.x-c.x)<0.001,'whale turns fully outside both sides');
 assert(whaleFrame(5750,280,25).y+22>25 && whaleFrame(17250,280,25).y<0,'vertical clipping');
 assert(Math.abs(whaleFrame(22999,280,25).x-whaleFrame(23001,280,25).x)<0.01,'continuous turning point');
+
+const wa={id:'dbus:agent:codex:a',appId:'agent:codex:a',agentProfile:'codex',agentGeneration:1,kind:'progress',title:'Build',progress:.4};
+const wb={...wa,id:'dbus:agent:zcode:b',appId:'agent:zcode:b',agentProfile:'zcode',agentGeneration:2,title:'Test',progress:.8};
+const grouped=agentPillPresentation(wa,[wa,wb]);
+assert(grouped.title.includes('2 个智能体')&&grouped.progress===undefined,'aggregate without invented progress');
+assert(grouped.id===wa.id&&wa.title==='Build','presentation preserves identity and source');
+assert(agentPillPresentation(wa,[wa,wb],wa.id)===wa,'manual selection respected');
+assert(agentPillPresentation(wa,[wa,{...wb,kind:'status'}])===wa,'completed item excluded');
+assert(agentPillPresentation(wa,[wa,{...wb,agentInteraction:'confirm'}])===wa,'question excluded');
+assert(agentPillPresentation(merged[0],[wa,wb,merged[0]])===merged[0],'media primary not replaced');
+print('AGENT_PILL_GROUP_OK');

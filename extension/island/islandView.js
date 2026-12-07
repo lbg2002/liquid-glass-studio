@@ -1105,6 +1105,8 @@ export class IslandView {
                     rec.agentRows.add_child(row);rows++;
                 }else if(item.type==='list'){
                     for(const text of item.items){rec.agentRows.add_child(label('• '+text));rows++;}
+                }else if(item.type==='checklist'){
+                    for(const entry of item.items){rec.agentRows.add_child(label((entry.done?'✓ ':'○ ')+entry.label));rows++;}
                 }else if(item.type==='progress'){
                     const row=new St.BoxLayout({style_class:'ls-island-agent-metric'});
                     row.add_child(label(item.label||'进度'));
@@ -2609,7 +2611,7 @@ export class IslandView {
         this._syncPrivacyDot();
     }
 
-    render({config, effectiveMode, activity, idleActivity = null, activities, unreadNotifCount, isClockRelocated}) {
+    render({config, effectiveMode, activity, pillPresentation = null, idleActivity = null, activities, unreadNotifCount, isClockRelocated}) {
         this._config = config || {};
         this._effectiveMode = effectiveMode || 'touch-only';
         this._activity = activity || null;
@@ -2637,7 +2639,7 @@ export class IslandView {
                 this._finishScrub(false);
         }
 
-        const pillActivity = this._activity || idleActivity;
+        const pillActivity = pillPresentation || this._activity || idleActivity;
         if (this._activity && this._idleAnimationKey)
             this._stopIdleAnimation();
         if(this._autoWeather && (this._activity || this._config.islandIdleStyle!=='weather'))

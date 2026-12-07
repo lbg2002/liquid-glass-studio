@@ -489,6 +489,7 @@ export function mergeActivities(mprisActivities = [], dbusActivities = [], notif
                 progress: dbusItem.progress,
                 actions: Array.isArray(dbusItem.actions) ? dbusItem.actions : [],
                 agentGeneration: dbusItem.agentGeneration,
+                agentProfile: dbusItem.agentProfile,
                 agentComponents: dbusItem.agentComponents,
                 agentInteraction: dbusItem.agentInteraction,
                 updatedAtMs: Math.max(0, Number(dbusItem.updatedAtMs) || 0),
@@ -583,6 +584,22 @@ export function idlePillActivity(config = {}, weather = null) {
         activity.iconName = 'emblem-ok-symbolic';
     }
     return activity;
+}
+
+// Presentation only: preserve real activity IDs, actions and selection.
+export function agentPillPresentation(current, activities = [], preferredId = null) {
+    if (!current?.agentGeneration || current.kind !== 'progress' || current.agentInteraction || preferredId)
+        return current;
+    const working = activities.filter(x => x.agentGeneration && x.kind === 'progress' &&
+        !x.agentInteraction && !x.actions?.length);
+    if (working.length < 2 || !working.some(x => x.id === current.id))
+        return current;
+    const profiles = new Set(working.map(x => x.agentProfile || x.appId || x.id));
+    return {...current,
+        title: profiles.size > 1 ? profiles.size + ' 个智能体工作中 · ' + working.length + ' 项任务' : working.length + ' 项任务进行中',
+        lyric: '', iconName: 'system-run-symbolic', gicon: null, accentHex: '#8EDBFF',
+        coverUri: '', coverPath: '', progress: undefined,
+    };
 }
 
 export function selectPrimaryActivity(activities = [], preferredId = null) {
