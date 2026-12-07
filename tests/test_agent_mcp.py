@@ -16,7 +16,7 @@ async def main():
                 if r.returncode==0:break
                 await asyncio.sleep(.1)
             else:raise RuntimeError('D-Bus fixture unavailable')
-            server=StdioServerParameters(command=sys.executable,args=[str(ROOT/'bin'/'liquid-agent'),'serve','--profile','qa'],env=env)
+            server=StdioServerParameters(command=sys.executable,args=[str(ROOT/'bin'/'liquid-agent'),os.environ.get('LIQUID_TEST_MCP_MODE','serve'),'--profile','qa'],env=env)
             async with stdio_client(server) as (read,write):
                 async with ClientSession(read,write) as session:
                     await session.initialize()

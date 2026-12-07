@@ -249,3 +249,6 @@ SDK/MCP 优先使用进程内 Gio，兼容旧环境。设置中提供三种本�
 
 ### 2.9 智能体任务聚合（候选）
 多任务胶囊聚合、阶段状态、原生清单组件、静默续期去重、会话正常退出清理。详见 [Agent Workspace](docs/AGENT-WORKSPACE.md)。
+
+### 2.9.1 实验性轻量 MCP
+可选 `liquid-agent serve-lite --profile codex`，无需 MCP SDK 虚拟环境（仍需系统 Gio）。原有 `serve` 保持默认；详见 [MCP Lite](docs/MCP-LITE.md)。

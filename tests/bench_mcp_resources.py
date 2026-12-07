@@ -19,7 +19,7 @@ async def main():
         pidfile=Path(tmp)/'pid'
         wrapper=Path(tmp)/'launch.py'
         wrapper.write_text('import os,sys\nfrom pathlib import Path\nPath(sys.argv[1]).write_text(str(os.getpid()))\nos.execv(sys.executable,[sys.executable,*sys.argv[2:]])\n')
-        args=[str(wrapper),str(pidfile),str(ROOT/'bin/liquid-agent'),'serve','--profile','bench']
+        args=[str(wrapper),str(pidfile),str(ROOT/'bin/liquid-agent'),os.environ.get('LIQUID_TEST_MCP_MODE','serve'),'--profile','bench']
         params=StdioServerParameters(command=sys.executable,args=args,env=env)
         async with stdio_client(params) as (reader,writer):
             async with ClientSession(reader,writer) as session:
@@ -30,7 +30,7 @@ async def main():
                 start=time.monotonic();t0,r0=process_stats(pid)
                 await asyncio.sleep(5)
                 t1,r1=process_stats(pid);elapsed=time.monotonic()-start
-                out={'rssMiB':round(max(r0,r1)/1024,2),'idleCpuPercentOneCore':round(100*(t1-t0)/os.sysconf('SC_CLK_TCK')/elapsed,3),'sampleSeconds':round(elapsed,2)}
+                out={'mode':os.environ.get('LIQUID_TEST_MCP_MODE','serve'),'rssMiB':round(max(r0,r1)/1024,2),'idleCpuPercentOneCore':round(100*(t1-t0)/os.sysconf('SC_CLK_TCK')/elapsed,3),'sampleSeconds':round(elapsed,2)}
                 print('MCP_IDLE_BENCH '+json.dumps(out))
         # No background process should survive a normal stdio shutdown.
         assert not (Path('/proc')/str(pid)).exists(),'MCP child survived stdio shutdown'

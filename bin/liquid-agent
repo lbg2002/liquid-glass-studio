@@ -26,10 +26,14 @@ def main(argv=None):
     sub.add_parser('status',help='local grants, running MCP process leases and metadata journal')
     sub.add_parser('clear-history',help='clear local operation metadata')
     s=sub.add_parser('serve');s.add_argument('--profile',required=True)
+    s=sub.add_parser('serve-lite',help='experimental stdio MCP without third-party MCP SDK');s.add_argument('--profile',required=True)
     a=p.parse_args(argv);store=GrantStore()
     try:
-        if a.command=='serve':
-            from liquid_island.mcp_server import serve
+        if a.command in ('serve','serve-lite'):
+            if a.command=='serve-lite':
+                from liquid_island.mcp_lite import serve
+            else:
+                from liquid_island.mcp_server import serve
             serve(a.profile);return 0
         monitor=AgentMonitor(store)
         if a.command=='integration':
