@@ -144,10 +144,13 @@ class AgentCenter(Gtk.Box):
         except (OSError,ValueError,PolicyError) as error:self.toast(str(error));return
         dialog=Adw.MessageDialog(transient_for=self.get_root(),heading='卸载自动联动' if remove else '启用自动联动',body=status['path']+'\n仅管理本程序添加的事件。需要 display 与 hooks 授权；Codex 仍需在 /hooks 手动信任。')
         dialog.add_response('cancel','取消');dialog.add_response('apply','确认');dialog.set_close_response('cancel')
+        renew=Gtk.CheckButton(label='长任务续期（可选，工具事件触发）')
+        renew.set_active(status.get('renew',False))
+        if not remove:dialog.set_extra_child(renew)
         def response(_dialog,choice):
             if choice!='apply':return
             try:
-                manager.apply(host,remove=remove);self.toast('配置已更新，请重新加载智能体');self.refresh()
+                manager.apply(host,remove=remove,renew=renew.get_active() if not remove else None);self.toast('配置已更新，请重新加载智能体');self.refresh()
             except (OSError,ValueError,PolicyError) as error:self.toast(str(error))
         dialog.connect('response',response);dialog.present()
     def _refresh_integrations(self):

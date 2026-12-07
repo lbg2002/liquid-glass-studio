@@ -1,0 +1,146 @@
+"""Owner-only stable release discovery and transactional Git checkout update.
+No polling, no sudo, no automatic execution of downloaded scripts.
+"""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import urllib.request
+import urllib.error
+from urllib.parse import urlparse
+from .policy import GrantStore,PolicyError
+from .integrations import read,atomic,dump,obj
+from .monitor import AgentMonitor
+
+ROOT=Path(__file__).resolve().parents[2]
+REPO='https://github.com/lbg2002/liquid-glass-studio.git'
+API='https://api.github.com/repos/lbg2002/liquid-glass-studio/releases/latest'
+UUID='liquid-glass-studio@lbg2002.github.io'
+TAG=re.compile(r'v?([0-9]{1,5})\.([0-9]{1,5})\.([0-9]{1,5})\Z')
+SHA=re.compile(r'[a-f0-9]{40}\Z')
+
+def version(value):
+    if not isinstance(value,str):raise PolicyError('Invalid version')
+    m=re.fullmatch(r'v?([0-9]{1,5})\.([0-9]{1,5})\.([0-9]{1,5})(?:-rc\.([0-9]{1,5}))?',value)
+    if not m:raise PolicyError('Unsupported version format')
+    return tuple(map(int,m.groups()[:3]))+(1 if m[4] is None else 0,int(m[4] or 0))
+
+def latest():
+    req=urllib.request.Request(API,headers={'Accept':'application/vnd.github+json','User-Agent':'LiquidGlassStudio-update'})
+    try:
+        with urllib.request.urlopen(req,timeout=8) as response:
+            if urlparse(response.geturl()).hostname!='api.github.com':raise PolicyError('Unexpected update origin')
+            raw=response.read(524289)
+        if len(raw)>524288:raise PolicyError('Release response exceeds limit')
+        data=json.loads(raw)
+    except urllib.error.HTTPError as exc:
+        if exc.code==404:return None
+        raise PolicyError('GitHub release query failed') from exc
+    except (OSError,ValueError) as exc:raise PolicyError('GitHub release query failed') from exc
+    if not isinstance(data,dict) or data.get('draft') is not False or data.get('prerelease') is not False or not isinstance(data.get('tag_name'),str) or not TAG.fullmatch(data['tag_name']):
+        raise PolicyError('No supported stable release tag')
+    return data['tag_name']
+
+class Maintenance:
+    def __init__(self,root=ROOT,store=None,release=latest):
+        self.root=Path(root).resolve();self.store=store or GrantStore();self.release=release
+        self.state=self.store.root/'.maintenance.json'
+    def _run(self,args,timeout=20):
+        env=dict(os.environ,GIT_TERMINAL_PROMPT='0',GIT_OPTIONAL_LOCKS='0')
+        # Inherited Git control variables must not redirect the checkout.
+        for key in list(env):
+            if key.startswith('GIT_') and key not in ('GIT_TERMINAL_PROMPT','GIT_OPTIONAL_LOCKS'):env.pop(key)
+        try:
+            r=subprocess.run(args,cwd=self.root,env=env,stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=timeout)
+            if r.returncode:raise PolicyError('Maintenance command failed: '+args[0])
+            return r.stdout.strip()
+        except (OSError,subprocess.TimeoutExpired) as exc:raise PolicyError('Maintenance command unavailable or timed out') from exc
+    def git(self,*args,timeout=20):
+        return self._run(['git','-c','core.hooksPath=/dev/null','-c','submodule.recurse=false','-c','protocol.file.allow=never',*args],timeout)
+    def checkout(self):
+        if not (self.root/'.git').is_dir() or self.git('rev-parse','--show-toplevel')!=str(self.root):
+            raise PolicyError('Only a normal Git checkout supports this update mode')
+        remote=self.git('remote','get-url','origin')
+        if remote not in (REPO,REPO[:-4],'git@github.com:lbg2002/liquid-glass-studio.git'):
+            raise PolicyError('Unexpected origin; update manually')
+        sha=self.git('rev-parse','HEAD')
+        if not SHA.fullmatch(sha):raise PolicyError('Invalid checkout')
+        return sha
+    def clean(self):
+        sha=self.checkout()
+        if self.git('status','--porcelain','--untracked-files=normal'):raise PolicyError('Local changes exist; commit or move them before updating')
+        for name in ('MERGE_HEAD','CHERRY_PICK_HEAD','REVERT_HEAD','rebase-merge','rebase-apply','BISECT_LOG'):
+            if (self.root/'.git'/name).exists():raise PolicyError('Git operation in progress')
+        return sha
+    def current_version(self,sha=None):
+        raw=self.git('show',sha+':extension/metadata.json') if sha else (self.root/'extension/metadata.json').read_text()
+        data=json.loads(raw)
+        if data.get('uuid')!=UUID:raise PolicyError('Wrong extension identity')
+        value=data.get('version-name')
+        version(value);return value
+    def _state(self):
+        self.store._directory()
+        raw=read(self.state)
+        if raw is None:return None
+        data=obj(raw)
+        if data.get('root')!=str(self.root) or data.get('phase') not in ('staged','applying','applied','rolling-back') or not all(isinstance(data.get(k),str) and SHA.fullmatch(data[k]) for k in ('previous','target')) or not isinstance(data.get('tag'),str) or not TAG.fullmatch(data['tag']):
+            raise PolicyError('Invalid update state; inspect manually')
+        return data
+    def _save(self,state):
+        atomic(self.state,dump(state) if state is not None else None,read(self.state))
+    def status(self):
+        state=self._state()
+        return {'version':self.current_version(),'state':state}
+    def check(self):
+        installed=self.current_version()
+        tag=self.release()
+        return {'version':installed,'latest':tag,'available':bool(tag and version(tag)>version(installed))}
+    def fetch(self,tag):
+        # Fetch only the validated exact official stable tag, not a mutable branch.
+        self.git('fetch','--no-tags','--no-recurse-submodules',REPO,'refs/tags/'+tag,timeout=90)
+        return self.git('rev-parse','FETCH_HEAD^{commit}')
+    def stage(self):
+        with self.store._lock():
+            old=self._state()
+            if old and old['phase'] in ('applying','rolling-back'):raise PolicyError('Interrupted update; recover first')
+            previous=self.clean();tag=self.release()
+            if not tag or not TAG.fullmatch(tag) or version(tag)<=version(self.current_version(previous)):raise PolicyError('No newer stable release')
+            target=self.fetch(tag)
+            if not SHA.fullmatch(target) or version(self.current_version(target))!=version(tag):raise PolicyError('Release metadata does not match stable tag')
+            if self.clean()!=previous:raise PolicyError('Checkout changed during staging')
+            state={'root':str(self.root),'phase':'staged','previous':previous,'target':target,'tag':tag}
+            self._save(state);return state
+    def require_quiet(self):
+        # Do not edit live extension source. Owner must close settings, drop hub,
+        # and local agent hosts before invoking the apply/rollback CLI.
+        if UUID in self._run(['gnome-extensions','list','--enabled']).splitlines():raise PolicyError('Disable Liquid Glass Studio extension first')
+        if AgentMonitor(self.store).sessions():raise PolicyError('Close running local MCP hosts first')
+    def compile(self):
+        self._run(['glib-compile-schemas','--strict',str(self.root/'extension/schemas')])
+    def switch(self,sha):
+        self.git('switch','--detach',sha,timeout=60)
+        self.compile()
+    def apply(self):
+        self.require_quiet()
+        with self.store._lock():
+            state=self._state()
+            if not state or state['phase']!='staged' or self.clean()!=state['previous']:raise PolicyError('No applicable staged update')
+            if version(self.current_version(state['target']))!=version(state['tag']):raise PolicyError('Staged version changed')
+            state['phase']='applying';self._save(state)
+            try:self.switch(state['target'])
+            except PolicyError:
+                # Restore only when no external edits have appeared.
+                if self.clean() in (state['previous'],state['target']):
+                    self.switch(state['previous']);state['phase']='staged';self._save(state)
+                raise
+            state['phase']='applied';self._save(state);return state
+    def rollback(self):
+        self.require_quiet()
+        with self.store._lock():
+            state=self._state()
+            if not state or state['phase'] not in ('applying','applied','rolling-back') or self.clean() not in (state['previous'],state['target']):
+                raise PolicyError('No safe rollback available')
+            state['phase']='rolling-back';self._save(state)
+            self.switch(state['previous'])
+            state['phase']='staged';self._save(state);return state

@@ -20,3 +20,5 @@ Follow-up: isolated actual hook D-Bus test, lazy integration import for MCP star
 2.9.1 final CI 47800975721 passed, standard PSS 50.52 MiB / lite 19.39 MiB; P95 .876 ms. 2.9.2 candidate: explicit Lite mode and bounded local probe, reversible Codex/ZCode hook registration. Host-specific and desktop acceptance pending; native Rust and DSH automatic profile remain open.
 
 2.9.2 follow-up: validate installed Skill and actual registered config before probe; SDK-free smoke test for all three generated local integrations against isolated D-Bus. Does not verify host loading or DSH active profile. CI pending.
+
+2.9.2 final CI passed (47811298690). 2.9.3 adds optional event-driven long task renewal and owner-only stable release check/stage, explicit offline checkout switch and rollback. No stable release currently; local test fixture only. Real GNOME update acceptance pending.

@@ -15,6 +15,7 @@ from preview_widget import LiquidGlassPreviewWidget
 from settings_bridge import SettingsBridge, format_rgba, parse_rgba
 from nmc_locations import add_nmc_location_rows
 from agent_center import AgentCenter
+from maintenance_page import MaintenancePage
 
 APP_CSS = """
 .lgs-preview-dock {
@@ -224,6 +225,8 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         self._agent_center = AgentCenter(self._show_toast)
         page = self._stack.add_titled(self._wrap_page(self._agent_center), 'agents', '智能体')
         page.set_icon_name('system-users-symbolic')
+        page=self._stack.add_titled(self._wrap_page(MaintenancePage(self._show_toast)), 'about', '关于')
+        page.set_icon_name('help-about-symbolic')
         self._stack.connect('notify::visible-child-name', self._on_agent_page_changed)
 
         self.bridge.settings.connect('changed', self._on_settings_changed)

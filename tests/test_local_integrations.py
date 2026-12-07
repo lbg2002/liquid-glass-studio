@@ -110,6 +110,16 @@ class TestIntegration(unittest.TestCase):
             self.assertTrue(h.apply(host,remove=True)['changed'])
             self.assertEqual(json.loads(path.read_bytes()),{'other':1,'extra':2})
             self.assertFalse(manifest.exists())
+    def test_hook_renew_toggle(self):
+        from liquid_island.hook_install import HookInstall
+        h=HookInstall(self.m);path,_=h.paths('codex')
+        h.apply('codex',renew=True)
+        self.assertIn('PostToolUse',json.loads(path.read_bytes())['hooks'])
+        self.assertFalse(h.apply('codex')['changed'])
+        h.apply('codex',renew=False)
+        self.assertNotIn('PostToolUse',json.loads(path.read_bytes())['hooks'])
+        h.apply('codex',remove=True)
+        self.assertFalse(path.exists())
     def test_hook_conflict(self):
         from liquid_island.hook_install import HookInstall
         h=HookInstall(self.m)

@@ -16,17 +16,20 @@ from .monitor import AgentMonitor
 
 ROOT=Path(__file__).resolve().parents[2]
 HOSTS={'codex':'Codex','zcode':'ZCode','dsh':'DeepSeek Harness'}
-EVENTS={'UserPromptSubmit','Stop','Interrupt','SessionEnd'}
+EVENTS={'UserPromptSubmit','Stop','Interrupt','SessionEnd','PostToolUse'}
 MAX_INPUT=256*1024
 MAX_ROWS=16
-TTL=120
-def plan(host):
+TTL=300
+RENEW_WINDOW=90
+def plan(host,renew=False):
     if host not in ('codex','zcode'):raise PolicyError('DSH hook registration is not verified; use MCP or Skill')
     command=['/usr/bin/python3',str(ROOT/'bin/liquid-agent'),'hook','event','--profile',host]
     handler={'type':'command','command':shlex.join(command),'timeout':3} if host=='codex' else {
         'type':'process','command':command[0],'args':command[1:],'timeoutMs':3000}
     events=['UserPromptSubmit','Stop']+(['Interrupt','SessionEnd'] if host=='codex' else [])
-    return {'hooks':{name:[{'hooks':[handler]}] for name in events}}
+    result={name:[{'hooks':[handler]}] for name in events}
+    if renew:result['PostToolUse']=[{'matcher':'*','hooks':[handler]}] if host=='zcode' else [{'hooks':[handler]}]
+    return {'hooks':result}
 def metadata(raw):
     if not isinstance(raw,dict):return None
     event=raw.get('hook_event_name')
@@ -79,6 +82,15 @@ class HookAdapter:
             current=rows.get(key)
             if current and current['generation']!=grant['generation']:
                 rows.pop(key);current=None
+            if event=='PostToolUse':
+                # Never resurrect a stale or stopped task. Fast path does not load Gio.
+                if not current or (turn and current['turn'] and turn!=current['turn']) or current['until']-self.clock()>RENEW_WINDOW:return False
+                self.store.authorize(profile,grant['generation'],'hooks')
+                self.store.authorize(profile,grant['generation'],'display')
+                transport=self.transport or DirectTransport()
+                transport.call(['activity','update',current['id'],'--ttl',str(TTL),'--silent','--json'],current['token'])
+                current['until']=self.clock()+TTL;self._save(path,rows)
+                return True
             if event!='UserPromptSubmit':
                 if not current or (event!='SessionEnd' and turn and current['turn'] and turn!=current['turn']):return False
                 self.store.authorize(profile,grant['generation'],'hooks')

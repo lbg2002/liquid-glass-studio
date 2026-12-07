@@ -15,8 +15,9 @@ class HookInstall:
         return path,self.store.root/('.hooks-install-'+host+'.json')
     def status(self,host):
         path,manifest=self.paths(host)
-        return {'host':host,'path':str(path),'managed':read(manifest) is not None,'requiresTrust':host=='codex'}
-    def apply(self,host,remove=False):
+        raw=read(manifest);record=obj(raw) if raw is not None else {}
+        return {'host':host,'path':str(path),'managed':raw is not None,'requiresTrust':host=='codex','renew':'PostToolUse' in record.get('groups',{})}
+    def apply(self,host,remove=False,renew=None):
         path,manifest=self.paths(host)
         with self.store._lock():
             raw=read(path);mr=read(manifest);old=obj(mr) if mr is not None else None
@@ -27,7 +28,8 @@ class HookInstall:
             original_enabled=hooks.get('enabled') if host=='zcode' else None
             events=hooks if host=='codex' else hooks.get('events',{})
             if not isinstance(events,dict):raise PolicyError('Invalid event map')
-            desired=hook_plan(host)['hooks']
+            renew=bool(old and 'PostToolUse' in old.get('groups',{})) if renew is None else renew
+            desired=hook_plan(host,renew=renew)['hooks']
             if host=='zcode':
                 if not remove and (hooks.get('enabled') is False or (events and hooks.get('enabled') is not True)):
                     raise PolicyError('Enable existing ZCode Hooks explicitly in host settings first')

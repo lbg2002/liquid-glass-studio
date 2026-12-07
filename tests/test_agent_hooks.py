@@ -39,10 +39,25 @@ class TestHooks(unittest.TestCase):
         self.h.handle('zcode',self.event('UserPromptSubmit'))
         self.store.grant('zcode',['display','hooks'],replace=True)
         self.assertFalse(self.h.handle('zcode',self.event('Stop')))
-        self.now+=121
+        self.now+=301
         self.assertTrue(self.h.handle('zcode',self.event('UserPromptSubmit')))
         self.store.revoke('zcode')
         with self.assertRaises(PolicyError):self.h.handle('zcode',self.event('Stop'))
+    def test_throttled_renewal(self):
+        self.store.grant('codex',['display','hooks'])
+        self.h.handle('codex',self.event('UserPromptSubmit'))
+        self.now+=100
+        self.assertFalse(self.h.handle('codex',self.event('PostToolUse')))
+        self.assertEqual(len(self.t.calls),1)
+        self.now+=120
+        self.assertFalse(self.h.handle('codex',self.event('PostToolUse',turn='old-turn')))
+        self.assertTrue(self.h.handle('codex',self.event('PostToolUse')))
+        self.assertEqual(self.t.calls[-1][0][:2],['activity','update'])
+        self.assertFalse(self.h.handle('codex',self.event('PostToolUse')))
+        self.h.handle('codex',self.event('Stop'))
+        self.assertFalse(self.h.handle('codex',self.event('PostToolUse')))
+        self.assertIn('PostToolUse',plan('codex',renew=True)['hooks'])
+        self.assertNotIn('PostToolUse',plan('codex')['hooks'])
     def test_plan(self):
         self.assertEqual(set(plan('codex')['hooks']),{'UserPromptSubmit','Stop','Interrupt','SessionEnd'})
         self.assertEqual(plan('zcode')['hooks']['Stop'][0]['hooks'][0]['type'],'process')

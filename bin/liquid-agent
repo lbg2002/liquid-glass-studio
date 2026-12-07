@@ -25,24 +25,34 @@ def main(argv=None):
         parser=integration.add_parser(action);parser.add_argument('host',choices=sorted(HOSTS))
         if action in ('plan','install'):parser.add_argument('--mode',choices=('standard','lite'))
     hook=sub.add_parser('hook',help='optional passive local lifecycle hooks').add_subparsers(dest='hook_action',required=True)
-    hp=hook.add_parser('plan');hp.add_argument('host',choices=('codex','zcode','dsh'))
+    hp=hook.add_parser('plan');hp.add_argument('host',choices=('codex','zcode','dsh'));hp.add_argument('--renew',action='store_true')
     for action in ('install','uninstall','status'):
         hp=hook.add_parser(action);hp.add_argument('host',choices=('codex','zcode'))
+        if action=='install':
+            modes=hp.add_mutually_exclusive_group();modes.add_argument('--renew',dest='renew',action='store_true',default=None);modes.add_argument('--no-renew',dest='renew',action='store_false')
     he=hook.add_parser('event');he.add_argument('--profile',choices=('codex','zcode','dsh'),required=True)
+    maintenance=sub.add_parser('maintenance',help='owner-only stable release update').add_subparsers(dest='maintenance_action',required=True)
+    for action in ('status','check','stage','apply','rollback'):
+        mp=maintenance.add_parser(action)
+        if action in ('apply','rollback'):mp.add_argument('--confirm',required=True,action='store_true')
     sub.add_parser('status',help='local grants, running MCP process leases and metadata journal')
     sub.add_parser('clear-history',help='clear local operation metadata')
     s=sub.add_parser('serve');s.add_argument('--profile',required=True)
     s=sub.add_parser('serve-lite',help='experimental stdio MCP without third-party MCP SDK');s.add_argument('--profile',required=True)
     a=p.parse_args(argv);store=GrantStore()
     try:
+        if a.command=='maintenance':
+            from liquid_island.maintenance import Maintenance
+            result=getattr(Maintenance(store=store),a.maintenance_action)()
+            print(json.dumps(result,ensure_ascii=False,indent=2));return 0
         if a.command=='hook':
             from liquid_island.hooks import event,plan
             if a.hook_action=='event':event(a.profile)
-            elif a.hook_action=='plan':print(json.dumps(plan(a.host),ensure_ascii=False,indent=2))
+            elif a.hook_action=='plan':print(json.dumps(plan(a.host,renew=a.renew),ensure_ascii=False,indent=2))
             else:
                 from liquid_island.hook_install import HookInstall
                 manager=HookInstall()
-                result=manager.status(a.host) if a.hook_action=='status' else manager.apply(a.host,remove=a.hook_action=='uninstall')
+                result=manager.status(a.host) if a.hook_action=='status' else manager.apply(a.host,remove=a.hook_action=='uninstall',renew=getattr(a,'renew',None))
                 print(json.dumps(result,ensure_ascii=False,indent=2))
             return 0
         if a.command in ('serve','serve-lite'):
