@@ -341,9 +341,9 @@ assert(Math.abs(whaleFrame(22999,280,25).x-whaleFrame(23001,280,25).x)<0.01,'con
 
 const wa={id:'dbus:agent:codex:a',appId:'agent:codex:a',agentProfile:'codex',agentGeneration:1,kind:'progress',title:'Build',progress:.4};
 const wb={...wa,id:'dbus:agent:zcode:b',appId:'agent:zcode:b',agentProfile:'zcode',agentGeneration:2,title:'Test',progress:.8};
-const grouped=agentPillPresentation(wa,[wa,wb]);
-assert(grouped.title.includes('2 个智能体')&&grouped.progress===undefined,'aggregate without invented progress');
-assert(grouped.id===wa.id&&wa.title==='Build','presentation preserves identity and source');
+const agentGroupPill=agentPillPresentation(wa,[wa,wb]);
+assert(agentGroupPill.title.includes('2 个智能体')&&agentGroupPill.progress===undefined,'aggregate without invented progress');
+assert(agentGroupPill.id===wa.id&&wa.title==='Build','presentation preserves identity and source');
 assert(agentPillPresentation(wa,[wa,wb],wa.id)===wa,'manual selection respected');
 assert(agentPillPresentation(wa,[wa,{...wb,kind:'status'}])===wa,'completed item excluded');
 assert(agentPillPresentation(wa,[wa,{...wb,agentInteraction:'confirm'}])===wa,'question excluded');
