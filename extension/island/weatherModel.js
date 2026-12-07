@@ -13,7 +13,10 @@ export function nmcCondition(weather) {
     return code===null ? '' : nmcConditions[code] || '';
 }
 export function weatherDisplayCondition(w) {
-    return str(w?.description) || '实况未报';
+    const desc=str(w?.description);
+    if(!desc)return '实况未报';
+    return w?.conditionSource==='中央气象台预报'?desc+'（预报）':
+        w?.conditionSource==='Open-Meteo 模式估计'?desc+'（估计）':desc;
 }
 export function clockText(x) {
     const m = String(x || '').match(/(?:^|[ T])(\d{2}):(\d{2})(?::\d{2})?(?:$|[Z+])/);
@@ -106,6 +109,20 @@ export function normalizeNmc(raw, queryCity, now=Date.now()) {
         description:nmcCondition(x.day?.weather),nightDescription:nmcCondition(x.night?.weather),wind:str(x.day?.wind?.direct),
         windPower:str(x.day?.wind?.power),precipitation:weatherNumber(x.precipitation)}));
     summary.minTempC=summary.daily[0]?.low??null;summary.maxTempC=summary.daily[0]?.high??null;
+    // If the current observation lacks a condition, show this station's
+    // applicable day/night forecast, explicitly labelled as a forecast.
+    if(!summary.description){
+        const local=new Date(now+28800000), hour=local.getUTCHours();
+        const beforeDay=hour<7;
+        const date=new Date(local.getTime()-(beforeDay?86400000:0)).toISOString().slice(0,10);
+        const period=(Array.isArray(d.predict?.detail)?d.predict.detail:[]).find(x=>x.date===date);
+        const desc=nmcCondition((hour>=7&&hour<19?period?.day:period?.night)?.weather);
+        if(desc){
+            summary.description=desc;
+            summary.conditionSource='中央气象台预报';
+            summary.iconName=weatherIcon(desc,solarPhase(summary,now)==='night');
+        }
+    }
     return summary;
 }
 export function normalizeMeteo(d,location,queryCity,now=Date.now()) {

@@ -28,3 +28,11 @@ const missing=JSON.parse(JSON.stringify(raw));
 missing.data.real.weather.info='-';missing.data.real.weather.img='1';missing.data.real.warn={alert:'-'};
 assert(normalizeNmc(missing,'上海 闵行',now).description==='多云'&&!normalizeNmc(missing,'上海 闵行',now).alert,'code and false warning');
 assert(nmcQuery('nmc:Ab123').code==='Ab123','explicit station');
+
+missing.data.real.weather.img='9999';
+const forecast=normalizeNmc(missing,'上海 闵行',now);
+assert(forecast.description==='阴'&&forecast.conditionSource==='中央气象台预报','same station forecast fallback');
+assert(weatherDisplayCondition(forecast)==='阴（预报）'&&!forecast.precipitation,'forecast labelled, not observation');
+missing.data.predict.detail=[];
+const unknown=normalizeNmc(missing,'上海 闵行',now);
+assert(!unknown.description&&weatherDisplayCondition(unknown)==='实况未报','no invented fallback');

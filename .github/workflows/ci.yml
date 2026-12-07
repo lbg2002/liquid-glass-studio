@@ -25,6 +25,7 @@ jobs:
           gjs -m tests/test_banner_guard.js
           gjs -m tests/test_power_policy.js
           /usr/bin/python3 tests/test_app_bridge.py
+          /usr/bin/python3 tests/test_nmc_locations.py
           /usr/bin/python3 tests/test_liquid_ctl.py
           dbus-run-session -- xvfb-run -a /usr/bin/python3 -X faulthandler tests/test_drop_hub.py
       - name: Package verified candidate source
