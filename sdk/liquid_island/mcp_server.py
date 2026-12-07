@@ -62,4 +62,6 @@ def build_server(session):
     return mcp
 
 def serve(profile):
-    build_server(AgentSession(profile)).run(transport='stdio')
+    session=AgentSession(profile)
+    with session.monitor.session(profile,session.generation):
+        build_server(session).run(transport='stdio')

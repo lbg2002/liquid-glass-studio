@@ -8,6 +8,7 @@ ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'sdk'))
 from liquid_island.policy import GrantStore, PolicyError, SCOPES
 from liquid_island.client import IslandError
+from liquid_island.monitor import AgentMonitor
 def main(argv=None):
     p=argparse.ArgumentParser(description='Manage local Liquid Island agent grants (not an MCP tool)')
     sub=p.add_subparsers(dest='command',required=True)
@@ -15,14 +16,23 @@ def main(argv=None):
     g.add_argument('--hours',type=int,default=8);g.add_argument('--replace',action='store_true')
     r=sub.add_parser('revoke');r.add_argument('profile')
     sub.add_parser('list')
+    sub.add_parser('status',help='local grants, running MCP process leases and metadata journal')
+    sub.add_parser('clear-history',help='clear local operation metadata')
     s=sub.add_parser('serve');s.add_argument('--profile',required=True)
     a=p.parse_args(argv);store=GrantStore()
     try:
         if a.command=='serve':
             from liquid_island.mcp_server import serve
             serve(a.profile);return 0
-        if a.command=='grant':result=store.grant(a.profile,a.scope,a.hours,a.replace)
-        elif a.command=='revoke':result={'ok':store.revoke(a.profile),'profile':a.profile}
+        monitor=AgentMonitor(store)
+        if a.command=='grant':
+            result=store.grant(a.profile,a.scope,a.hours,a.replace)
+            monitor.safe_record(a.profile,'grant','ok')
+        elif a.command=='revoke':
+            result={'ok':store.revoke(a.profile),'profile':a.profile}
+            monitor.safe_record(a.profile,'revoke','ok' if result['ok'] else 'failed')
+        elif a.command=='status':result=monitor.snapshot()
+        elif a.command=='clear-history':monitor.clear();result={'ok':True}
         else:result=store.list()
         print(json.dumps(result,ensure_ascii=False,indent=2));return 0
     except ImportError:

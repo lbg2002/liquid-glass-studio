@@ -235,3 +235,7 @@ gjs -m tests/test_power_policy.js
 
 ### 2.5 智能体生态（候选）
 提供本地 Python SDK、按需 stdio MCP、可撤销和限时的授权档案。默认无授权，不增加监听端口或常驻服务。详见 [MCP 接入](docs/AGENT-MCP.md)。云端智能体仍需可信本地宿主；不包含远程中继。
+
+
+### 2.6 智能体管理中心（候选）
+设置新增「智能体」页面，管理限时授权、MCP 进程状态及仅含元数据的操作记录；文件中转站新增打开所在文件夹。详见 [Agent Center](docs/AGENT-CENTER.md)。尚未接入云端远程桥接。

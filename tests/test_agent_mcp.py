@@ -31,6 +31,8 @@ async def main():
                         if r.structuredContent is not None:return r.structuredContent
                         return json.loads(r.content[0].text)
                     assert 'display' in data(caps)['scopes']
+                    monitor=json.loads(subprocess.check_output(admin+['status'],env=env))
+                    assert monitor['sessions'][0]['profile']=='qa' and monitor['sessions'][0]['authorized']
                     a=data(await session.call_tool('notify',{'title':'MCP test','ttl':5}))
                     assert 'handle' in a and 'token' not in a
                     denied=await session.call_tool('config_set',{'key':'island-idle-style','value':'weather','dry_run':False})
@@ -42,6 +44,9 @@ async def main():
                     assert r['status']=='timed_out',r
                     subprocess.run(admin+['revoke','qa'],env=env,check=True,capture_output=True)
                     assert (await session.call_tool('notify',{'title':'Revoked'})).isError
+                    monitor=json.loads(subprocess.check_output(admin+['status'],env=env))
+                    assert not monitor['sessions'][0]['authorized']
+                    assert any(e['operation']=='notify' and e['outcome']=='denied' for e in monitor['events'])
             print('AGENT_MCP_STDIO_OK')
         finally:
             fixture.terminate();fixture.wait(timeout=5)

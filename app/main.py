@@ -14,6 +14,7 @@ if str(APP_DIR) not in sys.path:
 from preview_widget import LiquidGlassPreviewWidget
 from settings_bridge import SettingsBridge, format_rgba, parse_rgba
 from nmc_locations import add_nmc_location_rows
+from agent_center import AgentCenter
 
 APP_CSS = """
 .lgs-preview-dock {
@@ -220,6 +221,10 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         self._build_appearance_page()
         self._build_surfaces_page()
         self._build_power_page()
+        self._agent_center = AgentCenter(self._show_toast)
+        page = self._stack.add_titled(self._wrap_page(self._agent_center), 'agents', '智能体')
+        page.set_icon_name('system-users-symbolic')
+        self._stack.connect('notify::visible-child-name', self._on_agent_page_changed)
 
         self.bridge.settings.connect('changed', self._on_settings_changed)
         self._refresh_all_ui()
@@ -238,6 +243,10 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         if self.is_visible():
             self._refresh_telemetry()
         return True
+
+    def _on_agent_page_changed(self, *_args):
+        if self._stack.get_visible_child_name() == 'agents':
+            self._agent_center.refresh()
 
     def _show_toast(self, message: str):
         self._toast_overlay.add_toast(Adw.Toast.new(message))

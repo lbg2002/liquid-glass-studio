@@ -31,6 +31,7 @@ if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
 from drop_hub_dnd import DropHubDndController
+from drop_hub_reveal import reveal_file
 from drop_hub_logic import HubItem, HubStore, compute_window_geometry, format_size, safe_zip_items
 
 SCHEMA_ID = 'org.gnome.shell.extensions.liquid-glass-studio'
@@ -1036,6 +1037,12 @@ class DropHubWindow(Gtk.ApplicationWindow):
             open_btn.connect('clicked', lambda *_a, p=item.path: self._open_path(p))
             row.append(open_btn)
 
+            folder_btn = Gtk.Button(icon_name='folder-open-symbolic')
+            folder_btn.add_css_class('hub-icon-btn')
+            folder_btn.set_tooltip_text('打开所在文件夹')
+            folder_btn.connect('clicked', lambda *_a, p=item.path: self._reveal_path(p))
+            row.append(folder_btn)
+
         rm_btn = Gtk.Button(icon_name='window-close-symbolic')
         rm_btn.add_css_class('hub-icon-btn')
         rm_btn.set_tooltip_text('移出中转站')
@@ -1107,6 +1114,9 @@ class DropHubWindow(Gtk.ApplicationWindow):
             pass
         if not self._pointer_in_drawer:
             self._schedule_collapse(PICK_FILES_COLLAPSE_MS)
+
+    def _reveal_path(self, path: str) -> None:
+        reveal_file(path, lambda message: None if self._closed else self._set_status(message))
 
     def _open_path(self, path: str) -> None:
         try:

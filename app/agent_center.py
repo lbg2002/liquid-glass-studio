@@ -1,0 +1,115 @@
+"""Native GTK/Adwaita owner-side agent management. No background service."""
+from datetime import datetime
+from pathlib import Path
+import sys
+from gi.repository import Adw, Gtk
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'sdk'))
+from liquid_island.policy import GrantStore, PolicyError
+from liquid_island.monitor import AgentMonitor
+
+SCOPE_LABELS={
+    'display':'通知、进度与卡片','interact':'提问与接收回复','weather.read':'读取天气',
+    'weather.refresh':'刷新天气','config.read':'读取外观配置','config.write':'修改外观配置','view':'展开或收纳灵动岛',
+}
+OP_LABELS={'capabilities':'能力查询','weather':'读取天气','refresh_weather':'刷新天气','config_get':'读取配置','config_set':'配置请求（含预演）','view':'灵动岛视图','notify':'通知','activity':'创建活动','update':'更新活动','finish':'完成活动','card':'卡片','ask':'交互请求','result':'读取交互结果','clear':'清除活动','connect':'启动 MCP','disconnect':'退出 MCP','grant':'授权','revoke':'撤销授权'}
+STATUS_LABELS={'ok':'完成','denied':'拒绝','failed':'失败','started':'启动','closed':'结束'}
+def date_text(value):
+    try:return datetime.fromtimestamp(value).strftime('%m-%d %H:%M')
+    except (ValueError,OSError,OverflowError,TypeError):return '—'
+
+class AgentCenter(Gtk.Box):
+    def __init__(self,toast,store=None):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL,spacing=18)
+        self.toast=toast;self.store=store or GrantStore();self.monitor=AgentMonitor(self.store)
+        self._grant_rows=[];self._session_rows=[];self._event_rows=[]
+        top=Adw.PreferencesGroup(title='智能体管理',description='本地 MCP 按需启动 · 默认无授权')
+        self.summary=Adw.ActionRow(title='授权与连接',subtitle='打开页面或点击刷新查看状态')
+        refresh=Gtk.Button(icon_name='view-refresh-symbolic',valign=Gtk.Align.CENTER)
+        refresh.set_tooltip_text('刷新状态');refresh.connect('clicked',lambda *_:self.refresh())
+        self.summary.add_suffix(refresh);top.add(self.summary);self.append(top)
+        self.grants=Adw.PreferencesGroup(title='授权档案');self.append(self.grants)
+        form=Adw.PreferencesGroup(title='新增 / 更新授权')
+        self.name=Adw.EntryRow(title='智能体名称（英文 ID）')
+        form.add(self.name)
+        self.scope_checks={}
+        for scope,title in SCOPE_LABELS.items():
+            row=Adw.ActionRow(title=title,subtitle=scope)
+            check=Gtk.CheckButton(valign=Gtk.Align.CENTER)
+            row.add_suffix(check);row.set_activatable_widget(check);form.add(row)
+            self.scope_checks[scope]=check
+        duration=Adw.ActionRow(title='有效期（小时）')
+        self.hours=Gtk.SpinButton.new_with_range(1,24,1);self.hours.set_value(8);self.hours.set_valign(Gtk.Align.CENTER)
+        duration.add_suffix(self.hours);form.add(duration)
+        replace=Adw.ActionRow(title='替换已有授权',subtitle='替换后旧会话失效')
+        self.replace=Gtk.CheckButton(valign=Gtk.Align.CENTER)
+        replace.add_suffix(self.replace);replace.set_activatable_widget(self.replace);form.add(replace)
+        apply=Gtk.Button(label='应用授权',valign=Gtk.Align.CENTER);apply.add_css_class('suggested-action')
+        apply.connect('clicked',lambda *_:self.apply())
+        action=Adw.ActionRow(title='保存授权');action.add_suffix(apply);form.add(action);self.append(form)
+        self.sessions=Adw.PreferencesGroup(title='本地 MCP 进程',description='进程存活不代表远程模型在线')
+        self.append(self.sessions)
+        self.events=Adw.PreferencesGroup(title='最近操作',description='仅记录时间、档案、操作和结果；不保存消息或回复')
+        self.append(self.events)
+        cleanup=Adw.ActionRow(title='清空本地操作记录')
+        clear=Gtk.Button(label='清空记录',valign=Gtk.Align.CENTER);clear.add_css_class('destructive-action')
+        clear.connect('clicked',lambda *_:self.clear_history())
+        cleanup.add_suffix(clear);self.events.add(cleanup)
+        # No timer: refresh on entry/explicit action.
+    def _row(self,title,subtitle):
+        row=Adw.ActionRow(title=title,subtitle=subtitle)
+        if hasattr(row,'set_use_markup'):row.set_use_markup(False)
+        return row
+    def _reset(self,group,rows):
+        for row in rows:group.remove(row)
+        rows.clear()
+    def apply(self):
+        try:
+            selected=[s for s,c in self.scope_checks.items() if c.get_active()]
+            data=self.store.grant(self.name.get_text().strip(),selected,self.hours.get_value_as_int(),self.replace.get_active())
+            self.monitor.safe_record(data['profile'],'grant','ok')
+            self.replace.set_active(False)
+            self.toast('授权已保存')
+            self.refresh()
+        except (PolicyError,OSError,ValueError) as error:self.toast('授权失败：'+str(error))
+    def revoke(self,profile):
+        try:
+            if self.store.revoke(profile):
+                self.monitor.safe_record(profile,'revoke','ok');self.toast('已撤销 '+profile)
+            self.refresh()
+        except (PolicyError,OSError,ValueError) as error:self.toast('撤销失败：'+str(error))
+    def edit_grant(self,data):
+        self.name.set_text(data['profile'])
+        for scope,check in self.scope_checks.items():check.set_active(scope in data['scopes'])
+        self.replace.set_active(True)
+        self.toast('已填入权限；点击应用后才会替换')
+    def clear_history(self):
+        try:self.monitor.clear();self.refresh();self.toast('操作记录已清空')
+        except (PolicyError,OSError,ValueError) as error:self.toast('清理失败：'+str(error))
+    def refresh(self):
+        try:data=self.monitor.snapshot()
+        except (PolicyError,OSError,ValueError) as error:
+            self.summary.set_subtitle('读取失败：'+str(error));return
+        for group,rows in ((self.grants,self._grant_rows),(self.sessions,self._session_rows),(self.events,self._event_rows)):self._reset(group,rows)
+        count=sum(x['active'] for x in data['grants'])
+        self.summary.set_subtitle(f'{count} 个有效授权 · {len(data["sessions"])} 个运行中的 MCP 进程')
+        for entry in data['grants']:
+            scope=' / '.join(SCOPE_LABELS.get(s,s) for s in entry['scopes'])
+            row=self._row(entry['profile'],('有效至 '+date_text(entry['expiresAt']) if entry['active'] else '已过期')+' · '+scope)
+            edit=Gtk.Button(icon_name='document-edit-symbolic',valign=Gtk.Align.CENTER)
+            edit.set_tooltip_text('编辑授权');edit.connect('clicked',lambda *_,e=entry:self.edit_grant(e));row.add_suffix(edit)
+            revoke=Gtk.Button(label='撤销',valign=Gtk.Align.CENTER);revoke.add_css_class('destructive-action')
+            revoke.connect('clicked',lambda *_,p=entry['profile']:self.revoke(p));row.add_suffix(revoke)
+            self.grants.add(row);self._grant_rows.append(row)
+        if not self._grant_rows:
+            row=self._row('暂无授权','智能体默认不能访问');self.grants.add(row);self._grant_rows.append(row)
+        for entry in data['sessions']:
+            row=self._row(entry['profile'],('授权有效' if entry['authorized'] else '授权失效 · 调用将被拒绝')+' · '+date_text(entry['startedAt']))
+            self.sessions.add(row);self._session_rows.append(row)
+        if not self._session_rows:
+            row=self._row('暂无运行中的 MCP 进程','SDK 直接调用不计入此列表')
+            self.sessions.add(row);self._session_rows.append(row)
+        for entry in data['events'][:40]:
+            row=self._row(entry['profile']+' · '+OP_LABELS[entry['operation']],date_text(entry['at'])+' · '+STATUS_LABELS[entry['outcome']])
+            self.events.add(row);self._event_rows.append(row)
+        if not self._event_rows:
+            row=self._row('暂无操作记录','');self.events.add(row);self._event_rows.append(row)

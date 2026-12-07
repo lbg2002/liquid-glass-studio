@@ -55,3 +55,5 @@ The Python SDK and MCP use identical scopes and transport. The backend uses the 
 
 ## Validation
 CI tests policy, private file modes, expiry/revoke/rotation, handle ownership, refusal of ungranted settings, rate limiting, actual MCP stdio handshake and tools/call via isolated D-Bus fixture. Live GNOME rendering, host-specific setup, desktop focus and power remain separate manual acceptance checks. No formal release until desktop verification.
+
+2.6: graphical grant management and process status are available in the native settings app; see [AGENT-CENTER.md](AGENT-CENTER.md). No remote endpoint is included.

@@ -10,6 +10,7 @@ import threading
 import time
 
 from .policy import GrantStore, PolicyError, profile_name
+from .monitor import AgentMonitor, audited
 
 ROOT=Path(__file__).resolve().parents[2]
 CONFIG_KEYS=frozenset(('island-idle-style','island-signature-text','island-signature-color',
@@ -60,6 +61,7 @@ class AgentSession:
     def __init__(self,profile,store=None,transport=None,clock=time.monotonic):
         self.profile=profile_name(profile);self.store=store or GrantStore()
         self.transport=transport or CliTransport()
+        self.monitor=AgentMonitor(self.store)
         self.clock=clock;self.generation=self.store.authorize(profile)['generation']
         self.handles={};self._last_mutation=-math.inf;self._lock=threading.RLock()
     def _check(self,scope=None):
@@ -88,6 +90,7 @@ class AgentSession:
             self.handles.pop(handle,None);raise IslandError('Handle expired')
         self._check(row['scope'])
         return row
+    @audited
     def capabilities(self):
         with self._lock:
             grant=self._check()
@@ -96,22 +99,26 @@ class AgentSession:
             return {'profile':self.profile,'scopes':grant['scopes'],'expiresAt':grant['expiresAt'],
                 'apiVersion':api.get('api',{}).get('apiVersion'),'ask':bool(api.get('ask')),'cards':bool(api.get('interactiveCards')),
                 'maxTTLSeconds':120,'maxHandles':8,'configKeys':sorted(CONFIG_KEYS)}
+    @audited
     def weather(self,period='current'):
         with self._lock:
             self._check('weather.read')
             if period not in ('current','hourly','weekly'):raise IslandError('Invalid weather period')
             result=self.transport.call(['weather',period,'--json'])
             self._check('weather.read');return result
+    @audited
     def refresh_weather(self):
         with self._lock:
             self._mutation('weather.refresh')
             return self.transport.call(['weather','refresh','--json'])
+    @audited
     def config_get(self,key):
         with self._lock:
             self._check('config.read')
             if key not in CONFIG_KEYS:raise IslandError('Configuration key not exposed')
             result=self.transport.call(['config','get',key,'--json'])
             self._check('config.read');return result
+    @audited
     def config_set(self,key,value,dry_run=True):
         with self._lock:
             self._mutation('config.write')
@@ -120,11 +127,13 @@ class AgentSession:
             raw=value if isinstance(value,str) else json.dumps(value,allow_nan=False)
             bounded_text(raw,256,False)
             return self.transport.call(['config','set',key,'--json',*(['--dry-run'] if dry_run else []),'--',raw])
+    @audited
     def view(self,mode):
         with self._lock:
             self._mutation('view')
             if mode not in ('expand','collapse'):raise IslandError('Invalid view mode')
             return self.transport.call(['island',mode,'--json'])
+    @audited
     def notify(self,title,body='',ttl=15):
         with self._lock:
             self._mutation('display');ttl=seconds(ttl)
@@ -132,12 +141,14 @@ class AgentSession:
             r=self.transport.call(['notify','--app',self.profile,'--id',id,'--title='+bounded_text(title,160),
                 '--body='+bounded_text(body,500,False),'--ttl',str(ttl),'--json'])
             return self._track(r,'display',ttl,'notify')
+    @audited
     def activity(self,title,progress=0,ttl=120):
         with self._lock:
             self._mutation('display');ttl=seconds(ttl);id=self._new()
             r=self.transport.call(['activity','create',id,'--source',self.profile,'--title='+bounded_text(title,160),
                 '--kind','progress','--progress',str(fraction(progress)),'--ttl',str(ttl),'--json'])
             return self._track(r,'display',ttl,'activity')
+    @audited
     def update(self,handle,progress,subtitle='',ttl=120):
         with self._lock:
             row=self._owned(handle)
@@ -147,6 +158,7 @@ class AgentSession:
                 '--subtitle='+bounded_text(subtitle,240,False),'--ttl',str(ttl),'--json'],row['token'])
             row['until']=self.clock()+ttl+120
             return {'ok':True,'handle':handle}
+    @audited
     def finish(self,handle,title):
         with self._lock:
             row=self._owned(handle)
@@ -155,6 +167,7 @@ class AgentSession:
             self.transport.call(['activity','finish',row['id'],'--title='+bounded_text(title,160),'--ttl','12','--json'],row['token'])
             row['until']=self.clock()+132
             return {'ok':True,'handle':handle}
+    @audited
     def card(self,title,components,body='',color='#8EDBFF',ttl=120):
         with self._lock:
             self._mutation('display');ttl=seconds(ttl);id=self._new()
@@ -166,6 +179,7 @@ class AgentSession:
             if len(json.dumps(payload,ensure_ascii=False))>12000:raise IslandError('Card too large')
             r=self.transport.card(payload)
             return self._track(r,'interact' if interactive else 'display',ttl,'card')
+    @audited
     def ask(self,title,mode='confirm',body='',options=None,placeholder='',ttl=120):
         with self._lock:
             self._mutation('interact');ttl=seconds(ttl);id=self._new()
@@ -183,6 +197,7 @@ class AgentSession:
             if mode=='input' and placeholder:args+=['--placeholder='+bounded_text(placeholder,80)]
             r=self.transport.call(args)
             return self._track(r,'interact',ttl,'ask')
+    @audited
     def result(self,handle,wait_seconds=0):
         # Wait at most five seconds so revocation is rechecked before releasing
         # a reply. Do not hold the session lock during the blocking D-Bus wait.
@@ -195,6 +210,7 @@ class AgentSession:
             # Only documented fields; never expose the internal ID/token.
             out={k:r[k] for k in ('ok','status','type','action','text','reason','atMs','expiresAtMs') if k in r}
             return out
+    @audited
     def clear(self,handle):
         with self._lock:
             row=self._owned(handle);self._mutation(row['scope'])
