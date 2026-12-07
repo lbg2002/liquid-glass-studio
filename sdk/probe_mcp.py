@@ -14,7 +14,8 @@ async def probe(profile):
             r=await session.call_tool('capabilities',{})
             if r.isError:raise RuntimeError('Capability test failed')
             result=r.structuredContent if r.structuredContent is not None else json.loads(r.content[0].text)
-            return {'ok':True,'profile':profile,'toolCount':len(tools.tools),'apiVersion':result.get('apiVersion'),
+            if not result.get('managedActivities'):raise RuntimeError('Running GNOME extension is outdated; log out and log back in')
+            return {'ok':True,'managedActivities':True,'ask':result.get('ask',False),'profile':profile,'toolCount':len(tools.tools),'apiVersion':result.get('apiVersion'),
                     'transport':result.get('transport'),'hostVerified':False}
 if __name__=='__main__':
     print(json.dumps(asyncio.run(asyncio.wait_for(probe(sys.argv[1]),15))))

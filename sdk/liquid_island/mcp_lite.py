@@ -28,7 +28,7 @@ TOOLS={
     'activity_update':('update','Update own task; omitted progress is unchanged.',{'handle':HANDLE,'progress':progress(),'subtitle':text(240,''),'ttl':ttl(120)}),
     'activity_finish':('finish','Finish own task.',{'handle':HANDLE,'title':text(160)}),
     'card_show':('card','Show a bounded native card; buttons require interact scope.',{'title':text(160),'components':field('array',minItems=1,maxItems=8,items={'type':'object'}),'body':text(240,''),'color':text(7,'#8EDBFF'),'ttl':ttl(120)}),
-    'ask':('ask','Ask a question; never request secrets. Returns handle, not consent.',{'title':text(80),'mode':field('string','confirm',enum=['confirm','choice','input','approve']),'body':text(240,''),'options':field(['array','null'],None,maxItems=3,items={'type':'object'}),'placeholder':text(80,''),'ttl':ttl(120)}),
+    'ask':('ask','Ask a question. For choice use options=[{"id":"code","label":"编写代码"},{"id":"paper","label":"分析论文"}]; pass the returned handle to result (wait_seconds 0–5). Never choose for user. Returns handle, not consent.',{'title':text(80),'mode':field('string','confirm',enum=['confirm','choice','input','approve']),'body':text(240,''),'options':field(['array','null'],None,minItems=2,maxItems=3,items={'type':'object','properties':{'id':field('string',minLength=1,maxLength=48,pattern='^[A-Za-z0-9][A-Za-z0-9_.-]*$'),'label':field('string',minLength=1,maxLength=32)},'required':['id','label'],'additionalProperties':False}),'placeholder':text(80,''),'ttl':ttl(120)}),
     'result':('result','Read own response; pending is not consent.',{'handle':HANDLE,'wait_seconds':field('number',0,minimum=0,maximum=5)}),
     'clear':('clear','Clear own activity.',{'handle':HANDLE}),
     'config_get':('config_get','Read allowlisted appearance setting.',{'key':text(80)}),
@@ -46,7 +46,15 @@ def valid(value,spec):
         try:
             if not math.isfinite(value) or value<spec.get('minimum',-math.inf) or value>spec.get('maximum',math.inf):return False
         except OverflowError:return False
-    if kind=='string' and len(value)>spec.get('maxLength',4096):return False
+    if kind=='string':
+        if not spec.get('minLength',0)<=len(value)<=spec.get('maxLength',4096):return False
+        if 'pattern' in spec:
+            import re
+            if re.fullmatch(spec['pattern'],value) is None:return False
+    if kind=='object' and 'properties' in spec:
+        props=spec['properties']
+        if set(spec.get('required',[]))-set(value) or (spec.get('additionalProperties') is False and set(value)-set(props)):return False
+        if not all(valid(v,props[k]) for k,v in value.items() if k in props):return False
     if kind=='array':
         if not spec.get('minItems',0)<=len(value)<=spec.get('maxItems',64):return False
         if not all(valid(v,spec.get('items',{'type':'object'})) for v in value):return False
@@ -94,7 +102,7 @@ class Server:
             if self.version or not isinstance(params.get('protocolVersion'),str) or not isinstance(params.get('capabilities'),dict) or not isinstance(params.get('clientInfo'),dict):
                 return self.error(id,-32602,'Invalid initialization')
             version=params['protocolVersion'];self.version=version if version in VERSIONS else VERSIONS[-1]
-            return self.response(id,{'protocolVersion':self.version,'capabilities':{'tools':{'listChanged':False}},'serverInfo':{'name':'Liquid Island Lite','version':'2.9.1'}})
+            return self.response(id,{'protocolVersion':self.version,'capabilities':{'tools':{'listChanged':False}},'serverInfo':{'name':'Liquid Island Lite','version':'3.0.1'}})
         if method=='ping':return self.response(id,{})
         if not self.ready:return self.error(id,-32002,'Server not initialized')
         if method=='tools/list':

@@ -16,5 +16,6 @@ def probe(entry,host):
         if results[1]['protocolVersion']!='2025-11-25' or results[3].get('isError'):raise ValueError('Handshake rejected')
         caps=results[3]['structuredContent']
         if caps['profile']!=host or caps['transport']!='direct-gio':raise ValueError('Unexpected profile or transport')
-        return {'ok':True,'profile':host,'mode':'lite','toolCount':len(results[2]['tools']),'transport':caps['transport'],'apiVersion':caps['apiVersion'],'hostVerified':False}
+        if not caps.get('managedActivities'):raise PolicyError('Running GNOME extension is outdated; log out and log back in (managed activities unavailable)')
+        return {'ok':True,'managedActivities':True,'ask':caps.get('ask',False),'profile':host,'mode':'lite','toolCount':len(results[2]['tools']),'transport':caps['transport'],'apiVersion':caps['apiVersion'],'hostVerified':False}
     except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError) as exc:raise PolicyError('Lite MCP handshake failed; check system Gio, grant and extension') from exc

@@ -131,5 +131,11 @@ def event(profile):
     try:
         raw=sys.stdin.buffer.read(MAX_INPUT+1)
         if len(raw)>MAX_INPUT:return
-        HookAdapter().handle(profile,json.loads(raw))
+        # New opt-in marker in the owned manifest. Legacy registrations remain
+        # inert until explicitly re-enabled. Never infer consent from a grant.
+        store=GrantStore();store._directory()
+        with os.fdopen(store._open_private(store.root/('.hooks-install-'+profile+'.json'),os.O_RDONLY|os.O_NONBLOCK),'rb') as stream:
+            record=json.loads(stream.read(16385))
+        if not isinstance(record,dict) or record.get('host')!=profile or record.get('enabled') is not True:return
+        HookAdapter(store).handle(profile,json.loads(raw))
     except Exception:pass

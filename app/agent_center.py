@@ -187,9 +187,12 @@ class AgentCenter(Gtk.Box):
             self.integration_group.add(row);self.integration_rows.append(row)
             if item['host'] in ('codex','zcode') and not item.get('blocked'):
                 try:
-                    hs=HookInstall(self.integrations).status(item['host']);hr=self._row(item['name']+' 自动联动','已注册 · 需宿主确认' if hs['managed'] else '未注册')
-                    hb=Gtk.Button(label='卸载联动' if hs['managed'] else '安装联动',valign=Gtk.Align.CENTER)
+                    hs=HookInstall(self.integrations).status(item['host']);hr=self._row(item['name']+' 自动联动','已启用（可选）' if hs['enabled'] else '旧注册已暂停 · 默认仅 MCP 主动调用' if hs['managed'] else '关闭 · 仅 MCP 主动调用')
+                    hb=Gtk.Button(label='卸载联动' if hs['managed'] else '启用联动',valign=Gtk.Align.CENTER)
                     hb.connect('clicked',lambda *_,h=item['host'],remove=hs['managed']:self._hook_preview(h,remove));hr.add_suffix(hb)
+                    if hs['managed'] and not hs['enabled']:
+                        enable=Gtk.Button(label='重新启用',valign=Gtk.Align.CENTER)
+                        enable.connect('clicked',lambda *_,h=item['host']:self._hook_preview(h,False));hr.add_suffix(enable)
                     self.integration_group.add(hr);self.integration_rows.append(hr)
                 except (OSError,ValueError,PolicyError):pass
     def refresh(self):

@@ -52,3 +52,20 @@ assert(normalizeNmcAir({aqi:'51',text:'良'}).aqi===51,'direct AQI');
 assert(normalizeNmcAir({data:{aqi:9999}})===null,'missing AQI');
 assert(forecastMode('hourly',s)==='hourly','explicit hourly opens even if missing');
 print('WEATHER_HOURLY_AIR_OK');
+
+const row=(time,temp,rain='-')=>'<div>'+time+'</div><img title="小雨"><div>'+rain+'</div><div>'+temp+'℃</div><div>2.3m/s</div><div>北风</div><div>81%</div>';
+// Published NMC desktop layout observed 2026-12-04: publication dates precede today,
+// repeated 11:00/14:00 blocks and explicit day boundaries.
+const multi='<div>闵行</div>发布时间：12-04 12:00<div>降水 气温 风速 风向 湿度</div>'+
+ row('17:00',20)+row('23:00',16)+row('05日02:00',16)+row('11:00',23)+row('14:00',26)+row('11:00',23)+row('14:00',26)+row('23:00',20)+
+ row('06日02:00',20)+row('23:00',18)+row('07日02:00',16)+row('17:00',14)+row('20:00',13)+row('23:00',12,'无降水')+
+ row('08日02:00',12)+row('05:00',11)+row('08:00',11)+row('11:00',13)+row('14:00',14)+row('17:00',13)+row('20:00',12)+row('23:00',10);
+const future=parseNmcHourlyPage(multi,Date.parse('2026-12-07T12:31:00Z'),'闵行');
+assert(future.length===8&&future[0].time==='2026-12-07T23:00'&&future.at(-1).time==='2026-12-08T20:00','published multi-day overlap');
+assert(future[0].precipitation===0&&future[0].description==='小雨','no precipitation and title');
+assert(parseNmcHourlyPage(multi,Date.parse('2026-12-15T12:31:00Z'),'闵行').length===0,'stale publication rejected');
+assert(parseNmcHourlyPage(multi,Date.parse('2026-12-07T12:31:00Z'),'浦东').length===0,'station mismatch');
+assert(parseNmcHourlyPage(html,now,'闵行').length===0,'undated station page rejected');
+const cross='<div>闵行 发布时间：12-31 12:00 降水 气温 风速 风向 湿度</div>'+row('23:00',5)+row('01日02:00',4);
+assert(parseNmcHourlyPage(cross,Date.parse('2026-12-31T13:00:00Z'),'闵行')[1].time==='2027-01-01T02:00','year boundary');
+print('NMC_PUBLISHED_DATE_OK');

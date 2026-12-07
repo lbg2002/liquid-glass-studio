@@ -16,7 +16,7 @@ class HookInstall:
     def status(self,host):
         path,manifest=self.paths(host)
         raw=read(manifest);record=obj(raw) if raw is not None else {}
-        return {'host':host,'path':str(path),'managed':raw is not None,'requiresTrust':host=='codex','renew':'PostToolUse' in record.get('groups',{})}
+        return {'host':host,'path':str(path),'managed':raw is not None,'enabled':record.get('enabled') is True,'requiresTrust':host=='codex','renew':'PostToolUse' in record.get('groups',{})}
     def apply(self,host,remove=False,renew=None):
         path,manifest=self.paths(host)
         with self.store._lock():
@@ -59,7 +59,7 @@ class HookInstall:
             if hooks:data['hooks']=hooks
             else:data.pop('hooks',None)
             new=None if remove and old.get('originalMissing') and not data else dump(data)
-            record=None if remove else dump({'host':host,'groups':desired,
+            record=None if remove else dump({'host':host,'enabled':True,'groups':desired,
                 'originalMissing':old.get('originalMissing',False) if old else raw is None,
                 'enabledWasMissing':old.get('enabledWasMissing',False) if old else original_enabled is None})
             # If uninstall leaves other hooks, never change their enabled state.

@@ -546,7 +546,7 @@ export class WorkflowProvider {
             const page=summary.stationPage||nmcForecastPage(cachedStation.url);
             if(page){
                 try{
-                    summary.hourly=parseNmcHourlyPage(await request(page,token,true));
+                    summary.hourly=parseNmcHourlyPage(await request(page,token,true),Date.now(),summary.stationCity);
                     if(summary.hourly.length)summary.hourlySource='中央气象台 · 3小时';
                 }catch(error){ /* Nonessential supplemental data. */ }
             }

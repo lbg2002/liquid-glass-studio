@@ -44,6 +44,10 @@ async def main():
                     r=data(await session.call_tool('result',{'handle':b['handle'],'wait_seconds':3}))
                     assert r['status']=='timed_out',r
                     await asyncio.sleep(.6)
+                    choice=data(await session.call_tool('ask',{'title':'接下来做什么？','mode':'choice','options':[{'id':'code','label':'编写代码'},{'id':'paper','label':'分析论文'},{'id':'cancel','label':'取消任务'}],'ttl':15}))
+                    selected=data(await session.call_tool('result',{'handle':choice['handle'],'wait_seconds':5}))
+                    assert selected['status']=='answered' and selected['action']=='paper',selected
+                    await asyncio.sleep(.6)
                     ongoing=data(await session.call_tool('activity_create',{'title':'cleanup on exit','ttl':120}))
                     assert 'handle' in ongoing
                     subprocess.run(admin+['revoke','qa'],env=env,check=True,capture_output=True)

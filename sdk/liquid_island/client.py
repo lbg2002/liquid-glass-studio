@@ -150,7 +150,7 @@ class AgentSession:
             api=self.transport.call(['capabilities','--json'])
             self._check()
             return {'profile':self.profile,'scopes':grant['scopes'],'expiresAt':grant['expiresAt'],
-                'apiVersion':api.get('api',{}).get('apiVersion'),'ask':bool(api.get('ask')),'cards':bool(api.get('interactiveCards')),
+                'apiVersion':api.get('api',{}).get('apiVersion'),'managedActivities':'managed-agent-activities' in api.get('api',{}).get('capabilities',[]),'ask':bool(api.get('ask')),'cards':bool(api.get('interactiveCards')),
                 'maxTTLSeconds':120,'maxHandles':8,'maxRetainedHandles':32,'configKeys':sorted(CONFIG_KEYS),'transport':'direct-gio' if isinstance(self.transport,DirectTransport) else 'cli-compatible'}
     @audited
     def weather(self,period='current'):

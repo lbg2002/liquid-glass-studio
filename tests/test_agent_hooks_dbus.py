@@ -22,6 +22,9 @@ with tempfile.TemporaryDirectory() as directory:
         call(admin+['grant','codex','--scope','display'])
         event('UserPromptSubmit');assert not rows()
         call(admin+['grant','codex','--scope','display','--scope','hooks','--replace'])
+        event('UserPromptSubmit');assert not rows(), 'legacy or unregistered hook must stay inactive'
+        marker=Path(directory)/'liquid-shell'/'agent-grants'/'.hooks-install-codex.json'
+        marker.write_text(json.dumps({'host':'codex','enabled':True}));marker.chmod(0o600)
         event('UserPromptSubmit')
         current=rows();assert len(current)==1 and current[0]['kind']=='progress' and 'progress' not in current[0],current
         assert current[0]['silent'] is True

@@ -30,48 +30,66 @@ export function nmcForecastPage(url) {
 }
 // Known rendered NMC table: time, optional condition image, rain, temperature,
 // wind speed, direction, humidity. Reject incomplete records, never use passedchart.
-export function parseNmcHourlyPage(html,now=Date.now()) {
+export function parseNmcHourlyPage(html,now=Date.now(),stationName='') {
     if(typeof html!=='string'||html.length>2097152)return [];
     const tokens=html.replace(/<!--[\s\S]*?-->/g,'').replace(/<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,'')
         .replace(/<img\b[^>]*>/gi,tag=>{
-            const alt=tag.match(/\balt\s*=\s*["']([^"']+)["']/i)?.[1]||'';
-            return /^(?:晴|多云|阴|雨夹雪|阵雨|雷阵雨|小雨|中雨|大雨|暴雨|小雪|中雪|大雪|雾|霾)$/.test(alt)?' '+alt+' ':' ';
+            const desc=tag.match(/\b(?:alt|title)\s*=\s*["']([^"']+)["']/i)?.[1]||'';
+            return /^(?:晴|多云|阴|雨夹雪|阵雨|雷阵雨|小雨|中雨|大雨|暴雨|小雪|中雪|大雪|雾|霾)$/.test(desc)?' '+desc+' ':' ';
         })
-        .replace(/<[^>]+>/g,' ').replace(/&nbsp;|&#160;/gi,' ').replace(/&deg;|&#176;/gi,'°')
+        .replace(/<[^>]+>/g,' ').replace(/&nbsp;|&#160;|&#xA0;/gi,' ').replace(/&deg;|&#176;/gi,'°')
         .replace(/&#8451;|&#x2103;/gi,'℃').replace(/\s+/g,' ').trim();
-    const anchor=/降水\s*气温\s*风速\s*风向\s*湿度/.exec(tokens);
+    const anchor=/降水\s*气温\s*风速\s*风向\s*(?:相对)?湿度/.exec(tokens);
     if(!anchor)return [];
+    const before=tokens.slice(0,anchor.index);
+    if(stationName&&!before.includes(stationName))return [];
     const local=new Date(now+28800000), today=local.toISOString().slice(0,10);
     const current=local.toISOString().slice(0,16),limit=new Date(local.getTime()+86400000).toISOString().slice(0,16);
-    // NMC table can begin with today's elapsed slots; explicit day labels
-    // identify midnight. Ignore stale/nonmatching dates rather than invent a date.
+    const midnight=Date.parse(today+'T00:00:00Z'),DAY=86400000;
+    const publication=[...before.matchAll(/发布时间\s*[:：]?\s*(?:(\d{4})[-/年])?(\d{1,2})[-/月](\d{1,2})日?\s+\d{1,2}:\d{2}/g)].at(-1);
+    let base=midnight;
+    if(publication){
+        const [,year,month,date]=publication;
+        const candidates=Array.from({length:9},(_,i)=>midnight+(i-7)*DAY).filter(ts=>{
+            const d=new Date(ts);return (!year||d.getUTCFullYear()===+year)&&d.getUTCMonth()+1===+month&&d.getUTCDate()===+date;
+        });
+        if(candidates.length!==1)return [];
+        base=candidates[0];
+    }else if(stationName){
+        // Production fetch: never relabel an undated/stale page as today's data.
+        return [];
+    }
     const raw=tokens.slice(anchor.index+anchor[0].length);
-    const re=/(?:(\d{1,2})日\s*)?(\d{2}:\d{2})\s*(?:(晴|多云|阴|雨夹雪|阵雨|雷阵雨|小雨|中雨|大雨|暴雨|小雪|中雪|大雪|雾|霾)\s+)?([-—]|\d+(?:\.\d+)?\s*mm)\s*(-?\d+(?:\.\d+)?\s*(?:℃|°C))\s*([-—]|\d+(?:\.\d+)?\s*m\/s)\s*([^\s%]{1,12})\s*([-—]|\d+(?:\.\d+)?\s*%)/g;
-    let day=new Date(local.getTime());day.setUTCHours(0,0,0,0);
-    let prev=-1;const out=[];
+    const re=/(?:(\d{1,2})日\s*)?(\d{2}:\d{2})\s*(?:(晴|多云|阴|雨夹雪|阵雨|雷阵雨|小雨|中雨|大雨|暴雨|小雪|中雪|大雪|雾|霾)\s+)?(无降水|[-—–]+|\d+(?:\.\d+)?\s*mm)\s*(-?\d+(?:\.\d+)?\s*(?:℃|°\s*C))\s*([-—–]+|\d+(?:\.\d+)?\s*m\s*\/\s*s)\s*([^\s%]{1,12})\s*([-—–]+|\d+(?:\.\d+)?\s*%)/g;
+    let day=base,prev=-1;const out=new Map();
     for(const match of raw.matchAll(re)){
         const [,explicit,time,description,rain,temp,speed,wind,humidity]=match;
         if(!clockText(time))continue;
         const min=Number(time.slice(0,2))*60+Number(time.slice(3));
         if(explicit){
-            const candidates=[0,1,2].map(i=>new Date(Date.parse(today+'T00:00:00Z')+i*86400000));
-            const target=candidates.find(d=>d.getUTCDate()===Number(explicit));
-            if(!target)break;
-            day=target;
-        }else if(prev>=0&&min<prev)day=new Date(day.getTime()+86400000);
+            // Explicit dates may precede today, including previous month/year.
+            const candidate=Array.from({length:10},(_,i)=>day+(i-1)*DAY)
+                .find(ts=>new Date(ts).getUTCDate()===Number(explicit));
+            if(candidate===undefined||candidate<base||candidate>midnight+DAY) {
+                if(candidate!==undefined&&candidate>midnight+DAY)break;
+                continue;
+            }
+            day=candidate;
+        }else if(prev>=21*60&&min<=6*60)day+=DAY;
+        // An overlapping block may rewind from 14:00 to 11:00 on the SAME day.
         prev=min;
-        const stamp=day.toISOString().slice(0,10)+'T'+time;
+        const stamp=new Date(day).toISOString().slice(0,10)+'T'+time;
         if(stamp>limit)break;
-        if(stamp<current||out.some(x=>x.time===stamp))continue;
-        const num=s=>weatherNumber(String(s).replace(/\s*(?:mm|℃|°C|m\/s|%)$/,'').trim());
+        if(stamp<current||out.has(stamp))continue;
+        const num=s=>weatherNumber(String(s).replace(/\s*(?:mm|℃|°\s*C|m\s*\/\s*s|%)$/,'').trim());
         const temperature=num(temp);
         if(temperature===null||temperature<-90||temperature>65)continue;
         const direction=/^(?:无持续风向|静风|[东西南北]{1,3}风|偏[东西南北]风|[-—])$/.test(wind)?str(wind):'';
-        const h=num(humidity),p=num(rain),ws=num(speed);
-        out.push({time:stamp,temperature,description:description||'',precipitation:p!==null&&p>=0?p:null,
+        const h=num(humidity),p=rain==='无降水'?0:num(rain),ws=num(speed);
+        out.set(stamp,{time:stamp,temperature,description:description||'',precipitation:p!==null&&p>=0?p:null,
             windSpeed:ws!==null&&ws>=0?ws:null,wind:direction,humidity:h!==null&&h>=0&&h<=100?h:null});
     }
-    return out.slice(0,24);
+    return [...out.values()].sort((a,b)=>a.time.localeCompare(b.time)).slice(0,24);
 }
 export function clockText(x) {
     const m = String(x || '').match(/(?:^|[ T])(\d{2}):(\d{2})(?::\d{2})?(?:$|[Z+])/);
