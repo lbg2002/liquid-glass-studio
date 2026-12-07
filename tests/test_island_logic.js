@@ -349,3 +349,13 @@ assert(agentPillPresentation(wa,[wa,{...wb,kind:'status'}])===wa,'completed item
 assert(agentPillPresentation(wa,[wa,{...wb,agentInteraction:'confirm'}])===wa,'question excluded');
 assert(agentPillPresentation(merged[0],[wa,wb,merged[0]])===merged[0],'media primary not replaced');
 print('AGENT_PILL_GROUP_OK');
+
+import {questionCardMetrics} from '../extension/island/islandLogic.js';
+const choices=[{id:'code',label:'编写代码'},{id:'paper',label:'分析论文'},{id:'cancel',label:'取消任务'}];
+const compact=questionCardMetrics({islandCardWidth:640,islandCardFontSize:18},1920,{agentInteraction:'choice',actions:choices});
+if(compact.width!==480||compact.height>=205||compact.rowHeight<36)throw Error('compact question geometry');
+const verbose=questionCardMetrics({islandCardWidth:640,islandCardFontSize:26},400,{agentInteraction:'choice',actions:choices,body:'请先查看论文内容并确认下一步任务。'.repeat(10)});
+if(verbose.width>342||verbose.height<=compact.height||verbose.height>620)throw Error('narrow / large font question geometry');
+const input=questionCardMetrics({},1920,{agentInteraction:'input',actions:[]});
+if(input.height<=60||input.height>=compact.height)throw Error('input button geometry');
+print('QUESTION_CARD_METRICS_OK');

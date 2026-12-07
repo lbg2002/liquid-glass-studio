@@ -30,3 +30,5 @@ Follow-up: actual temporary Git repository staging/apply/rollback regression, di
 3.0.1 diagnostic candidate: system Python CLI shebang, sanitized error classification, Shell activity exception stack, disposal guards and explicit ScrollView child attachment; reported actual GNOME 50 notify failure not yet reproduced. CI and owner desktop retest required before publication.
 
 3.0.1: owner's live notify/progress/weather/view passed after full GNOME logout/login and API 1.2; choice failed on original desktop. New strict options schema, three Chinese choice roundtrip on isolated D-Bus fixture (simulated click only), separate native action containers, opt-in migration for Hooks, dated NMC station table parser and diagnostics. Actual desktop choice and actual live forecast fetch after update require owner retest.
+
+Owner verified choice card displays and can be selected on GNOME desktop (2026-12-07). 3.0.2 visual-only polish: compact native header and choice layout, separate close control, adaptive bounds. Retest live geometry and selection; isolated CI does not establish visual fidelity.

@@ -274,7 +274,58 @@ export class DynamicStyle {
 .ls-island-card-center {
     spacing: 4px;
 }
-.ls-island-agent-rows { spacing: 6px; padding: 4px 0; }
+.ls-island-rich-card .ls-island-card-inner {
+    padding: 12px 16px;
+    spacing: 0;
+}
+.ls-island-rich-card .ls-island-card-center { spacing: 6px; }
+.ls-island-rich-card .ls-island-card-top { spacing: 8px; }
+.ls-island-rich-card .ls-island-card-title {
+    font-size: ${Math.max(14,cardFontPx)}px;
+    font-weight: 600;
+}
+.ls-island-rich-card .ls-island-card-tag {
+    font-size: ${Math.max(11,cardFontPx-5)}px;
+    font-weight: 500;
+    padding: 2px 7px;
+    background-color: transparent;
+    color: ${fgMuted};
+}
+.ls-island-agent-header-icon { color: ${fgMuted}; }
+.ls-island-agent-header-close {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border-radius: 999px;
+    background-color: transparent;
+    color: ${fgMuted};
+}
+.ls-island-agent-header-close:hover,
+.ls-island-agent-header-close:focus {
+    background-color: ${chipHoverBg};
+    color: ${fgPrimary};
+}
+.ls-island-agent-actions { spacing: 6px; padding: 3px 0 0 0; }
+.ls-island-agent-option {
+    min-height: ${Math.max(36,cardFontPx+16)}px;
+    padding: 0 12px;
+    border-radius: 10px;
+    background-color: ${chipBg};
+    border: 1px solid ${rimSide};
+    color: ${fgPrimary};
+    font-size: ${Math.max(13,cardFontPx-2)}px;
+    font-weight: 500;
+    transition-duration: 100ms;
+}
+.ls-island-agent-option:hover,
+.ls-island-agent-option:focus {
+    background-color: ${chipHoverBg};
+    border-color: ${rimShimmer};
+}
+.ls-island-agent-option:active { background-color: rgba(87,215,232,0.24); }
+.ls-island-agent-option-row { spacing: 10px; }
+.ls-island-agent-option-arrow { color: ${fgMuted}; }
+.ls-island-agent-rows { spacing: 6px; padding: 2px 0; }
 .ls-island-agent-metric { spacing: 10px; }
 .ls-island-agent-value { font-size: 15px; font-weight: 700; color: ${fgPrimary}; }
 .ls-island-agent-progress { height: 5px; border-radius: 3px; background-color: rgba(150,180,210,0.22); }

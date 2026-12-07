@@ -1,7 +1,7 @@
 name: Candidate checks
 on:
   push:
-    branches: [main, island-experience-2.1-rc, agent-cli-2.3-rc, agent-interaction-2.4-rc, agent-ecosystem-2.5-rc, agent-center-2.6-rc, local-agent-2.7-rc, local-agent-2.8-rc, agent-workspace-2.9-rc, agent-runtime-2.9.1-rc, agent-integration-2.9.2-rc, maintenance-2.9.3-rc, release-3.0, fix-3.0.1-local-agent]
+    branches: [main, island-experience-2.1-rc, agent-cli-2.3-rc, agent-interaction-2.4-rc, agent-ecosystem-2.5-rc, agent-center-2.6-rc, local-agent-2.7-rc, local-agent-2.8-rc, agent-workspace-2.9-rc, agent-runtime-2.9.1-rc, agent-integration-2.9.2-rc, maintenance-2.9.3-rc, release-3.0, fix-3.0.1-local-agent, polish-3.0.2-agent-cards]
   pull_request:
     branches: [main]
 permissions:
@@ -57,12 +57,12 @@ jobs:
       - name: Package verified candidate source
         run: |
           mkdir -p dist
-          git archive --format=tar.gz --prefix=liquid-glass-studio/ -o dist/liquid-shell-3.0.1.tar.gz HEAD
+          git archive --format=tar.gz --prefix=liquid-glass-studio/ -o dist/liquid-shell-3.0.2.tar.gz HEAD
       - name: Upload candidate (not a stable release)
         uses: actions/upload-artifact@v4
         with:
-          name: liquid-shell-3.0.1
-          path: dist/liquid-shell-3.0.1.tar.gz
+          name: liquid-shell-3.0.2
+          path: dist/liquid-shell-3.0.2.tar.gz
   publish:
     # Only the verified main commit with an explicitly committed release manifest.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -80,9 +80,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test -f docs/RELEASE-3.0.1.md
+          test -f docs/RELEASE-3.0.2.md
           version="$(python3 -c 'import json; print(json.load(open("extension/metadata.json"))["version-name"])')"
-          test "$version" = "3.0.1"
+          test "$version" = "3.0.2"
           tag="v$version"
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release already exists; not replacing it."
@@ -91,4 +91,4 @@ jobs:
           mkdir -p dist
           git archive --format=tar.gz --prefix=liquid-glass-studio/ -o "dist/liquid-shell-$version.tar.gz" HEAD
           (cd dist && sha256sum "liquid-shell-$version.tar.gz" > SHA256SUMS)
-          gh release create "$tag" "dist/liquid-shell-$version.tar.gz" dist/SHA256SUMS --target "$GITHUB_SHA" --title "Liquid Glass Studio $version" --notes-file docs/RELEASE-3.0.1.md --latest
+          gh release create "$tag" "dist/liquid-shell-$version.tar.gz" dist/SHA256SUMS --target "$GITHUB_SHA" --title "Liquid Glass Studio $version" --notes-file docs/RELEASE-3.0.2.md --latest

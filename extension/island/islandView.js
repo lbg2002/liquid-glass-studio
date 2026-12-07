@@ -19,6 +19,7 @@ import {
     whaleFrame,
     pushToastId,
     resolveIslandCardStyle,
+    questionCardMetrics,
     selectToastActivities,
 } from './islandLogic.js';
 import { IslandToolsPanel } from './islandToolsPanel.js';
@@ -741,8 +742,16 @@ export class IslandView {
         });
         tagLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
 
+        const agentHeaderIcon=new St.Icon({icon_name:'dialog-question-symbolic',icon_size:18,
+            style_class:'ls-island-agent-header-icon',y_align:Clutter.ActorAlign.CENTER,visible:false});
+        const agentCloseBtn=new St.Button({style_class:'ls-island-agent-header-close',
+            child:new St.Icon({icon_name:'window-close-symbolic',icon_size:14}),
+            reactive:true,can_focus:true,visible:false,y_align:Clutter.ActorAlign.CENTER});
+        agentCloseBtn.set_accessible_name?.('关闭交互卡片');
+        topRow.add_child(agentHeaderIcon);
         topRow.add_child(titleLabel);
         topRow.add_child(tagLabel);
+        topRow.add_child(agentCloseBtn);
 
         const midRow = new St.BoxLayout({
             style_class: 'ls-island-card-mid',
@@ -844,6 +853,9 @@ export class IslandView {
             bodyBtn,
             titleLabel,
             tagLabel,
+            agentHeaderIcon,
+            agentCloseBtn,
+            midRow,
             subLabel,
             timeLabel,
             progressHit,
@@ -895,7 +907,7 @@ export class IslandView {
         });
         rec.actionsBox = actionsBox;
         rec.normalActionsBox = actionsBox;
-        rec.richActionsBox = new St.BoxLayout({orientation:Clutter.Orientation.VERTICAL,style_class:'ls-island-card-right',x_expand:true,visible:false});
+        rec.richActionsBox = new St.BoxLayout({orientation:Clutter.Orientation.VERTICAL,style_class:'ls-island-agent-actions',x_expand:true,visible:false});
         centerCol.add_child(rec.richActionsBox);
 
         rightBox.add_child(mediaBox);
@@ -938,6 +950,12 @@ export class IslandView {
             this.collapse(false);
         };
 
+        agentCloseBtn.connect('clicked',()=>{
+            const target=rec.activity;
+            if(!target||!target.agentGeneration||!target.canDismiss)return;
+            this._toastIds=this._toastIds.filter(tid=>tid!==target.id);
+            this._callbacks.onDismissActivity?.(target);
+        });
         iconBtn.connect('clicked', activateCard);
         bodyBtn.connect('clicked', () => {
             if (rec.activity?.kind === 'notification')
@@ -1023,9 +1041,14 @@ export class IslandView {
             rec.titleLabel.clutter_text.set_text(titleText);
         }
 
-        const tagText = act.groupCount > 1
-            ? `${act.sourceLabel || '通知'} (${act.groupCount})`
-            : (act.sourceLabel || '');
+        const rich=Boolean(act.agentGeneration&&(act.agentInteraction||act.agentComponents?.length));
+        const question=Boolean(rich&&act.agentInteraction);
+        const source=act.sourceLabel||'';
+        const shortSource=source.replace(/^Agent\s*·\s*/i,'');
+        const knownNames={zcode:'ZCode',codex:'Codex',dsh:'DeepSeek'};
+        const tagText=rich?(knownNames[shortSource]||shortSource):act.groupCount>1
+            ? `${act.sourceLabel||'通知'} (${act.groupCount})`
+            : source;
         if (last.tag !== tagText) {
             last.tag = tagText;
             rec.tagLabel.visible = Boolean(tagText);
@@ -1036,7 +1059,10 @@ export class IslandView {
         const subText = (isNotif||act.agentInteraction)
             ? (act.body || act.subtitle || '')
             : (act.subtitle || act.body || '');
-        const rich=Boolean(act.agentGeneration&&(act.agentInteraction||act.agentComponents?.length));
+        rec.midRow.visible=!rich||Boolean(subText||act.durationMs>0||act.countdownEndMs>0);
+        rec.agentHeaderIcon.visible=rich;
+        rec.agentHeaderIcon.icon_name=act.iconName||'dialog-question-symbolic';
+        rec.agentCloseBtn.visible=rich&&Boolean(act.canDismiss);
         const multiLine = rich || (isNotif && (Number(this._config?.islandCardHeight) || 104) >= 84);
         if (last.multiLine !== multiLine) {
             last.multiLine = multiLine;
@@ -1068,20 +1094,27 @@ export class IslandView {
                 : 'media-playback-start-symbolic';
         }
 
-        this._syncAgentRows(rec,act,rich);
+        this._syncAgentRows(rec,act,rich,question);
         this._rebuildCardActions(rec, act);
         this._updateCardProgress(rec);
         this._syncCardKnob(rec);
     }
 
-    _syncAgentRows(rec,act,rich){
+    _syncAgentRows(rec,act,rich,question){
         const components=rich?(act.agentComponents||[]):[];
-        const sig=JSON.stringify([rich,components,act.agentInteraction||'',act.body||'',act.subtitle||'',act.actions?.length||0,
-            act.accentHex||'',this._config?.islandCardWidth,this._config?.islandCardFontSize]);
+        const monitor=Main.layoutManager.primaryMonitor??Main.layoutManager.currentMonitor;
+        const metrics=question?questionCardMetrics(this._config,monitor?.width||1920,act):null;
+        const sig=JSON.stringify([rich,question,metrics,components,act.agentInteraction||'',act.body||'',act.subtitle||'',act.actions?.length||0,
+            act.canDismiss,act.accentHex||'',this._config?.islandCardWidth,this._config?.islandCardFontSize]);
         if(sig===rec.last.agentRows)return;
         rec.last.agentRows=sig;
         rec.agentRows.destroy_all_children();
         rec.agentRows.visible=rich&&components.some(x=>x.type!=='button');
+        rec.iconBtn.visible=!rich;
+        rec.centerCol.y_align=rich?Clutter.ActorAlign.START:Clutter.ActorAlign.CENTER;
+        rec.root.x_align=question?Clutter.ActorAlign.CENTER:Clutter.ActorAlign.FILL;
+        if(rich)rec.root.add_style_class_name('ls-island-rich-card');else rec.root.remove_style_class_name('ls-island-rich-card');
+        if(question)rec.root.add_style_class_name('ls-island-question-card');else rec.root.remove_style_class_name('ls-island-question-card');
         // Rich cards retain the original glass/lens actors and use bounded
         // vertical native widgets. Ordinary notification geometry is untouched.
         if(rich){
@@ -1135,8 +1168,11 @@ export class IslandView {
             const prompt=act.body||act.subtitle||'';
             const charsPerLine=Math.max(12,Math.floor(((Number(this._config?.islandCardWidth)||640)-160)/font));
             const promptLines=Math.max(1,Math.ceil(prompt.length/charsPerLine),prompt.split('\n').length);
-            const height=Math.min(620,Math.max(120,Math.ceil(68+promptLines*(font+6)+rows*(font+9)+((act.actions?.length||0)+(act.canDismiss?1:0))*42+(act.agentInteraction==='input'?42:0)+40)));
-            rec.root.set_style('height: '+height+'px; min-height: '+height+'px; max-height: '+height+'px;');
+            const height=metrics?.height??Math.min(620,Math.max(100,Math.ceil(48+promptLines*(font+6)+rows*(font+9)+(act.actions?.length||0)*42+24)));
+            // Minimum height leaves room for real St text wrapping (including CJK)
+            // and large font preferences, rather than clipping long prompt text.
+            const widthStyle=metrics?'width: '+metrics.width+'px; min-width: '+metrics.width+'px; max-width: '+metrics.width+'px; ':'';
+            rec.root.set_style(widthStyle+'height: auto; min-height: '+height+'px; max-height: 620px;');
         }else{
             if(rec.actionsBox!==rec.normalActionsBox){
                 rec.richActionsBox.destroy_all_children();
@@ -1160,7 +1196,8 @@ export class IslandView {
         const otpCode = act.otpCode && this._config?.islandNotifOtpCopy !== false ? String(act.otpCode) : '';
         const showSnooze = act.kind === 'notification' && this._config?.islandNotifSnooze !== false;
         const showReply = Boolean(act.supportsReply && (act.agentInteraction==='input'||this._config?.islandNotifQuickReply !== false));
-        const canDismiss = act.kind === 'notification' || Boolean(act.canDismiss);
+        const rich=rec.actionsBox===rec.richActionsBox;
+        const canDismiss = !rich&&(act.kind === 'notification' || Boolean(act.canDismiss));
         const sig = JSON.stringify({
             kind: act.kind,
             id: act.id,
@@ -1168,6 +1205,7 @@ export class IslandView {
             showSnooze,
             showReply,
             generation: act.agentGeneration,
+            rich,
             actions: actions.map(a => `${a.id}:${a.label}`),
             canDismiss,
         });
@@ -1198,7 +1236,7 @@ export class IslandView {
 
         if (showReply) {
             const replyBtn = new St.Button({
-                style_class: act.agentInteraction==='input'?'ls-island-mini-action':'ls-island-mini-snooze',
+                style_class: act.agentInteraction==='input'?'ls-island-agent-option':'ls-island-mini-snooze',
                 ...(act.agentInteraction==='input'?{label:'输入回复'}:{child:new St.Icon({icon_name: 'mail-reply-sender-symbolic', icon_size: 12})}),
                 reactive: true,
                 can_focus: true,
@@ -1246,11 +1284,20 @@ export class IslandView {
 
         for (const item of actions) {
             const btn = new St.Button({
-                label: item.label,
-                style_class: 'ls-island-mini-action',
-                reactive: true,
-                can_focus: true,
+                ...(rich?{}:{label:item.label}),
+                style_class:rich?'ls-island-agent-option':'ls-island-mini-action',
+                reactive:true,can_focus:true,
+                x_expand:rich,
             });
+            if(rich){
+                const line=new St.BoxLayout({style_class:'ls-island-agent-option-row',x_expand:true});
+                const text=new St.Label({text:item.label,x_expand:true,y_align:Clutter.ActorAlign.CENTER});
+                text.clutter_text.ellipsize=Pango.EllipsizeMode.END;
+                line.add_child(text);
+                line.add_child(new St.Icon({icon_name:'go-next-symbolic',icon_size:13,style_class:'ls-island-agent-option-arrow',y_align:Clutter.ActorAlign.CENTER}));
+                btn.set_child(line);
+                btn.set_accessible_name?.(item.label);
+            }
             btn.connect('clicked', () => {
                 const target = rec.activity;
                 if (!target)

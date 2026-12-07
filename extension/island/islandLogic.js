@@ -725,3 +725,20 @@ export function shouldToastDbusActivity(prevRec, nextRec, payload = {}) {
         return true;
     return prevRec.title !== nextRec.title || prevRec.body !== nextRec.body;
 }
+
+/** Compact native question geometry; logical pixels, never fabricate rows. */
+export function questionCardMetrics(config={},monitorWidth=1920,act={}) {
+    const configuredWidth=Math.max(360,Math.min(820,Number(config.islandCardWidth)||640));
+    const width=Math.min(480,Math.max(266,Math.max(300,Math.min(configuredWidth,monitorWidth-56))-2));
+    const font=Math.max(12,Math.min(26,Number(config.islandCardFontSize)||18));
+    const rowHeight=Math.max(36,font+16);
+    const prompt=String(act.body||act.subtitle||'');
+    const capacity=Math.max(8,(width-40)/font);
+    const lines=prompt?prompt.split('\n').reduce((sum,line)=>{
+        const units=Array.from(line).reduce((n,ch)=>n+(/[^\x00-\x7f]/.test(ch)?1:0.56),0);
+        return sum+Math.max(1,Math.ceil(units/capacity));
+    },0):0;
+    const actions=Math.min(3,Array.isArray(act.actions)?act.actions.length:0)+(act.agentInteraction==='input'?1:0);
+    const height=Math.min(620,Math.ceil(24+Math.max(30,font+12)+(lines?lines*(font+5)+7:0)+(actions?8+actions*rowHeight+(actions-1)*6:0)));
+    return {width,font,rowHeight,height};
+}
