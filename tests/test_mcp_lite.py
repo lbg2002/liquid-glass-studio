@@ -28,6 +28,19 @@ class Tests(unittest.TestCase):
         for args in ({'title':'a','ttl':True},{'title':'a','ttl':121},{'title':'a','token':'bad'},{'title':12},{}):
             self.assertTrue(self.req('tools/call',{'name':'notify','arguments':args})['result']['isError'])
         self.assertFalse(self.stub.calls)
+    def test_error_classification(self):
+        from liquid_island.client import IslandError
+        self.initialize()
+        def fail(**args):raise IslandError('private-token','RENDER_FAILED')
+        self.stub.notify=fail
+        r=self.req('tools/call',{'name':'notify','arguments':{'title':'ZCode 连接成功','ttl':15}})['result']
+        self.assertTrue(r['isError'])
+        self.assertEqual(json.loads(r['content'][0]['text'])['code'],'RENDER_FAILED')
+        self.assertNotIn('private-token',json.dumps(r))
+        denied=self.req('tools/call',{'name':'weather'})['result']
+        self.assertEqual(json.loads(denied['content'][0]['text'])['code'],'PERMISSION_DENIED')
+        invalid=self.req('tools/call',{'name':'notify','arguments':{'title':'a','ttl':True}})['result']
+        self.assertEqual(json.loads(invalid['content'][0]['text'])['code'],'INVALID_ARGUMENTS')
     def test_framing(self):
         out=io.BytesIO()
         self.s.run(io.BytesIO(b'{"jsonrpc":"2.0","jsonrpc":"2.0"}\n'+b'['+b'x'*LIMIT+b'\n'),out)

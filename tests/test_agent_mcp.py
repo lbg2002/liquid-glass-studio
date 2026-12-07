@@ -34,7 +34,7 @@ async def main():
                     assert data(caps)['transport']=='direct-gio'
                     monitor=json.loads(subprocess.check_output(admin+['status'],env=env))
                     assert monitor['sessions'][0]['profile']=='qa' and monitor['sessions'][0]['authorized']
-                    a=data(await session.call_tool('notify',{'title':'MCP test','ttl':5}))
+                    a=data(await session.call_tool('notify',{'title':'ZCode 连接成功','body':'MCP 通信测试','ttl':15}))
                     assert 'handle' in a and 'token' not in a
                     denied=await session.call_tool('config_set',{'key':'island-idle-style','value':'weather','dry_run':False})
                     assert denied.isError

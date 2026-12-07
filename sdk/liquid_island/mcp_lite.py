@@ -5,7 +5,7 @@ Requests are served sequentially; bounded waits, no concurrent cancellation.
 import json
 import math
 import sys
-from .client import AgentSession, DirectTransport, IslandError
+from .client import AgentSession, DirectTransport, IslandError, SAFE_ERRORS
 from .policy import PolicyError
 
 VERSIONS=('2024-11-05','2025-03-26','2025-06-18','2025-11-25')
@@ -107,9 +107,13 @@ class Server:
             args=args_for(props,params.get('arguments',{}))
             result=getattr(self.session,target)(**args)
             return self.response(id,self.tool_result(result))
-        except (PolicyError,IslandError,ValueError,TypeError,OverflowError):
-            # No arguments, tokens or raw exception text in protocol errors.
-            return self.response(id,self.tool_result({'ok':False,'error':'Local request denied or invalid'},True))
+        except PolicyError:
+            return self.response(id,self.tool_result({'ok':False,'code':'PERMISSION_DENIED','error':'Grant missing, expired, replaced or insufficient'},True))
+        except IslandError as exc:
+            code=exc.code if exc.code in SAFE_ERRORS else 'LOCAL_INTERFACE'
+            return self.response(id,self.tool_result({'ok':False,'code':code,'error':SAFE_ERRORS[code]},True))
+        except (ValueError,TypeError,OverflowError):
+            return self.response(id,self.tool_result({'ok':False,'code':'INVALID_ARGUMENTS','error':'Invalid tool arguments; consult tools/list'},True))
         except Exception:
             return self.response(id,self.tool_result({'ok':False,'error':'Local interface failed'},True))
     def run(self,source,sink):

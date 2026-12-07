@@ -362,11 +362,11 @@ export class IslandView {
         this._scrollView = new St.ScrollView({
             style_class: 'ls-island-scroll',
             hscrollbar_policy: St.PolicyType.NEVER,
-            vscrollbar_policy: St.PolicyType.NEVER,
+            vscrollbar_policy: St.PolicyType.AUTOMATIC,
             overlay_scrollbars: true,
             x_expand: true,
-            child: this._stackBox,
         });
+        this._scrollView.set_child(this._stackBox);
 
         this._footerRow = new St.BoxLayout({
             style_class: 'ls-island-stack-footer',
@@ -1708,7 +1708,6 @@ export class IslandView {
         }
 
         this._scrollView.visible = cards.length > 0;
-        this._scrollView.vscrollbar_policy = St.PolicyType.AUTOMATIC;
 
         const showFooter = this._mode === 'expanded' && this._unreadNotifCount > 1;
         this._footerRow.visible = showFooter;

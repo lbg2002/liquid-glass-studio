@@ -19,7 +19,28 @@ CONFIG_KEYS=frozenset(('island-idle-style','island-signature-text','island-signa
     'island-weather-solar-tint','island-weather-show-city','island-weather-compact',
     'island-expand-trigger','island-animation-style','island-whale-period-sec'))
 class IslandError(RuntimeError):
-    pass
+    def __init__(self,message,code='INVALID_REQUEST'):
+        super().__init__(message)
+        self.code=code
+
+SAFE_ERRORS={
+    'INVALID_REQUEST':'Invalid local tool parameters or session handle',
+    'INVALID':'Activity payload rejected by the desktop',
+    'FORBIDDEN':'Activity ownership rejected',
+    'NOT_FOUND':'Activity expired, dismissed or not found',
+    'EXISTS':'Activity already exists',
+    'LIMIT':'Too many managed activities',
+    'RATE_LIMIT':'Request rate limited; wait before retrying',
+    'IMMUTABLE':'Interactive activity cannot be edited',
+    'REJECTED':'Desktop refused the activity',
+    'RENDER_FAILED':'Desktop failed to update the activity view; see GNOME Shell journal',
+    'DBUS_FAILED':'Desktop D-Bus call failed; check liquid-ctl doctor',
+    'LOCAL_INTERFACE':'Local interface failed; check liquid-ctl doctor',
+}
+def transport_error(exc):
+    code=getattr(exc,'code','LOCAL_INTERFACE')
+    if code not in SAFE_ERRORS:code='LOCAL_INTERFACE'
+    return IslandError(SAFE_ERRORS[code],code)
 
 class CliTransport:
     def __init__(self,cli_path=None,python='/usr/bin/python3'):
@@ -55,12 +76,12 @@ class DirectTransport:
         try:
             return self.api['execute_agent_local'](args,token)
         except (ValueError,OSError,RuntimeError,SystemExit) as exc:
-            raise IslandError('Local interface rejected request; check parameters and liquid-ctl doctor') from exc
+            raise transport_error(exc) from exc
     def card(self,payload,token=None):
         try:
             return self.api['execute_card_local'](payload,token)
         except (ValueError,OSError,RuntimeError,SystemExit) as exc:
-            raise IslandError('Local interface rejected card') from exc
+            raise transport_error(exc) from exc
 
 def default_transport():
     # Compatibility for existing isolated MCP venvs without distro PyGObject.
@@ -94,14 +115,14 @@ class AgentSession:
     def _mutation(self,scope):
         self._check(scope)
         now=self.clock()
-        if now-self._last_mutation<.5:raise IslandError('Rate limited: wait at least 500ms between mutations')
+        if now-self._last_mutation<.5:raise IslandError('Rate limited: wait at least 500ms between mutations','RATE_LIMIT')
         self._last_mutation=now
     def _new(self):
         now=self.clock()
         for h,row in list(self.handles.items()):
             if row['until']<=now:self.handles.pop(h,None)
         active=sum(row['activeUntil']>now for row in self.handles.values())
-        if active>=8:raise IslandError('At most eight active handles per session')
+        if active>=8:raise IslandError('At most eight active handles per session','LIMIT')
         # Preserve recent results without consuming active capacity; bounded retention.
         while len(self.handles)>=32:
             oldest=next((h for h,row in self.handles.items() if row['activeUntil']<=now),None)

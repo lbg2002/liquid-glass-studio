@@ -400,7 +400,11 @@ export class DbusActivityProvider {
             const raw=params[0];
             result=typeof raw==='string'&&raw.length<=16384?
                 this._agents.run(JSON.parse(raw)):agentError('INVALID','Request too large');
-        }catch(error){result=agentError('INVALID','Invalid activity request');}
+        }catch(error){
+            // Do not log payload, tokens or user text. Only the exception class and stack.
+            console.error('[Liquid Shell] Agent activity dispatch failed: '+(error?.name||'Error')+'\n'+(error?.stack||''));
+            result=agentError('RENDER_FAILED','Desktop activity dispatch failed; see GNOME Shell journal');
+        }
         invocation.return_value(new GLib.Variant('(s)',[JSON.stringify(result)]));
     }
 

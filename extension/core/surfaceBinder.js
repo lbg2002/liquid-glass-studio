@@ -41,7 +41,7 @@ export class SurfaceBinder {
     getStats() {
         let activeEffects = 0;
         for (const rec of this._bindings.values()) {
-            if (rec.effect && rec.actor.get_effects().includes(rec.effect))
+            if (!rec.destroyed && rec.effect && rec.actor.get_effects().includes(rec.effect))
                 activeEffects++;
         }
         return {
@@ -316,7 +316,7 @@ export class SurfaceBinder {
     }
 
     _ensureEffect(rec) {
-        if (!this._shadersAllowed())
+        if (rec.destroyed || rec.cleaning || !this._shadersAllowed())
             return null;
         if (rec.kind === 'panel' && !this._config?.topBarTouchLiquid)
             return null;
@@ -335,12 +335,13 @@ export class SurfaceBinder {
     _detachEffect(rec) {
         if (!rec.effect)
             return;
-        if (rec.actor.get_effects().includes(rec.effect)) {
-            rec.actor.remove_effect(rec.effect);
+        const effect = rec.effect;
+        rec.effect = null;
+        if (!rec.destroyed && rec.actor.get_effects().includes(effect)) {
+            rec.actor.remove_effect(effect);
             this._emitStats();
         }
-        rec.effect.destroy();
-        rec.effect = null;
+        effect.destroy();
     }
 
     _cancelCooldown(rec) {
@@ -352,10 +353,11 @@ export class SurfaceBinder {
 
     _scheduleDetach(rec) {
         this._cancelCooldown(rec);
+        if (rec.destroyed || rec.cleaning) return;
         const cooldown = Math.max(80, Number(this._config?.idleCooldownMs) || 260);
         rec.cooldownId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, cooldown, () => {
             rec.cooldownId = 0;
-            if (!rec.hovered && !rec.pressed)
+            if (!rec.destroyed && !rec.cleaning && !rec.hovered && !rec.pressed)
                 this._detachEffect(rec);
             return GLib.SOURCE_REMOVE;
         });
@@ -393,6 +395,7 @@ export class SurfaceBinder {
     }
 
     _beginHover(rec, event = null) {
+        if (rec.destroyed || rec.cleaning) return;
         if (this._effectiveMode === 'paused')
             return;
         if ((rec.kind === 'panel' || rec.kind === 'panel-btn') && !this._config?.topBarTouchLiquid)
@@ -441,6 +444,7 @@ export class SurfaceBinder {
     }
 
     _endHover(rec) {
+        if (rec.destroyed || rec.cleaning) return;
         if (!rec.hovered && !rec.pressed && !rec.effect && !rec.actor.has_style_class_name?.('lgs-hovered'))
             return;
 
@@ -489,6 +493,8 @@ export class SurfaceBinder {
             motionId: 0,
             signals: [],
             savedPivot: null,
+            destroyed: false,
+            cleaning: false,
         };
 
         this._applyClasses(rec);
@@ -514,7 +520,7 @@ export class SurfaceBinder {
             }
 
             rec.signals.push(actor.connect('button-press-event', (_a, event) => {
-                if (this._effectiveMode === 'paused')
+                if (rec.destroyed || rec.cleaning || this._effectiveMode === 'paused')
                     return Clutter.EVENT_PROPAGATE;
                 if ((kind === 'panel' || kind === 'panel-btn') && !this._config?.topBarTouchLiquid)
                     return Clutter.EVENT_PROPAGATE;
@@ -546,6 +552,7 @@ export class SurfaceBinder {
             }));
 
             rec.signals.push(actor.connect('button-release-event', () => {
+                if (rec.destroyed || rec.cleaning) return Clutter.EVENT_PROPAGATE;
                 rec.pressed = false;
                 actor.remove_style_class_name?.('lgs-pressed');
                 if (rec.effect) {
@@ -564,7 +571,7 @@ export class SurfaceBinder {
         }
 
         rec.signals.push(actor.connect('notify::mapped', () => {
-            if (!actor.mapped)
+            if (!rec.destroyed && !rec.cleaning && !actor.mapped)
                 this._resetInteraction(rec);
         }));
 
@@ -597,6 +604,10 @@ export class SurfaceBinder {
     }
 
     _cleanupRecord(rec, destroyed = false) {
+        if (destroyed) rec.destroyed = true;
+        if (rec.cleaning) return;
+        rec.cleaning = true;
+        this._bindings.delete(rec.actor);
         this._cancelCooldown(rec);
         if (!destroyed) {
             this._resetInteraction(rec);
@@ -623,8 +634,11 @@ export class SurfaceBinder {
             }
             this._detachEffect(rec);
         } else {
-            rec.effect?.destroy();
+            const effect = rec.effect;
+            rec.effect = null;
+            effect?.destroy();
         }
+        this._cancelCooldown(rec);
         rec.motionId = 0;
         rec.signals = [];
         this._bindings.delete(rec.actor);

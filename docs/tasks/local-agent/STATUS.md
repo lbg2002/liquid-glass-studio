@@ -26,3 +26,5 @@ Follow-up: isolated actual hook D-Bus test, lazy integration import for MCP star
 Follow-up: actual temporary Git repository staging/apply/rollback regression, dirty worktree refusal, schema compilation failure rollback, exact reviewed tag and no ignored-file overwrite. No actual published release or live GNOME update test.
 
 2.9.3 final CI 47812460751 passed. 3.0 release candidate adds graphical explicit switch/rollback helper, separate maintenance lock, pinned rollback refs, release packaging and CI-gated publication on main. Owner requests release for live acceptance. Native Rust, fully automatic DSH, live GNOME and long power benchmarks remain open; not represented as passed.
+
+3.0.1 diagnostic candidate: system Python CLI shebang, sanitized error classification, Shell activity exception stack, disposal guards and explicit ScrollView child attachment; reported actual GNOME 50 notify failure not yet reproduced. CI and owner desktop retest required before publication.

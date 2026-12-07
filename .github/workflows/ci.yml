@@ -1,7 +1,7 @@
 name: Candidate checks
 on:
   push:
-    branches: [main, island-experience-2.1-rc, agent-cli-2.3-rc, agent-interaction-2.4-rc, agent-ecosystem-2.5-rc, agent-center-2.6-rc, local-agent-2.7-rc, local-agent-2.8-rc, agent-workspace-2.9-rc, agent-runtime-2.9.1-rc, agent-integration-2.9.2-rc, maintenance-2.9.3-rc, release-3.0]
+    branches: [main, island-experience-2.1-rc, agent-cli-2.3-rc, agent-interaction-2.4-rc, agent-ecosystem-2.5-rc, agent-center-2.6-rc, local-agent-2.7-rc, local-agent-2.8-rc, agent-workspace-2.9-rc, agent-runtime-2.9.1-rc, agent-integration-2.9.2-rc, maintenance-2.9.3-rc, release-3.0, fix-3.0.1-local-agent]
   pull_request:
     branches: [main]
 permissions:
@@ -18,6 +18,8 @@ jobs:
           glib-compile-schemas --strict extension/schemas
           find extension tests -name '*.js' -print0 | while IFS= read -r -d '' f; do node --input-type=module --check < "$f" || exit 1; done
           /usr/bin/python3 -m py_compile app/*.py sdk/liquid_island/*.py bin/liquid-ctl bin/liquid-agent tests/*.py
+          test "$(head -n1 bin/liquid-ctl)" = '#!/usr/bin/python3'
+          test "$(head -n1 bin/liquid-agent)" = '#!/usr/bin/python3'
       - name: Logic and bridge regression
         run: |
           gjs -m tests/test_island_logic.js
