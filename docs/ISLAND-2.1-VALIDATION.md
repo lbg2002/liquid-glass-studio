@@ -30,3 +30,6 @@ User live screenshot confirmed NMC current temperatures and solar data, but cond
 
 ## 2.2 RC3
 User screenshot confirms district and seven-day data. Hourly tab was disabled without data and explicit NMC skipped supplemental sources. Add same-station HTML table parser with strict units, fallback in NMC mode, AQI endpoint fallback, no forecast suffix on main condition, short station label, empty tab state. Live HTML and independent AQI endpoint have not been exercised in CI; synthetic tests and public page structure only. Verify on GNOME 50 before main/release.
+
+## Agent API 1.2 / 2.4
+Implemented native bounded card rows, one-shot questions and token-scoped wait. Regression: choice, reply, deny, dismissal, expiry, immutable requests, stale action generation, invalid schema, private reply, early reply, wrong token, waiter disconnect/resume, retained result expiration. Real isolated session-bus integration uses simulated view callbacks, not live Shell UI. GNOME 50/Wayland visual and keyboard focus, narrow widths, DND, lock, close/reopen, power and manual approval UX still require live acceptance. Do not promote to stable until verified.

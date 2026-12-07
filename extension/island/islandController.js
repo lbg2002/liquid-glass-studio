@@ -536,6 +536,11 @@ export class IslandController {
             this._cancelPomodoro(true);
             return;
         }
+        if(act.agentGeneration){
+            // An old actor must not dismiss a newly created activity of the same ID.
+            const current=this._dbus.getActivities().find(x=>x.appId===act.appId);
+            if(current?.agentGeneration!==act.agentGeneration)return;
+        }
         if (act.appId)
             this._dbus.dismissActivity(act.appId, 'user');
     }

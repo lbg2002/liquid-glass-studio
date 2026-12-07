@@ -80,6 +80,7 @@ export class DbusActivityProvider {
         this._ownerSubId = 0;
         this._alertSerial = 0;
         this._agentWaiters=new Map();
+        this._agentResultExpiryId=0;
         this._agents=new AgentActivityRegistry({
             put:(id,payload)=>this.upsertActivity(id,payload,''),
             remove:id=>this.dismissActivity(id,'cleared'),
@@ -213,6 +214,7 @@ export class DbusActivityProvider {
         this._cancelTtl(appId);
         this._activities.delete(appId);
         this._agents.forget(appId,reason);
+        this._scheduleAgentResultExpiry();
         this._flushAgentWait(appId);
         this._emitDismissedSignal(appId, reason);
         if (rec.kind === 'alert') {
@@ -394,6 +396,21 @@ export class DbusActivityProvider {
         invocation.return_value(new GLib.Variant('(s)',[JSON.stringify(result)]));
     }
 
+    _scheduleAgentResultExpiry(){
+        if(this._agentResultExpiryId){
+            GLib.source_remove(this._agentResultExpiryId);
+            this._agentResultExpiryId=0;
+        }
+        const next=this._agents.nextResultExpiry();
+        if(!this._running||next===null)return;
+        // One event-driven cleanup source for the entire retained-result cache.
+        this._agentResultExpiryId=GLib.timeout_add(GLib.PRIORITY_DEFAULT,Math.max(1,Math.min(120000,Math.ceil(next-Date.now()))),()=>{
+            this._agentResultExpiryId=0;
+            this._scheduleAgentResultExpiry();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
     _returnAgent(invocation,result){
         try{invocation.return_value(new GLib.Variant('(s)',[JSON.stringify(result)]));}catch(_error){}
     }
@@ -471,6 +488,7 @@ export class DbusActivityProvider {
 
     destroy() {
         this._running = false;
+        if(this._agentResultExpiryId){GLib.source_remove(this._agentResultExpiryId);this._agentResultExpiryId=0;}
         for(const id of [...this._agentWaiters.keys()])
             this._endAgentWait(id,{ok:true,id:id.slice(6),status:'unavailable',type:'terminal',reason:'disabled'});
         for (const tid of this._ttlTimers.values())

@@ -40,5 +40,6 @@ for(const payload of [{components:[{type:'html',value:'<script>'}]},{components:
     {components:[{type:'progress',value:2}]},{interaction:{type:'approve'}},{interaction:{type:'choice',options:[{id:'a',label:'A'},{id:'a',label:'B'}]}}]){
     let failed=false;try{validateAgentPayload({title:'x',...payload});}catch{failed=true;}assert(failed,'reject invalid content');
 }
-now+=121000;assert(!result('choice').ok,'bounded retention');
+assert(reg.nextResultExpiry()!==null,'one-shot cleanup scheduling');
+now+=121000;assert(reg.nextResultExpiry()===null&&!result('choice').ok,'bounded retention and physical prune');
 print('AGENT_CARDS_OK');

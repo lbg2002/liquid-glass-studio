@@ -41,6 +41,19 @@ try:
         assert r['status']=='answered' and r['action']=='done'
         path.write_text(json.dumps({'id':'qa:bad','title':'Bad','components':[{'type':'button','id':'x','label':'X','command':'run'}]}))
         call('card','show','--file',str(path),ok=False)
+    # A pending watcher may disconnect; a new process can resume with the same token.
+    x=call('ask','confirm','--app','qa','--id','qa:disconnect','--title','Wait','--timeout','8','--no-wait')
+    env=dict(os.environ,LIQUID_ACTIVITY_TOKEN=x['token'])
+    waiter=subprocess.Popen(CLI+['watch','qa:disconnect','--timeout','6'],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+    try:
+        time.sleep(.3)
+        call('watch','qa:disconnect','--timeout','1',env=env,ok=False)
+    finally:
+        waiter.terminate();waiter.communicate(timeout=5)
+    time.sleep(.3)
+    assert call('watch','qa:disconnect','--timeout','0.2',env=env)['status']=='pending'
+    call('activity','clear','qa:disconnect',env=env)
+    assert call('watch','qa:disconnect','--timeout','0',env=env)['status']=='cancelled'
     print('AGENT_INTERACTION_DBUS_OK')
 finally:
     server.terminate();server.wait(timeout=5)

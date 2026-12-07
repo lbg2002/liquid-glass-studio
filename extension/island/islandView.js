@@ -1039,7 +1039,7 @@ export class IslandView {
             last.multiLine = multiLine;
             rec.subLabel.clutter_text.single_line_mode = !multiLine;
             rec.subLabel.clutter_text.line_wrap = multiLine;
-            rec.subLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            rec.subLabel.clutter_text.ellipsize = rich ? Pango.EllipsizeMode.NONE : Pango.EllipsizeMode.END;
         }
         if (last.sub !== subText) {
             last.sub = subText;
@@ -1073,7 +1073,8 @@ export class IslandView {
 
     _syncAgentRows(rec,act,rich){
         const components=rich?(act.agentComponents||[]):[];
-        const sig=JSON.stringify([rich,components,act.agentInteraction||'',act.body||'',act.subtitle||'',act.actions?.length||0]);
+        const sig=JSON.stringify([rich,components,act.agentInteraction||'',act.body||'',act.subtitle||'',act.actions?.length||0,
+            act.accentHex||'',this._config?.islandCardWidth,this._config?.islandCardFontSize]);
         if(sig===rec.last.agentRows)return;
         rec.last.agentRows=sig;
         rec.agentRows.destroy_all_children();
@@ -1086,7 +1087,7 @@ export class IslandView {
                 rec.centerCol.add_child(rec.actionsBox);
             }
             rec.rightBox.visible=false;
-            rec.actionsBox.vertical=true;
+            rec.actionsBox.orientation=Clutter.Orientation.VERTICAL;
             rec.actionsBox.x_align=Clutter.ActorAlign.FILL;
             rec.actionsBox.y_align=Clutter.ActorAlign.START;
             let rows=0;
@@ -1132,7 +1133,7 @@ export class IslandView {
             if(rec.actionsBox.get_parent()===rec.centerCol){
                 rec.centerCol.remove_child(rec.actionsBox);
                 rec.rightBox.add_child(rec.actionsBox);
-                rec.actionsBox.vertical=false;
+                rec.actionsBox.orientation=Clutter.Orientation.HORIZONTAL;
                 rec.actionsBox.x_align=Clutter.ActorAlign.FILL;
                 rec.actionsBox.y_align=Clutter.ActorAlign.CENTER;
                 rec.rightBox.visible=true;

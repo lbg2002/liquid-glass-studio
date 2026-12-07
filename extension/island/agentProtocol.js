@@ -40,6 +40,12 @@ export class AgentActivityRegistry {
         for(const [id,r] of this.results)if(r.until<=now)this.results.delete(id);
         while(this.results.size>128)this.results.delete(this.results.keys().next().value);
     }
+    nextResultExpiry(){
+        this._prune();
+        let earliest=null;
+        for(const r of this.results.values())earliest=earliest===null?r.until:Math.min(earliest,r.until);
+        return earliest;
+    }
     _settle(fullId,rec,event){
         this.entries.delete(fullId);
         this.results.set(fullId,{token:rec.token,event:{...event,id:fullId.slice(6),atMs:this.clock()},until:this.clock()+120000});
