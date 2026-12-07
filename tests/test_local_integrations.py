@@ -43,6 +43,10 @@ class TestIntegration(unittest.TestCase):
         self.assertEqual(self.m.apply('dsh')['mcpMode'],'manual-profile-snippet')
         self.assertIn(b'toolLoading: on-demand',config.read_bytes())
         self.m.apply('dsh',remove=True);self.assertFalse(config.exists())
+    def test_plan_no_writes(self):
+        skill,config,manifest=self.m.paths('codex')
+        self.m.plan('codex')
+        self.assertFalse(skill.exists() or config.exists() or manifest.exists())
     def test_long_grant(self):
         g=self.store.grant('codex',['display'],hours=0)
         self.assertTrue(g['active']);self.assertEqual(g['expiresAt'],0)

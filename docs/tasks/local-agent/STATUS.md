@@ -1,2 +1,4 @@
 # Status
 2.7 candidate: direct Gio + integration first tranche implemented; CI pending at commit creation. Native Rust, automatic DSH profile registration and live client tests pending. No remote bridge.
+
+Follow-up: on-demand stdio handshake probe in UI and CLI; compatibility guard for custom home paths; direct versus CLI fixture benchmark added. Host-specific live tests and power measurements remain pending.

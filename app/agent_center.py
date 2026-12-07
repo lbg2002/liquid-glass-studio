@@ -2,7 +2,8 @@
 from datetime import datetime
 from pathlib import Path
 import sys
-from gi.repository import Adw, Gtk
+import threading
+from gi.repository import Adw, Gtk, GLib
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'sdk'))
 from liquid_island.policy import GrantStore, PolicyError
 from liquid_island.monitor import AgentMonitor
@@ -101,10 +102,23 @@ class AgentCenter(Gtk.Box):
                 self.integrations.apply(host,remove=remove)
                 if not remove:
                     self.name.set_text(host)
+                    self.replace.set_active(False)
                     for key,check in self.scope_checks.items():check.set_active(key in plan['defaultScopes'])
                 self.toast('集成已更新；请检查授权并重启智能体');self.refresh()
             except (OSError,ValueError,PolicyError) as error:self.toast('集成失败：'+str(error))
         dialog.connect('response',response);dialog.present()
+    def _test_integration(self,host,button):
+        button.set_sensitive(False)
+        def done(message):
+            button.set_sensitive(True);self.toast(message)
+            return GLib.SOURCE_REMOVE
+        def run():
+            try:
+                result=self.integrations.probe(host)
+                message='本地 MCP 握手通过 · '+str(result.get('transport',''))+' · '+str(result.get('toolCount',0))+' 个工具'
+            except (OSError,ValueError,PolicyError) as error:message='测试失败：'+str(error)
+            GLib.idle_add(done,message)
+        threading.Thread(target=run,daemon=True).start()
     def _refresh_integrations(self):
         self._reset(self.integration_group,self.integration_rows)
         for item in self.integrations.list():
@@ -117,6 +131,9 @@ class AgentCenter(Gtk.Box):
                 button=Gtk.Button(label='修复 / 升级' if item['managed'] else '一键配置',valign=Gtk.Align.CENTER)
                 button.connect('clicked',lambda *_,h=item['host']:self._integration_preview(h));row.add_suffix(button)
                 if item['managed']:
+                    probe=Gtk.Button(label='测试',valign=Gtk.Align.CENTER)
+                    probe.set_sensitive(item['runtimeReady'])
+                    probe.connect('clicked',lambda b,h=item['host']:self._test_integration(h,b));row.add_suffix(probe)
                     remove=Gtk.Button(label='卸载',valign=Gtk.Align.CENTER)
                     remove.connect('clicked',lambda *_,h=item['host']:self._integration_preview(h,True));row.add_suffix(remove)
             self.integration_group.add(row);self.integration_rows.append(row)

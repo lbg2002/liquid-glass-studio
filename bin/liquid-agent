@@ -19,7 +19,7 @@ def main(argv=None):
     sub.add_parser('list')
     integration=sub.add_parser('integration').add_subparsers(dest='action',required=True)
     integration.add_parser('list')
-    for action in ('plan','install','uninstall'):
+    for action in ('plan','install','uninstall','test'):
         integration.add_parser(action).add_argument('host',choices=sorted(HOSTS))
     sub.add_parser('status',help='local grants, running MCP process leases and metadata journal')
     sub.add_parser('clear-history',help='clear local operation metadata')
@@ -34,6 +34,7 @@ def main(argv=None):
             manager=Integrations(store=store)
             if a.action=='list':result=manager.list()
             elif a.action=='plan':result=manager.plan(a.host)
+            elif a.action=='test':result=manager.probe(a.host)
             else:result=manager.apply(a.host,remove=a.action=='uninstall')
             print(json.dumps(result,ensure_ascii=False,indent=2));return 0
         if a.command=='grant':

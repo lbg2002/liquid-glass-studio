@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import stat
+import subprocess
 import tempfile
 import tomllib
 from .policy import GrantStore, PolicyError
@@ -97,7 +98,10 @@ class Integrations:
         self.root=Path(root).resolve()
     def paths(self,host):
         if host not in HOSTS:raise PolicyError('Unsupported host')
-        # Default documented user paths. Custom DSH_HOME/CODEX_HOME require manual setup.
+        # Default documented user paths. Do not modify an inactive default profile.
+        variable={'codex':'CODEX_HOME','dsh':'DSH_HOME'}.get(host)
+        if variable and os.environ.get(variable) and Path(os.environ[variable]).expanduser().resolve()!=self.home/('.'+host):
+            raise PolicyError('Custom '+variable+' requires manual setup')
         skills={'codex':'.agents/skills','zcode':'.zcode/skills','dsh':'.dsh/skills'}
         skill=self.home/skills[host]/'liquid-island'/'SKILL.md'
         config=self.home/({'codex':'.codex/config.toml','zcode':'.zcode/cli/config.json','dsh':'.dsh/skills/liquid-island/mcp-entry.yml'}[host])
@@ -126,6 +130,24 @@ class Integrations:
             try:rows.append(self.plan(host))
             except (OSError,ValueError,PolicyError) as exc:rows.append({'host':host,'name':HOSTS[host][0],'blocked':str(exc)})
         return rows
+    def probe(self,host):
+        plan=self.plan(host)
+        if not plan['managed']:raise PolicyError('Install integration first')
+        if not plan['runtimeReady']:raise PolicyError('MCP runtime missing; follow LOCAL-INTEGRATION.md')
+        self.store.authorize(host)
+        entry=self.entry(host)
+        # Local self-test only, no host launch or network. Never print third-party stderr.
+        env=dict(os.environ)
+        env.pop('LIQUID_ACTIVITY_TOKEN',None)
+        try:
+            proc=subprocess.run([entry['command'],str(self.root/'sdk'/'probe_mcp.py'),host],env=env,
+                capture_output=True,text=True,timeout=20)
+            if proc.returncode:raise PolicyError('Local MCP handshake failed; check runtime, grant and liquid-ctl doctor')
+            result=json.loads(proc.stdout)
+        except (OSError,ValueError,subprocess.TimeoutExpired) as exc:
+            raise PolicyError('Local MCP probe failed') from exc
+        if result.get('ok') is not True:raise PolicyError('Local MCP probe rejected')
+        return result
     def _snippet(self,entry):
         return ('# Add this entry to the intended DSH profile using its MCP manager.\n'
                 '- id: mcp-liquid-island\n  name: "@deepseek-ai/dsh-mcp-client"\n  config:\n'
@@ -147,7 +169,9 @@ class Integrations:
                 # Native config takes precedence over all .agents MCP servers.
                 # Refuse to silently disable them.
                 shared=self.home/'.agents/mcp.json';check_tree(shared,self.home)
-                native=obj(cr).get('mcp',{}).get('servers',{})
+                mcp=obj(cr).get('mcp',{})
+                if not isinstance(mcp,dict) or not isinstance(mcp.get('servers',{}),dict):raise PolicyError('Invalid ZCode MCP configuration')
+                native=mcp.get('servers',{})
                 if not native and obj(read(shared)).get('mcpServers'):
                     raise PolicyError('ZCode shared MCP servers would be shadowed; migrate them manually first')
             if host=='dsh':
