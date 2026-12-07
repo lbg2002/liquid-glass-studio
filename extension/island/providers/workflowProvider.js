@@ -4,7 +4,7 @@ import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {buildWeatherUrl, sanitizeWeatherCity} from '../islandLogic.js';
-import {nmcQuery, selectNmcStation, normalizeNmc, normalizeMeteo, solarPhase} from '../weatherModel.js';
+import {nmcQuery, selectNmcStation, normalizeNmc, normalizeMeteo, solarPhase, nmcForecastPage, parseNmcHourlyPage, normalizeNmcAir} from '../weatherModel.js';
 import {PROPERTIES, ProviderScope, callBus, gioAsync, property, putCard, removeCard,
     safely, watchObjects} from './providerScope.js';
 
@@ -449,7 +449,7 @@ export class WorkflowProvider {
                 safely(() => process.force_exit());
         });
 
-        const request = async (url, token) => {
+        const request = async (url, token, asText=false) => {
             if (!scope.active || token !== generation)
                 throw new Error('stale weather request');
             const child = Gio.Subprocess.new(
@@ -461,7 +461,7 @@ export class WorkflowProvider {
                     null, scope.cancellable);
                 if (!scope.active || token !== generation || !child.get_successful())
                     throw new Error('weather request failed');
-                return JSON.parse(stdout);
+                return asText?stdout:JSON.parse(stdout);
             } finally {
                 if (process === child)
                     process = null;
@@ -541,24 +541,40 @@ export class WorkflowProvider {
             const stationId=summary.stationCode;
             if((cachedStation.city && returned!==cachedStation.city) || (stationId && stationId!==cachedStation.code))
                 throw new Error('NMC station mismatch');
-            // The site shows 3-hour forecast, but the public JSON hourly forecast schema
-            // is not verified. Never interpret passedchart (observations) as future data.
-            // Supplement only when a geocoded location matches the exact station and province.
-            if(this._weatherSource==='auto') {
-                try {
-                    let loc=await resolveLocation(summary.province+' '+summary.stationCity,token);
-                    const norm=s=>String(s||'').replace(/(?:省|市|区|县)$/,'');
-                    if(loc?.country==='CN'&&norm(loc.city)===norm(summary.stationCity)&&nmcQuery(loc.admin||'')?.province===nmcQuery(summary.province)?.province) {
+            // Use the same station's own published future table first.
+            // The JSON passedchart is observation history and is never a forecast.
+            const page=summary.stationPage||nmcForecastPage(cachedStation.url);
+            if(page){
+                try{
+                    summary.hourly=parseNmcHourlyPage(await request(page,token,true));
+                    if(summary.hourly.length)summary.hourlySource='中央气象台 · 3小时';
+                }catch(error){ /* Nonessential supplemental data. */ }
+            }
+            if(summary.aqi===null){
+                try{
+                    const air=normalizeNmcAir(await request('https://www.nmc.cn/f/rest/aqi/'+encodeURIComponent(cachedStation.code),token));
+                    if(air)Object.assign(summary,air);
+                }catch(error){ /* AQI may be missing at district stations. */ }
+            }
+            // Supplement hourly forecasts even in explicit NMC mode, but only
+            // for a uniquely matched district and always label the model source.
+            if(!summary.hourly.length){
+                try{
+                    const loc=await resolveLocation(summary.province+' '+summary.stationCity,token);
+                    const norm=s=>String(s||'').trim().replace(/(?:省|市|区|县| District)$/i,'');
+                    if(loc?.country==='CN'&&norm(loc.city)===norm(summary.stationCity)&&nmcQuery(loc.admin||'')?.province===nmcQuery(summary.province)?.province){
                         const extra=await meteo(city,token,loc);
-                        summary.hourly=extra.hourly;summary.hourlySource='Open-Meteo';
-                        if(!summary.description && extra.description){
+                        summary.hourly=extra.hourly;
+                        if(summary.hourly.length)summary.hourlySource='Open-Meteo';
+                        if(!summary.description&&extra.description){
                             summary.description=extra.description;
                             summary.iconName=extra.iconName;
                             summary.conditionSource='Open-Meteo 模式估计';
                         }
                     }
-                }catch(error){ /* Keep NMC data even when supplementary forecast fails. */ }
+                }catch(error){ /* Keep valid current and daily data. */ }
             }
+            if(!summary.hourly.length)summary.hourlyUnavailable='当前站点分时数据暂不可用；可刷新重试，七天预报仍正常。';
             return summary;
         };
         const schedule = delay => scope.timer('weather-refresh', delay, () => fetchWeather(), true);

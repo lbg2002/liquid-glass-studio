@@ -27,3 +27,6 @@ Native weather tool glass uses the existing LiquidBackdropGlassEffect only while
 
 ## 2.2 RC2
 User live screenshot confirmed NMC current temperatures and solar data, but condition text was '-'. Map NMC img codes when info absent, use neutral icon when both missing, and never trigger warning for placeholders. Both settings interfaces support on-demand province/station list, explicit station codes and async timeouts; real district picker and condition data still need desktop testing. Reference: https://git.nite07.com/nite/skills/src/branch/main/china-weather-query/references/nmc-api.md
+
+## 2.2 RC3
+User screenshot confirms district and seven-day data. Hourly tab was disabled without data and explicit NMC skipped supplemental sources. Add same-station HTML table parser with strict units, fallback in NMC mode, AQI endpoint fallback, no forecast suffix on main condition, short station label, empty tab state. Live HTML and independent AQI endpoint have not been exercised in CI; synthetic tests and public page structure only. Verify on GNOME 50 before main/release.

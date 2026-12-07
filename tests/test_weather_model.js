@@ -32,7 +32,23 @@ assert(nmcQuery('nmc:Ab123').code==='Ab123','explicit station');
 missing.data.real.weather.img='9999';
 const forecast=normalizeNmc(missing,'上海 闵行',now);
 assert(forecast.description==='阴'&&forecast.conditionSource==='中央气象台预报','same station forecast fallback');
-assert(weatherDisplayCondition(forecast)==='阴（预报）'&&!forecast.precipitation,'forecast labelled, not observation');
+assert(weatherDisplayCondition(forecast)==='阴'&&!forecast.precipitation,'forecast labelled, not observation');
 missing.data.predict.detail=[];
 const unknown=normalizeNmc(missing,'上海 闵行',now);
 assert(!unknown.description&&weatherDisplayCondition(unknown)==='实况未报','no invented fallback');
+
+import {parseNmcHourlyPage,nmcForecastPage,normalizeNmcAir} from '../extension/island/weatherModel.js';
+const html='<div>降水</div><div>气温</div><div>风速</div><div>风向</div><div>湿度</div>'+
+'<div>14:00</div><img alt="阴"><div>-</div><div>24.5℃</div><div>3.3m/s</div><div>西北风</div><div>82.4%</div>'+
+'<div>17:00</div><img alt="小雨"><div>0.2mm</div><div>21.3℃</div><div>2.2m/s</div><div>北风</div><div>81%</div>'+
+'<div>08日02:00</div><img alt="小雨"><div>0.3mm</div><div>15.9℃</div><div>3.2m/s</div><div>北风</div><div>84.4%</div>';
+const hourly=parseNmcHourlyPage(html,Date.parse('2026-12-07T07:00:00Z'));
+assert(hourly.length===2&&hourly[0].time==='2026-12-07T17:00'&&hourly[1].time==='2026-12-08T02:00','future slots across midnight');
+assert(hourly[0].temperature===21.3&&hourly[0].precipitation===0.2&&hourly[1].humidity===84.4,'units');
+assert(parseNmcHourlyPage('<div>历史观测 14:00 - 20℃ 1m/s 北风 50%</div>',now).length===0,'reject history');
+assert(nmcForecastPage('/publish/forecast/ASH/zuoxing.html')==='https://www.nmc.cn/publish/forecast/ASH/zuoxing.html','official path');
+assert(nmcForecastPage('https://evil.example/publish/forecast/ASH/zuoxing.html')==='','reject arbitrary URL');
+assert(normalizeNmcAir({aqi:'51',text:'良'}).aqi===51,'direct AQI');
+assert(normalizeNmcAir({data:{aqi:9999}})===null,'missing AQI');
+assert(forecastMode('hourly',s)==='hourly','explicit hourly opens even if missing');
+print('WEATHER_HOURLY_AIR_OK');

@@ -13,10 +13,65 @@ export function nmcCondition(weather) {
     return code===null ? '' : nmcConditions[code] || '';
 }
 export function weatherDisplayCondition(w) {
-    const desc=str(w?.description);
-    if(!desc)return '实况未报';
-    return w?.conditionSource==='中央气象台预报'?desc+'（预报）':
-        w?.conditionSource==='Open-Meteo 模式估计'?desc+'（估计）':desc;
+    return str(w?.description)||'实况未报';
+}
+export function normalizeNmcAir(raw) {
+    const a=raw?.data?.air||raw?.data||raw?.air||raw;
+    const value=weatherNumber(a?.aqi);
+    if(value===null||value<0||value>500)return null;
+    const category=value<=50?'优':value<=100?'良':value<=150?'轻度污染':value<=200?'中度污染':value<=300?'重度污染':'严重污染';
+    return {aqi:value,airQuality:str(a.text)||category,aqiSource:'中央气象台',aqiObservedAt:str(a.forecasttime)};
+}
+// Only allow official same-station forecast paths; never fetch arbitrary URLs.
+export function nmcForecastPage(url) {
+    const s=String(url||'').trim();
+    const match=s.match(/^(?:https:\/\/www\.nmc\.cn)?(\/publish\/forecast\/A[A-Z]{2}\/[a-z0-9_-]+\.html)$/i);
+    return match?'https://www.nmc.cn'+match[1]:'';
+}
+// Known rendered NMC table: time, optional condition image, rain, temperature,
+// wind speed, direction, humidity. Reject incomplete records, never use passedchart.
+export function parseNmcHourlyPage(html,now=Date.now()) {
+    if(typeof html!=='string'||html.length>2097152)return [];
+    const tokens=html.replace(/<!--[\s\S]*?-->/g,'').replace(/<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,'')
+        .replace(/<img\b[^>]*>/gi,tag=>{
+            const alt=tag.match(/\balt\s*=\s*["']([^"']+)["']/i)?.[1]||'';
+            return /^(?:晴|多云|阴|雨夹雪|阵雨|雷阵雨|小雨|中雨|大雨|暴雨|小雪|中雪|大雪|雾|霾)$/.test(alt)?' '+alt+' ':' ';
+        })
+        .replace(/<[^>]+>/g,' ').replace(/&nbsp;|&#160;/gi,' ').replace(/&deg;|&#176;/gi,'°')
+        .replace(/&#8451;|&#x2103;/gi,'℃').replace(/\s+/g,' ').trim();
+    const anchor=/降水\s*气温\s*风速\s*风向\s*湿度/.exec(tokens);
+    if(!anchor)return [];
+    const local=new Date(now+28800000), today=local.toISOString().slice(0,10);
+    const current=local.toISOString().slice(0,16),limit=new Date(local.getTime()+86400000).toISOString().slice(0,16);
+    // NMC table can begin with today's elapsed slots; explicit day labels
+    // identify midnight. Ignore stale/nonmatching dates rather than invent a date.
+    const raw=tokens.slice(anchor.index+anchor[0].length);
+    const re=/(?:(\d{1,2})日\s*)?(\d{2}:\d{2})\s*(?:(晴|多云|阴|雨夹雪|阵雨|雷阵雨|小雨|中雨|大雨|暴雨|小雪|中雪|大雪|雾|霾)\s+)?([-—]|\d+(?:\.\d+)?\s*mm)\s*(-?\d+(?:\.\d+)?\s*(?:℃|°C))\s*([-—]|\d+(?:\.\d+)?\s*m\/s)\s*([^\s%]{1,12})\s*([-—]|\d+(?:\.\d+)?\s*%)/g;
+    let day=new Date(local.getTime());day.setUTCHours(0,0,0,0);
+    let prev=-1;const out=[];
+    for(const match of raw.matchAll(re)){
+        const [,explicit,time,description,rain,temp,speed,wind,humidity]=match;
+        if(!clockText(time))continue;
+        const min=Number(time.slice(0,2))*60+Number(time.slice(3));
+        if(explicit){
+            const candidates=[0,1,2].map(i=>new Date(Date.parse(today+'T00:00:00Z')+i*86400000));
+            const target=candidates.find(d=>d.getUTCDate()===Number(explicit));
+            if(!target)break;
+            day=target;
+        }else if(prev>=0&&min<prev)day=new Date(day.getTime()+86400000);
+        prev=min;
+        const stamp=day.toISOString().slice(0,10)+'T'+time;
+        if(stamp>limit)break;
+        if(stamp<current||out.some(x=>x.time===stamp))continue;
+        const num=s=>weatherNumber(String(s).replace(/\s*(?:mm|℃|°C|m\/s|%)$/,'').trim());
+        const temperature=num(temp);
+        if(temperature===null||temperature<-90||temperature>65)continue;
+        const direction=/^(?:无持续风向|静风|[东西南北]{1,3}风|偏[东西南北]风|[-—])$/.test(wind)?str(wind):'';
+        const h=num(humidity),p=num(rain),ws=num(speed);
+        out.push({time:stamp,temperature,description:description||'',precipitation:p!==null&&p>=0?p:null,
+            windSpeed:ws!==null&&ws>=0?ws:null,wind:direction,humidity:h!==null&&h>=0&&h<=100?h:null});
+    }
+    return out.slice(0,24);
 }
 export function clockText(x) {
     const m = String(x || '').match(/(?:^|[ T])(\d{2}):(\d{2})(?::\d{2})?(?:$|[Z+])/);
@@ -95,11 +150,11 @@ export function normalizeNmc(raw, queryCity, now=Date.now()) {
     const province=str(r.station.province),stationCity=str(r.station.city);
     const city=clean(province)===clean(stationCity)?province:[province,stationCity].filter(Boolean).join(' · ');
     const summary={city,
-        stationCity,province,stationCode:str(r.station.code),queryCity,source:'中央气象台',temperatureC,
+        stationCity,province,stationCode:str(r.station.code),stationPage:nmcForecastPage(r.station.url),queryCity,source:'中央气象台',temperatureC,
         feelsLikeC:weatherNumber(cur.feelst),humidity:weatherNumber(cur.humidity),description:condition,conditionSource:condition?'中央气象台实况':'',
         windDirection:str(r.wind?.direct),windPower:str(r.wind?.power),windSpeed:weatherNumber(r.wind?.speed),
         precipitation:(weatherNumber(cur.rain)||0)>0||/雨|雪/.test(condition),alert:Boolean(str(r.warn?.alert)),
-        alertText:str(r.warn?.alert),aqi:weatherNumber(d.air?.aqi),airQuality:str(d.air?.text),
+        alertText:str(r.warn?.alert),aqi:null,airQuality:'',...(normalizeNmcAir(d.air)||{}),
         sunrise,sunset,solarDate,utcOffsetSeconds:28800,observedAt:str(r.publish_time),updatedAtMs:now,
         daily:[],hourly:[],dailySource:'中央气象台'};
     summary.iconName=weatherIcon(summary.description,solarPhase(summary,now)==='night');
@@ -147,8 +202,7 @@ export function normalizeMeteo(d,location,queryCity,now=Date.now()) {
             windSpeed:weatherNumber(h.wind_speed_10m?.[i]),wind:windDirection(weatherNumber(h.wind_direction_10m?.[i]))})).filter(x=>x.time>=local).slice(0,24)};
 }
 export function forecastMode(mode,w) {
-    if(mode==='current')return 'current';
-    if(mode==='weekly')return w?.daily?.length?'weekly':w?.hourly?.length?'hourly':'current';
+    if(['current','hourly','weekly'].includes(mode))return mode;
     return w?.hourly?.length?'hourly':w?.daily?.length?'weekly':'current';
 }
 export function weatherEdge(id,w) {

@@ -491,23 +491,31 @@ export class IslandToolsPanel {
         row.add_child(label(fmt(w.temperatureC,'°C')+'  '+weatherDisplayCondition(w),'ls-island-weather-temp'));
         row.add_child(label('体感 '+fmt(w.feelsLikeC,'°')+'   湿度 '+fmt(w.humidity,'%')));
         this._panel.add_child(row);
-        if(w.conditionSource&&w.conditionSource!=='中央气象台实况')
-            this._panel.add_child(label('天气状况：'+w.conditionSource));
+        if(Number.isFinite(w.aqi)){
+            const aqi=label('AQI '+w.aqi+' '+(w.airQuality||''));
+            aqi.set_style('color: '+(w.aqi<=50?'#91D6A1':w.aqi<=100?'#F0CF83':w.aqi<=150?'#F4B57D':'#EDA2A1')+';');
+            this._panel.add_child(aqi);
+        }else this._panel.add_child(label('AQI 暂无站点数据'));
         const tabs=new St.BoxLayout({style_class:'ls-island-tool-row'});
         const mode=forecastMode(this._weatherMode||this._config.islandWeatherCardMode||'auto',w);
         for(const [id,name] of [['current','实况'],['hourly','未来24小时'],['weekly','未来7天']]) {
             const btn=this._makePill(name,mode===id,()=>{this._weatherMode=id;this.refresh();this._onLayoutChanged?.();});
-            btn.reactive=id==='current'||Boolean(id==='hourly'?w.hourly?.length:w.daily?.length);
+            // Always allow opening tabs; show a truthful empty state instead of a dead button.
             tabs.add_child(btn);
         }
         this._panel.add_child(tabs);
         if(mode==='current') {
             this._panel.add_child(label('日出 '+(w.sunrise||'—')+'   日落 '+(w.sunset||'—')+'   '+(w.windDirection||'')+' '+(w.windPower||fmt(w.windSpeed,'m/s'))));
-            this._panel.add_child(label('今日 '+fmt(w.minTempC,'°')+' / '+fmt(w.maxTempC,'°')+'   AQI '+fmt(w.aqi)+' '+(w.airQuality||'')));
+            this._panel.add_child(label('今日 '+fmt(w.minTempC,'°')+' / '+fmt(w.maxTempC,'°')));
             if(w.alertText)this._panel.add_child(label(w.alertText.slice(0,80)));
         } else {
             const days=mode==='weekly';
-            const data=days?w.daily:w.hourly;
+            const data=(days?w.daily:w.hourly)||[];
+            if(!data.length){
+                const empty=label(days?'本站暂未发布逐日数据':w.hourlyUnavailable||'本站暂未发布分时数据，可刷新重试');
+                empty.clutter_text.line_wrap=true;
+                this._panel.add_child(empty);
+            }else{
             const sc=new St.ScrollView({hscrollbar_policy:St.PolicyType.AUTOMATIC,vscrollbar_policy:St.PolicyType.NEVER,overlay_scrollbars:true,x_expand:true});
             const strip=new St.BoxLayout({style_class:'ls-island-weather-forecast'});
             for(const item of data.slice(0,days?7:24)) {
@@ -525,11 +533,13 @@ export class IslandToolsPanel {
             }
             sc.set_child(strip);
             this._panel.add_child(sc);
-            this._panel.add_child(label('预报来源：'+(days?w.dailySource:w.hourlySource)));
+            this._panel.add_child(label('数据来源：'+(days?w.dailySource:w.hourlySource)));
+            }
         }
         const age=Math.max(0,Math.floor((Date.now()-w.updatedAtMs)/60000));
         const footer=new St.BoxLayout({style_class:'ls-island-tool-row'});
-        const status=label((w.observedAt?'数据 '+w.observedAt+' · ':'')+'获取于 '+age+' 分钟前');
+        const conditionNote=w.conditionSource==='中央气象台预报'?' · 天气现象为时段预测':w.conditionSource==='Open-Meteo 模式估计'?' · 天气现象为模式估计':'';
+        const status=label((w.observedAt?'数据 '+w.observedAt+' · ':'')+'获取于 '+age+' 分钟前'+conditionNote);
         status.x_expand=true;status.clutter_text.ellipsize=Pango.EllipsizeMode.END;
         footer.add_child(status);
         footer.add_child(this._makePill('刷新',false,()=>this._handlers.refreshWeather?.()));
