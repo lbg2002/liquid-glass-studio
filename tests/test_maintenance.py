@@ -1,0 +1,71 @@
+"""Actual local Git switches in temporary repositories, no network or live GNOME."""
+import json,subprocess,sys,tempfile,unittest
+from pathlib import Path
+from unittest.mock import patch
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'sdk'))
+from liquid_island.maintenance import Maintenance,version,UUID,REPO
+from liquid_island.policy import GrantStore,PolicyError
+class Fixture(Maintenance):
+    def require_quiet(self):pass
+    def fetch(self,tag):return self.git('rev-parse','refs/tags/'+tag+'^{commit}')
+class TestMaintenance(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name)/'repo';self.root.mkdir()
+        self.store=GrantStore(Path(self.tmp.name)/'grants')
+        self.git('init','-b','main')
+        self.git('config','user.name','QA');self.git('config','user.email','qa@example.invalid')
+        self.git('remote','add','origin',REPO)
+        (self.root/'extension/schemas').mkdir(parents=True)
+        (self.root/'.gitignore').write_text('extension/schemas/gschemas.compiled\n')
+        (self.root/'extension/schemas/test.gschema.xml').write_text('<schemalist><schema id="io.example.Test" path="/io/example/test/"><key name="flag" type="b"><default>false</default></key></schema></schemalist>')
+        self.commit('2.9.3-rc.1');self.old=self.git('rev-parse','HEAD')
+        self.commit('3.0.0');self.new=self.git('rev-parse','HEAD');self.git('tag','v3.0.0')
+        self.git('switch','--detach',self.old)
+        self.m=Fixture(self.root,self.store,release=lambda:'v3.0.0')
+    def git(self,*args):
+        return subprocess.check_output(['git',*args],cwd=self.root,text=True,stderr=subprocess.DEVNULL).strip()
+    def commit(self,v):
+        (self.root/'extension/metadata.json').write_text(json.dumps({'uuid':UUID,'version-name':v}))
+        self.git('add','.');self.git('commit','-m',v)
+    def test_update_and_rollback(self):
+        self.assertTrue(self.m.check()['available'])
+        state=self.m.stage('v3.0.0')
+        self.assertEqual(state['target'],self.new)
+        self.assertEqual(self.git('rev-parse','HEAD'),self.old)
+        self.assertEqual(self.m.apply()['phase'],'applied')
+        self.assertEqual(self.git('rev-parse','HEAD'),self.new)
+        self.assertTrue((self.root/'extension/schemas/gschemas.compiled').exists())
+        self.assertEqual(self.m.rollback()['phase'],'staged')
+        self.assertEqual(self.git('rev-parse','HEAD'),self.old)
+        self.assertEqual(self.git('rev-parse','main'),self.new)
+    def test_dirty_and_release_change(self):
+        with self.assertRaises(PolicyError):self.m.stage('v3.0.1')
+        p=self.root/'local.txt';p.write_text('user file')
+        with self.assertRaises(PolicyError):self.m.stage()
+        self.assertEqual(p.read_text(),'user file');p.unlink()
+        self.m.stage()
+        p.write_text('new edits')
+        with self.assertRaises(PolicyError):self.m.apply()
+        self.assertEqual(self.git('rev-parse','HEAD'),self.old)
+    def test_compile_failure_rolls_back(self):
+        self.m.stage()
+        original=self.m.compile
+        def compile():
+            if self.git('rev-parse','HEAD')==self.new:raise PolicyError('fixture failure')
+            original()
+        with patch.object(self.m,'compile',side_effect=compile):
+            with self.assertRaises(PolicyError):self.m.apply()
+        self.assertEqual(self.git('rev-parse','HEAD'),self.old)
+        self.assertEqual(self.m.status()['state']['phase'],'staged')
+    def test_quiet_required(self):
+        real=Maintenance(self.root,self.store,release=lambda:'v3.0.0')
+        with patch.object(real,'_run',return_value=UUID):
+            with self.assertRaises(PolicyError):real.require_quiet()
+        self.assertGreater(version('3.0.0'),version('3.0.0-rc.2'))
+        self.assertGreater(version('3.0.0-rc.2'),version('3.0.0-rc.1'))
+    def test_no_release(self):
+        self.m.release=lambda:None
+        self.assertFalse(self.m.check()['available'])
+        with self.assertRaises(PolicyError):self.m.stage()
+if __name__=='__main__':unittest.main()

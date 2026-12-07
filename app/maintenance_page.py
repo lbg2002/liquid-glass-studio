@@ -6,7 +6,7 @@ from liquid_island.policy import PolicyError
 class MaintenancePage(Gtk.Box):
     def __init__(self,toast):
         super().__init__(orientation=Gtk.Orientation.VERTICAL,spacing=18)
-        self.toast=toast;self.manager=Maintenance();self.busy=False
+        self.toast=toast;self.manager=Maintenance();self.busy=False;self.reviewed_tag=None
         group=Adw.PreferencesGroup(title='关于 Liquid Shell',description='仅主动检查正式版本；候选版本不会自动安装')
         self.row=Adw.ActionRow(title='当前版本')
         try:self.row.set_subtitle(self.manager.current_version())
@@ -24,7 +24,7 @@ class MaintenancePage(Gtk.Box):
             button.connect('clicked',lambda *_,s=cmd:self.get_clipboard().set(s));row.add_suffix(button);instructions.add(row)
         self.append(instructions)
     def confirm(self):
-        dialog=Adw.MessageDialog(transient_for=self.get_root(),heading='暂存正式版本',body='仅下载官方稳定标签并校验版本标识；不会切换当前代码。')
+        dialog=Adw.MessageDialog(transient_for=self.get_root(),heading='暂存正式版本',body='暂存 '+str(self.reviewed_tag)+'。仅获取该正式标签，不切换当前代码。')
         dialog.add_response('cancel','取消');dialog.add_response('apply','暂存')
         dialog.connect('response',lambda _,choice:self.run('stage') if choice=='apply' else None);dialog.present()
     def run(self,action):
@@ -34,12 +34,13 @@ class MaintenancePage(Gtk.Box):
             self.busy=False;self.check.set_sensitive(True)
             if error:self.toast(error)
             elif action=='check':
+                self.reviewed_tag=result['latest'] if result['available'] else None
                 self.stage.set_sensitive(result['available'])
                 self.toast('发现正式版本 '+result['latest'] if result['available'] else '暂无更新的正式版本')
             else:self.toast('已暂存 '+result['tag']+'，请按下方命令应用')
             return GLib.SOURCE_REMOVE
         def work():
-            try:result=getattr(self.manager,action)();error=None
+            try:result=self.manager.stage(self.reviewed_tag) if action=='stage' else self.manager.check();error=None
             except (OSError,ValueError,PolicyError) as exc:result=None;error=str(exc)
             GLib.idle_add(finish,result,error)
         threading.Thread(target=work,daemon=True).start()

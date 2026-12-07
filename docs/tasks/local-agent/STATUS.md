@@ -22,3 +22,5 @@ Follow-up: isolated actual hook D-Bus test, lazy integration import for MCP star
 2.9.2 follow-up: validate installed Skill and actual registered config before probe; SDK-free smoke test for all three generated local integrations against isolated D-Bus. Does not verify host loading or DSH active profile. CI pending.
 
 2.9.2 final CI passed (47811298690). 2.9.3 adds optional event-driven long task renewal and owner-only stable release check/stage, explicit offline checkout switch and rollback. No stable release currently; local test fixture only. Real GNOME update acceptance pending.
+
+Follow-up: actual temporary Git repository staging/apply/rollback regression, dirty worktree refusal, schema compilation failure rollback, exact reviewed tag and no ignored-file overwrite. No actual published release or live GNOME update test.

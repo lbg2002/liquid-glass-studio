@@ -100,11 +100,12 @@ class Maintenance:
         # Fetch only the validated exact official stable tag, not a mutable branch.
         self.git('fetch','--no-tags','--no-recurse-submodules',REPO,'refs/tags/'+tag,timeout=90)
         return self.git('rev-parse','FETCH_HEAD^{commit}')
-    def stage(self):
+    def stage(self,expected_tag=None):
         with self.store._lock():
             old=self._state()
             if old and old['phase'] in ('applying','rolling-back'):raise PolicyError('Interrupted update; recover first')
             previous=self.clean();tag=self.release()
+            if expected_tag is not None and tag!=expected_tag:raise PolicyError('Latest release changed; check again')
             if not tag or not TAG.fullmatch(tag) or version(tag)<=version(self.current_version(previous)):raise PolicyError('No newer stable release')
             target=self.fetch(tag)
             if not SHA.fullmatch(target) or version(self.current_version(target))!=version(tag):raise PolicyError('Release metadata does not match stable tag')
@@ -119,7 +120,7 @@ class Maintenance:
     def compile(self):
         self._run(['glib-compile-schemas','--strict',str(self.root/'extension/schemas')])
     def switch(self,sha):
-        self.git('switch','--detach',sha,timeout=60)
+        self.git('switch','--detach','--no-overwrite-ignore',sha,timeout=60)
         self.compile()
     def apply(self):
         self.require_quiet()
