@@ -78,8 +78,8 @@ class TestMaintenance(unittest.TestCase):
         reader,writer=os.pipe()
         os.close(writer)
         with os.fdopen(reader,'rb') as stream:
-            with patch.object(self.m,'_run',wraps=self.m._run) as wrapped:
-                original=self.m._run
+            original=self.m._run
+            with patch.object(self.m,'_run',wraps=original) as wrapped:
                 def run(args,timeout=20):
                     if args[0]=='gnome-extensions':return ''
                     return original(args,timeout)

@@ -44,25 +44,38 @@ class MaintenancePage(Gtk.Box):
                 self.apply_button.set_sensitive(state['phase']=='staged')
                 self.rollback_button.set_sensitive(state['phase'] in ('applied','applying','rolling-back'))
             last=self.manager.last_result()
-            if last:self.result_row.set_subtitle(('成功：' if last['ok'] else '失败：')+last['message'])
+            if last:self.result_row.set_subtitle(('待完成：' if last.get('pending') else '成功：' if last['ok'] else '失败：')+last['message'])
         except (OSError,ValueError,PolicyError,KeyError) as exc:self.result_row.set_subtitle(str(exc))
     def confirm_switch(self,action):
         if self.busy:return
         try:
             state=self.manager.status()['state']
             if not state:raise PolicyError('没有暂存版本')
-            target=state['target'];self.manager.prepare_ui(action,target)
+            target=state['target']
         except (OSError,ValueError,PolicyError) as exc:self.toast(str(exc));return
         dialog=Adw.MessageDialog(transient_for=self.get_root(),heading='安装更新' if action=='apply' else '恢复上个版本',
             body='请确认已关闭中转站和智能体。将退出设置、禁用扩展并切换版本；不会自动重启 GNOME。完成后重新打开设置查看结果，再注销登录并启用扩展。')
         dialog.add_response('cancel','取消');dialog.add_response('apply','确认并退出');dialog.set_close_response('cancel')
         def response(_,choice):
             if choice!='apply':return
-            try:
-                self._update_process=self.manager.launch_ui(action,target)
-                # Retain the child's stdin pipe until the application exits.
-                self.get_root().get_application().quit()
-            except (OSError,ValueError,PolicyError) as exc:self.toast(str(exc))
+            if self.busy:return
+            self.busy=True
+            self.apply_button.set_sensitive(False);self.rollback_button.set_sensitive(False)
+            self.check.set_sensitive(False);self.stage.set_sensitive(False)
+            def finish(process,error):
+                self.busy=False
+                if error:
+                    self.check.set_sensitive(True);self.refresh_state();self.toast(error)
+                else:
+                    # Retain the child's stdin pipe until the application exits.
+                    self._update_process=process
+                    self.get_root().get_application().quit()
+                return GLib.SOURCE_REMOVE
+            def work():
+                try:process=self.manager.launch_ui(action,target);error=None
+                except (OSError,ValueError,PolicyError) as exc:process=None;error=str(exc)
+                GLib.idle_add(finish,process,error)
+            threading.Thread(target=work,daemon=True).start()
         dialog.connect('response',response);dialog.present()
     def confirm(self):
         dialog=Adw.MessageDialog(transient_for=self.get_root(),heading='暂存正式版本',body='暂存 '+str(self.reviewed_tag)+'。仅获取该正式标签，不切换当前代码。')

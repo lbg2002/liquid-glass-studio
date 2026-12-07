@@ -43,6 +43,19 @@ class CenterTest(unittest.TestCase):
             self.assertEqual(len(monitor.events()),MAX_EVENTS)
             center.clear_history()
             self.assertEqual(monitor.events(),[])
+    def test_maintenance_page(self):
+        from maintenance_page import MaintenancePage
+        from types import SimpleNamespace
+        dummy=SimpleNamespace(current_version=lambda:'3.0.0',status=lambda:{'state':{'phase':'staged'}},last_result=lambda:None)
+        with patch('maintenance_page.Maintenance',return_value=dummy):
+            page=MaintenancePage(lambda _:None)
+            self.assertEqual(page.row.get_subtitle(),'3.0.0')
+            self.assertTrue(page.apply_button.get_sensitive())
+            self.assertFalse(page.rollback_button.get_sensitive())
+            dummy.status=lambda:{'state':{'phase':'applied'}}
+            page.refresh_state()
+            self.assertFalse(page.apply_button.get_sensitive())
+            self.assertTrue(page.rollback_button.get_sensitive())
     def test_folder_row_and_path(self):
         self.assertEqual(containing_directory('/tmp/中文 空格.md'),'/tmp')
         self.assertEqual(containing_directory('/foo'),'/')

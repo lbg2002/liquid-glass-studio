@@ -189,14 +189,15 @@ class Maintenance:
         self.prepare_ui(action,target)
         # Child waits for EOF on the pipe held by the application. No shell,
         # no daemon; bounded wait and no terminal required.
+        atomic(self.result_path,dump({'root':str(self.root),'ok':False,'pending':True,'message':'维护操作已提交；完成后重新打开设置查看结果'}),read(self.result_path))
         return subprocess.Popen(['/usr/bin/python3',str(self.root/'bin/liquid-agent'),'maintenance','ui-worker',
             '--action',action,'--target',target],cwd=self.root,stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
     def ui_worker(self,action,target,source):
         # Wait for the caller to exit (pipe close). No PID reuse or polling.
         ready,_,_=select.select([source],[],[],20)
-        if not ready or source.read(1)!=b'':return {'ok':False,'message':'Application did not exit; no update applied'}
         try:
+            if not ready or source.read(1)!=b'':raise PolicyError('Application did not exit; no update applied')
             self.prepare_ui(action,target)
             if UUID in self._run(['gnome-extensions','list','--enabled']).splitlines():
                 self._run(['gnome-extensions','disable',UUID])
