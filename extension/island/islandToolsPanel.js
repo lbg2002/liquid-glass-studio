@@ -476,9 +476,13 @@ export class IslandToolsPanel {
 
     _renderWeather() {
         const w=this._handlers.getToolState?.()?.weather;
-        const city=w?.city||this._config?.islandWeatherCity||'自动定位';
+        const city=(w?.city||this._config?.islandWeatherCity||'自动定位').slice(0,40);
         this._addHeader(city,new St.Label({text:w?.source||'天气',style_class:'ls-island-tool-sub'}));
-        if(!w){this._panel.add_child(new St.Label({text:'天气待更新 · 请检查城市与网络',style_class:'ls-island-tool-sub'}));return;}
+        if(!w){
+            this._panel.add_child(new St.Label({text:'天气待更新 · 请检查城市与网络',style_class:'ls-island-tool-sub'}));
+            this._panel.add_child(this._makePill('刷新',false,()=>this._handlers.refreshWeather?.()));
+            return;
+        }
         const label=(text,style='ls-island-tool-sub')=>new St.Label({text:String(text),style_class:style,x_align:Clutter.ActorAlign.CENTER});
         const fmt=(n,unit='')=>Number.isFinite(n)?n+unit:'—';
         const icon=(name,size)=>new St.Icon({icon_name:name,icon_size:size,style:'color: '+idleWeatherColor(name)+';'});

@@ -502,11 +502,13 @@ export class WorkflowProvider {
             const pair = city.match(/^([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)$/);
             if(pair) return cachedLocation=coords(pair[1],pair[2],city);
             if(!city || /^https:|^nmc:/.test(city))return null;
-            const name=city.split(/[\s,，/]+/).filter(Boolean).pop();
+            const requested=nmcQuery(city);
+            const name=requested?.name||city.split(/[\s,，/]+/).filter(Boolean).pop();
             const data=await request('https://geocoding-api.open-meteo.com/v1/search?count=10&language=zh&name='+encodeURIComponent(name),token);
             const candidates=(data.results||[]).filter(r=>r.name);
             const region=nmcQuery(city);
-            const chosen=region?candidates.find(r=>r.country_code==='CN'&&nmcQuery(city,r.admin1)?.province===region.province&&nmcQuery(r.admin1||'')?.province===region.province):candidates[0];
+            const norm=s=>String(s||'').replace(/(?:省|市|区|县)$/,'');
+            const chosen=region?candidates.find(r=>r.country_code==='CN'&&norm(r.name)===region.name&&nmcQuery(r.admin1||'')?.province===region.province):candidates[0];
             if(!chosen)return null;
             const loc=coords(chosen.latitude,chosen.longitude,chosen.name);
             return cachedLocation=loc?{...loc,country:chosen.country_code,admin:chosen.admin1}:null;
@@ -526,7 +528,7 @@ export class WorkflowProvider {
             let q=nmcQuery(city);
             if(!q && city && !/^https:|^nmc:/.test(city)) {
                 const loc=await resolveLocation(city,token);
-                if(loc?.country==='CN')q=nmcQuery(city,loc.admin);
+                if(loc?.country==='CN')q=nmcQuery(loc.city,loc.admin);
             }
             if(!q)throw new Error('NMC location requires province/district or station URL');
             if(!cachedStation) {

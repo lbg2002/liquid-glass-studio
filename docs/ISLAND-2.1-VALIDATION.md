@@ -22,3 +22,5 @@ Original colored SVG whale (no external asset or trademark copy), 10 Hz position
 
 ## 2.2 candidate
 NMC JSON schema based on public website interface descriptions; live access from development environment blocked. Tests use synthetic fixtures. Check real NMC Shanghai Minhang endpoint, ambiguous districts, location and source, hourly supplement, missing solar fields, weather hover, new notification while hovering, glass, compact width and GPU on GNOME 50. No stable release until verified.
+
+Native weather tool glass uses the existing LiquidBackdropGlassEffect only while the weather tool is visible, with the original CSS fallback when unsupported or power-limited. Custom symbolic sunrise/sunset assets; no continuously animated weather color. Test actual desktop geometry/contrast and shader lifecycle before release.

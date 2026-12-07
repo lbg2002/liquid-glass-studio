@@ -499,7 +499,9 @@ export class DynamicStyle {
     color: ${fgPrimary};
 }
 
-.ls-island-solar-edge { font-size: 10px; font-weight: 500; }
+.ls-island-solar-edge { font-size: 10px; font-weight: 500; spacing: 3px; }
+.ls-island-weather-glass-layer { margin: 0 16px; border-radius: 16px; background-color: transparent; }
+.ls-island-tool-panel.ls-island-weather-native { background-color: transparent; border-color: transparent; box-shadow: none; }
 .ls-island-weather-hero { spacing: 12px; padding: 8px; }
 .ls-island-weather-temp { font-size: 25px; font-weight: 700; }
 .ls-island-weather-forecast { spacing: 5px; padding: 4px 0; }

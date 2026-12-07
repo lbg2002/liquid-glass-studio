@@ -99,7 +99,6 @@ export function normalizeMeteo(d,location,queryCity,now=Date.now()) {
     const c=d?.current,t=weatherNumber(c?.temperature_2m);
     if(t===null)return null;
     const daily=d.daily||{},h=d.hourly||{},desc=wmoDescription(weatherNumber(c.weather_code));
-    const offset=weatherNumber(d.utc_offset_seconds);
     // Offsets in seconds exceed the NMC sentinel range; validate separately.
     const utcOffsetSeconds=Number.isFinite(d.utc_offset_seconds)&&Math.abs(d.utc_offset_seconds)<=50400?d.utc_offset_seconds:null;
     const date=daily.time?.[0]||'';

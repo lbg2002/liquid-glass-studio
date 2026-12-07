@@ -223,8 +223,19 @@ export class IslandView {
             y_align: Clutter.ActorAlign.CENTER,
         });
 
-        this._solarLeft = new St.Label({visible:false,y_align:Clutter.ActorAlign.CENTER,style_class:'ls-island-solar-edge'});
-        this._solarRight = new St.Label({visible:false,y_align:Clutter.ActorAlign.CENTER,style_class:'ls-island-solar-edge'});
+        const buildSolarEdge = () => {
+            const box=new St.BoxLayout({visible:false,y_align:Clutter.ActorAlign.CENTER,style_class:'ls-island-solar-edge'});
+            box.solarIcon=new St.Icon({icon_size:13,y_align:Clutter.ActorAlign.CENTER});
+            box.solarLabel=new St.Label({y_align:Clutter.ActorAlign.CENTER});
+            box.add_child(box.solarIcon);box.add_child(box.solarLabel);
+            return box;
+        };
+        this._solarLeft = buildSolarEdge();
+        this._solarRight = buildSolarEdge();
+        this._solarRight.set_child_at_index(this._solarRight.solarIcon,1);
+        this._solarFiles = Object.fromEntries(['sunrise','sunset'].map(id=>[id,new Gio.FileIcon({
+            file:Gio.File.new_for_uri(import.meta.url).get_parent().get_child(id+'-symbolic.svg')
+        })]));
         this._pillRoot.add_child(this._solarLeft);
         this._pillRoot.add_child(this._smCoverWrap);
         this._pillRoot.add_child(this._pillViewport);
@@ -410,13 +421,19 @@ export class IslandView {
 
         this._tools = new IslandToolsPanel(this._callbacks.toolHandlers || {}, {
             onCollapseRequest: () => this.collapse(false),
-            onLayoutChanged: () => this._positionOverlay(),
+            onLayoutChanged: () => {this._syncWeatherGlass();this._positionOverlay();},
         });
 
         this._overlay.add_child(this._scrollView);
         this._overlay.add_child(this._footerRow);
         this._overlay.add_child(this._replyRow);
-        this._overlay.add_child(this._tools.panelActor);
+        this._toolWrap=new St.Widget({layout_manager:new Clutter.BinLayout(),x_expand:true,visible:false});
+        this._weatherGlassLayer=new St.Widget({style_class:'ls-island-weather-glass-layer',reactive:false,
+            x_expand:true,y_expand:true,x_align:Clutter.ActorAlign.FILL,y_align:Clutter.ActorAlign.FILL,visible:false});
+        this._toolWrap.add_child(this._weatherGlassLayer);
+        this._toolWrap.add_child(this._tools.panelActor);
+        this._tools.panelActor.connect('notify::visible',()=>this._syncWeatherGlass());
+        this._overlay.add_child(this._toolWrap);
         this._overlay.add_child(this._tools.stripActor);
 
         Main.layoutManager.addTopChrome(this._overlay, {
@@ -1483,6 +1500,38 @@ export class IslandView {
         };
     }
 
+    _syncWeatherGlass() {
+        if(!this._toolWrap||!this._tools)return;
+        const panel=this._tools.panelActor;
+        this._toolWrap.visible=panel.visible;
+        const native=this._mode==='expanded'&&panel.visible&&this._tools.activeTool==='weather'&&
+            resolveIslandCardStyle(this._config,this._effectiveMode)==='liquid-glass';
+        if(!native){
+            panel.remove_style_class_name('ls-island-weather-native');
+            this._weatherGlassLayer.visible=false;
+            if(this._weatherGlassEffect){
+                try{this._weatherGlassLayer.remove_effect_by_name('ls-island-weather-glass');this._weatherGlassEffect.destroy();}catch(_e){}
+                this._weatherGlassEffect=null;
+            }
+            return;
+        }
+        const params=this._backdropParamsForCard(16);
+        if(!this._weatherGlassEffect){
+            try{
+                const effect=new LiquidBackdropGlassEffect(params,()=>{
+                    panel.remove_style_class_name('ls-island-weather-native');
+                    this._weatherGlassLayer.visible=false;
+                });
+                this._weatherGlassLayer.add_effect_with_name('ls-island-weather-glass',effect);
+                this._weatherGlassEffect=effect;
+            }catch(_e){this._weatherGlassEffect=null;}
+        }else this._weatherGlassEffect.updateParams(params);
+        const supported=Boolean(this._weatherGlassEffect&&!this._weatherGlassEffect.isUnsupported);
+        this._weatherGlassLayer.visible=supported;
+        if(supported)panel.add_style_class_name('ls-island-weather-native');
+        else panel.remove_style_class_name('ls-island-weather-native');
+    }
+
     _syncCardEffects() {
         const style = resolveIslandCardStyle(this._config, this._effectiveMode);
         const wantNativeGlass =
@@ -1577,6 +1626,7 @@ export class IslandView {
         const showFooter = this._mode === 'expanded' && this._unreadNotifCount > 1;
         this._footerRow.visible = showFooter;
         this._tools?.sync(this._config, this._mode);
+        this._syncWeatherGlass();
 
         this._syncCardEffects();
     }
@@ -1878,7 +1928,7 @@ export class IslandView {
             this._hoverCloseId = 0;
             if (this._mode === 'expanded' && this._hoverOpened &&
                 !this._button?.hover && !this._pointerOnPill() && !this._overlay?.hover && !this._isPointerInsideOverlay() &&
-                !this._draggingCard && !this._replyTarget && (!this._tools?.activeTool || this._autoWeather))
+                !this._draggingCard && !this._replyTarget && (!this._tools?.activeTool || (this._autoWeather && this._tools.activeTool==='weather')))
                 this.collapse(false);
             return GLib.SOURCE_REMOVE;
         });
@@ -2157,8 +2207,10 @@ export class IslandView {
     }
 
     refreshToolPanel() {
-        if (this._mode === 'expanded')
+        if (this._mode === 'expanded') {
             this._tools?.sync(this._config, 'expanded');
+            this._syncWeatherGlass();
+        }
     }
 
     showPinnedScreenshot(filePath) {
@@ -2224,6 +2276,7 @@ export class IslandView {
             this._replyRow.visible = false;
         this._tools?.closeTool();
         this._tools?.sync(this._config, 'closed');
+        this._syncWeatherGlass();
         this._cancelToastTimer();
         if (this._progressTimerId) {
             GLib.source_remove(this._progressTimerId);
@@ -2397,9 +2450,11 @@ export class IslandView {
         const palette = solarPalette[phase];
         const edge = (actor,id,color) => {
             const val = weatherEdge(id,activity.weather);
-            const prefix = id==='sunrise'?'↗ ':id==='sunset'?'↘ ': '';
             actor.visible=solar&&id!=='none';
-            actor.text=prefix+val;
+            actor.solarLabel.text=val;
+            const icon=actor.solarIcon;
+            if(this._solarFiles[id])icon.gicon=this._solarFiles[id];
+            else {icon.gicon=null;icon.icon_name={wind:'weather-windy-symbolic',humidity:'weather-showers-symbolic',feels:'weather-clear-symbolic'}[id]||'weather-clear-symbolic';}
             actor.set_style('color: '+color+';');
         };
         edge(this._solarLeft,config.islandWeatherLeft||'sunrise',palette[2]);
