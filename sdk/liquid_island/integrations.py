@@ -186,8 +186,16 @@ class Integrations:
         if not plan['runtimeReady']:raise PolicyError('MCP runtime missing; follow LOCAL-INTEGRATION.md')
         self.store.authorize(host)
         # Test the command that is actually registered, not a newer unused runtime.
-        _,_,manifest=self.paths(host)
-        entry=self._manifest(manifest)['entry']
+        skill,config,manifest=self.paths(host)
+        owned=self._manifest(manifest)
+        entry=owned['entry']
+        raw=read(config)
+        if read(skill) is None or digest(read(skill))!=owned['skillHash']:raise PolicyError('Managed Skill changed or missing')
+        if host=='dsh':
+            if raw!=self._snippet(entry):raise PolicyError('Managed snippet changed or missing')
+        else:
+            # Validate exact ownership without writing any file.
+            config_change(host,raw,entry,old=entry,remove=True)
         if entry!=self.entry(host,plan['mode']):raise PolicyError('Integration needs upgrade before testing')
         if plan['mode']=='lite':
             from .lite_probe import probe

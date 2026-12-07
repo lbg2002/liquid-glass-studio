@@ -18,3 +18,5 @@ Follow-up: on-demand stdio handshake probe in UI and CLI; compatibility guard fo
 Follow-up: isolated actual hook D-Bus test, lazy integration import for MCP startup, PSS reporting in resource comparison. Await final CI; keep official MCP default.
 
 2.9.1 final CI 47800975721 passed, standard PSS 50.52 MiB / lite 19.39 MiB; P95 .876 ms. 2.9.2 candidate: explicit Lite mode and bounded local probe, reversible Codex/ZCode hook registration. Host-specific and desktop acceptance pending; native Rust and DSH automatic profile remain open.
+
+2.9.2 follow-up: validate installed Skill and actual registered config before probe; SDK-free smoke test for all three generated local integrations against isolated D-Bus. Does not verify host loading or DSH active profile. CI pending.

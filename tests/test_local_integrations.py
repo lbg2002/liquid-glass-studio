@@ -89,6 +89,15 @@ class TestIntegration(unittest.TestCase):
             self.m.apply(host,mode='standard')
             self.assertEqual(self.m.plan(host)['mode'],'standard')
             self.m.apply(host,remove=True)
+    def test_probe_refuses_changed_config(self):
+        from unittest.mock import patch
+        self.m.apply('codex',mode='lite')
+        self.store.grant('codex',['display'])
+        _,config,_=self.m.paths('codex')
+        self.put(config,config.read_bytes().replace(b'serve-lite',b'serve'))
+        with patch('liquid_island.lite_probe.probe') as probe:
+            with self.assertRaises(PolicyError):self.m.probe('codex')
+            probe.assert_not_called()
     def test_hook_install(self):
         from liquid_island.hook_install import HookInstall
         h=HookInstall(self.m)
