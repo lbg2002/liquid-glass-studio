@@ -15,6 +15,8 @@ if command -v gnome-extensions >/dev/null 2>&1; then
 fi
 
 rm -f "${EXT_DEST}" "${BIN_DEST}" "${BIN_SHELL_DEST}" "${ICON_DEST}" "${DESKTOP_DEST}"
+rm -f "${HOME}/.local/bin/liquid-agent" "${HOME}/.local/bin/liquid-ctl" "${HOME}/.local/bin/liquid-drop-hub"
+# Preserve user configuration and grants; revoke explicitly before uninstalling if desired.
 
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "${HOME}/.local/share/applications" >/dev/null 2>&1 || true

@@ -1,0 +1,48 @@
+"""Actual MCP stdio negotiation + local CLI/D-Bus fixture; no GNOME UI."""
+import asyncio,json,os,subprocess,sys,tempfile,time
+from pathlib import Path
+from mcp import ClientSession,StdioServerParameters
+from mcp.client.stdio import stdio_client
+ROOT=Path(__file__).resolve().parents[1]
+async def main():
+    with tempfile.TemporaryDirectory() as directory:
+        env=dict(os.environ,XDG_CONFIG_HOME=directory)
+        admin=[sys.executable,str(ROOT/'bin'/'liquid-agent')]
+        subprocess.run(admin+['grant','qa','--scope','display','--scope','interact'],env=env,check=True,capture_output=True)
+        fixture=subprocess.Popen(['gjs','-m',str(ROOT/'tests'/'agent_dbus_fixture.js')])
+        try:
+            for _ in range(40):
+                r=subprocess.run(['/usr/bin/python3',str(ROOT/'bin'/'liquid-ctl'),'capabilities'],capture_output=True,timeout=5)
+                if r.returncode==0:break
+                await asyncio.sleep(.1)
+            else:raise RuntimeError('D-Bus fixture unavailable')
+            server=StdioServerParameters(command=sys.executable,args=[str(ROOT/'bin'/'liquid-agent'),'serve','--profile','qa'],env=env)
+            async with stdio_client(server) as (read,write):
+                async with ClientSession(read,write) as session:
+                    await session.initialize()
+                    tools=await session.list_tools()
+                    names={t.name for t in tools.tools}
+                    assert {'notify','ask','result','config_set','capabilities'}<=names
+                    assert not {'grant','revoke','exec','shell'}&names
+                    caps=await session.call_tool('capabilities',{})
+                    assert not caps.isError,caps
+                    def data(r):
+                        assert not r.isError,r
+                        if r.structuredContent is not None:return r.structuredContent
+                        return json.loads(r.content[0].text)
+                    assert 'display' in data(caps)['scopes']
+                    a=data(await session.call_tool('notify',{'title':'MCP test','ttl':5}))
+                    assert 'handle' in a and 'token' not in a
+                    denied=await session.call_tool('config_set',{'key':'island-idle-style','value':'weather','dry_run':False})
+                    assert denied.isError
+                    await asyncio.sleep(.6)
+                    b=data(await session.call_tool('ask',{'title':'Confirm?','ttl':1}))
+                    assert 'handle' in b
+                    r=data(await session.call_tool('result',{'handle':b['handle'],'wait_seconds':3}))
+                    assert r['status']=='timed_out',r
+                    subprocess.run(admin+['revoke','qa'],env=env,check=True,capture_output=True)
+                    assert (await session.call_tool('notify',{'title':'Revoked'})).isError
+            print('AGENT_MCP_STDIO_OK')
+        finally:
+            fixture.terminate();fixture.wait(timeout=5)
+asyncio.run(main())

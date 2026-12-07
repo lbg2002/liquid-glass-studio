@@ -1,7 +1,7 @@
 name: Candidate checks
 on:
   push:
-    branches: [main, island-experience-2.1-rc, agent-cli-2.3-rc, agent-interaction-2.4-rc]
+    branches: [main, island-experience-2.1-rc, agent-cli-2.3-rc, agent-interaction-2.4-rc, agent-ecosystem-2.5-rc]
   pull_request:
     branches: [main]
 permissions:
@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install test dependencies
-        run: sudo apt-get update && sudo apt-get install -y gjs libglib2.0-bin python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth dbus-x11
+        run: sudo apt-get update && sudo apt-get install -y gjs libglib2.0-bin python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth dbus-x11 python3-venv
       - name: Syntax and schemas
         run: |
           glib-compile-schemas --strict extension/schemas
@@ -33,12 +33,18 @@ jobs:
           dbus-run-session -- /usr/bin/python3 tests/test_agent_dbus.py
           dbus-run-session -- /usr/bin/python3 tests/test_agent_interaction_dbus.py
           dbus-run-session -- xvfb-run -a /usr/bin/python3 -X faulthandler tests/test_drop_hub.py
+          /usr/bin/python3 tests/test_agent_sdk.py
+      - name: Optional MCP stdio integration
+        run: |
+          /usr/bin/python3 -m venv /tmp/liquid-mcp-test
+          /tmp/liquid-mcp-test/bin/pip install -r sdk/requirements-mcp.txt
+          dbus-run-session -- /tmp/liquid-mcp-test/bin/python tests/test_agent_mcp.py
       - name: Package verified candidate source
         run: |
           mkdir -p dist
-          git archive --format=tar.gz --prefix=liquid-glass-studio/ -o dist/liquid-shell-2.4.0-rc.1.tar.gz HEAD
+          git archive --format=tar.gz --prefix=liquid-glass-studio/ -o dist/liquid-shell-2.5.0-rc.1.tar.gz HEAD
       - name: Upload candidate (not a stable release)
         uses: actions/upload-artifact@v4
         with:
-          name: liquid-shell-2.4.0-rc.1
-          path: dist/liquid-shell-2.4.0-rc.1.tar.gz
+          name: liquid-shell-2.5.0-rc.1
+          path: dist/liquid-shell-2.5.0-rc.1.tar.gz

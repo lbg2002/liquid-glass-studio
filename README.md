@@ -231,3 +231,7 @@ gjs -m tests/test_power_policy.js
 
 ### 2.4 智能体双向交互（候选）
 新增 `ask confirm/choice/input/approve`、`card show/update` 和 `watch`。使用原生玻璃卡片、声明式组件和令牌隔离的等待接口，无新增常驻服务。按钮仅返回事件，不执行命令。详见 [CLI](docs/CLI.md) 与 [Agent API](docs/AGENT-API.md)。GNOME 真机验收及远程桥接仍未完成。
+
+
+### 2.5 智能体生态（候选）
+提供本地 Python SDK、按需 stdio MCP、可撤销和限时的授权档案。默认无授权，不增加监听端口或常驻服务。详见 [MCP 接入](docs/AGENT-MCP.md)。云端智能体仍需可信本地宿主；不包含远程中继。

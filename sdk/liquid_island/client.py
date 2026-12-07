@@ -1,0 +1,203 @@
+"""Scoped SDK for trusted local hosts, using the existing validated CLI."""
+import json
+import math
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import tempfile
+import threading
+import time
+
+from .policy import GrantStore, PolicyError, profile_name
+
+ROOT=Path(__file__).resolve().parents[2]
+CONFIG_KEYS=frozenset(('island-idle-style','island-signature-text','island-signature-color',
+    'island-signature-bold','island-weather-card-mode','island-weather-left','island-weather-right',
+    'island-weather-solar-tint','island-weather-show-city','island-weather-compact',
+    'island-expand-trigger','island-animation-style','island-whale-period-sec'))
+class IslandError(RuntimeError):
+    pass
+
+class CliTransport:
+    def __init__(self,cli_path=None,python='/usr/bin/python3'):
+        self.cli=Path(cli_path or ROOT/'bin'/'liquid-ctl').resolve()
+        self.python=python
+    def call(self,args,token=None,timeout=8):
+        env=dict(os.environ)
+        env.pop('LIQUID_ACTIVITY_TOKEN',None)
+        if token is not None:env['LIQUID_ACTIVITY_TOKEN']=token
+        # No shell; command and executable are selected only by trusted code.
+        try:
+            result=subprocess.run([self.python,str(self.cli),*args],env=env,capture_output=True,text=True,timeout=timeout)
+        except (OSError,subprocess.TimeoutExpired) as exc:
+            raise IslandError('Local CLI unavailable or timed out') from exc
+        if result.returncode:raise IslandError('Local CLI rejected request; check liquid-ctl doctor and parameters')
+        try:return json.loads(result.stdout)
+        except ValueError as exc:raise IslandError('Invalid local CLI response') from exc
+    def card(self,payload,token=None):
+        # Private short-lived file; the model cannot choose paths.
+        with tempfile.TemporaryDirectory(prefix='liquid-card-') as directory:
+            path=Path(directory)/'card.json'
+            with path.open('x',encoding='utf-8') as stream:
+                json.dump(payload,stream,ensure_ascii=False,allow_nan=False)
+            return self.call(['card','show' if token is None else 'update','--file',str(path)],token)
+
+def bounded_text(value,limit,required=True):
+    if not isinstance(value,str) or len(value)>limit or '\0' in value or (required and not value.strip()):
+        raise IslandError('Invalid text or length')
+    return value
+def seconds(value,max_value=120,min_value=1):
+    if type(value) not in (int,float) or not math.isfinite(value) or not min_value<=value<=max_value:
+        raise IslandError('Duration outside permitted range')
+    return value
+def fraction(value):
+    if type(value) not in (int,float) or not math.isfinite(value) or not 0<=value<=1:raise IslandError('Progress must be 0–1')
+    return value
+
+class AgentSession:
+    """One profile per instance. Model-visible handles are not D-Bus tokens."""
+    def __init__(self,profile,store=None,transport=None,clock=time.monotonic):
+        self.profile=profile_name(profile);self.store=store or GrantStore()
+        self.transport=transport or CliTransport()
+        self.clock=clock;self.generation=self.store.authorize(profile)['generation']
+        self.handles={};self._last_mutation=-math.inf;self._lock=threading.RLock()
+    def _check(self,scope=None):
+        return self.store.authorize(self.profile,self.generation,scope)
+    def _mutation(self,scope):
+        self._check(scope)
+        now=self.clock()
+        if now-self._last_mutation<.5:raise IslandError('Rate limited: wait at least 500ms between mutations')
+        self._last_mutation=now
+    def _new(self):
+        now=self.clock()
+        for h,row in list(self.handles.items()):
+            if row['until']<=now:self.handles.pop(h,None)
+        if len(self.handles)>=8:raise IslandError('At most eight active or retained handles per session')
+        return self.profile+':'+secrets.token_hex(12)
+    def _track(self,result,scope,ttl,kind):
+        if not isinstance(result,dict) or result.get('ok') is not True or not isinstance(result.get('token'),str) or not isinstance(result.get('id'),str):
+            raise IslandError('Invalid activity creation response')
+        h=secrets.token_hex(12)
+        self.handles[h]={'id':result['id'],'token':result['token'],'scope':scope,'until':self.clock()+ttl+120,'kind':kind}
+        return {'ok':True,'handle':h,'expiresAtMs':result.get('expiresAtMs')}
+    def _owned(self,handle):
+        if not isinstance(handle,str) or handle not in self.handles:raise IslandError('Unknown session handle')
+        row=self.handles[handle]
+        if row['until']<=self.clock():
+            self.handles.pop(handle,None);raise IslandError('Handle expired')
+        self._check(row['scope'])
+        return row
+    def capabilities(self):
+        with self._lock:
+            grant=self._check()
+            api=self.transport.call(['capabilities','--json'])
+            self._check()
+            return {'profile':self.profile,'scopes':grant['scopes'],'expiresAt':grant['expiresAt'],
+                'apiVersion':api.get('api',{}).get('apiVersion'),'ask':bool(api.get('ask')),'cards':bool(api.get('interactiveCards')),
+                'maxTTLSeconds':120,'maxHandles':8,'configKeys':sorted(CONFIG_KEYS)}
+    def weather(self,period='current'):
+        with self._lock:
+            self._check('weather.read')
+            if period not in ('current','hourly','weekly'):raise IslandError('Invalid weather period')
+            result=self.transport.call(['weather',period,'--json'])
+            self._check('weather.read');return result
+    def refresh_weather(self):
+        with self._lock:
+            self._mutation('weather.refresh')
+            return self.transport.call(['weather','refresh','--json'])
+    def config_get(self,key):
+        with self._lock:
+            self._check('config.read')
+            if key not in CONFIG_KEYS:raise IslandError('Configuration key not exposed')
+            result=self.transport.call(['config','get',key,'--json'])
+            self._check('config.read');return result
+    def config_set(self,key,value,dry_run=True):
+        with self._lock:
+            self._mutation('config.write')
+            if key not in CONFIG_KEYS or type(dry_run) is not bool:raise IslandError('Configuration key not exposed')
+            if type(value) not in (str,bool,int,float):raise IslandError('Expected scalar value')
+            raw=value if isinstance(value,str) else json.dumps(value,allow_nan=False)
+            bounded_text(raw,256,False)
+            return self.transport.call(['config','set',key,'--json',*(['--dry-run'] if dry_run else []),'--',raw])
+    def view(self,mode):
+        with self._lock:
+            self._mutation('view')
+            if mode not in ('expand','collapse'):raise IslandError('Invalid view mode')
+            return self.transport.call(['island',mode,'--json'])
+    def notify(self,title,body='',ttl=15):
+        with self._lock:
+            self._mutation('display');ttl=seconds(ttl)
+            id=self._new()
+            r=self.transport.call(['notify','--app',self.profile,'--id',id,'--title='+bounded_text(title,160),
+                '--body='+bounded_text(body,500,False),'--ttl',str(ttl),'--json'])
+            return self._track(r,'display',ttl,'notify')
+    def activity(self,title,progress=0,ttl=120):
+        with self._lock:
+            self._mutation('display');ttl=seconds(ttl);id=self._new()
+            r=self.transport.call(['activity','create',id,'--source',self.profile,'--title='+bounded_text(title,160),
+                '--kind','progress','--progress',str(fraction(progress)),'--ttl',str(ttl),'--json'])
+            return self._track(r,'display',ttl,'activity')
+    def update(self,handle,progress,subtitle='',ttl=120):
+        with self._lock:
+            row=self._owned(handle)
+            if row['kind']!='activity':raise IslandError('Only progress activities can be updated')
+            self._mutation('display');ttl=seconds(ttl)
+            self.transport.call(['activity','update',row['id'],'--progress',str(fraction(progress)),
+                '--subtitle='+bounded_text(subtitle,240,False),'--ttl',str(ttl),'--json'],row['token'])
+            row['until']=self.clock()+ttl+120
+            return {'ok':True,'handle':handle}
+    def finish(self,handle,title):
+        with self._lock:
+            row=self._owned(handle)
+            if row['kind']!='activity':raise IslandError('Only progress activities can be finished')
+            self._mutation('display')
+            self.transport.call(['activity','finish',row['id'],'--title='+bounded_text(title,160),'--ttl','12','--json'],row['token'])
+            row['until']=self.clock()+132
+            return {'ok':True,'handle':handle}
+    def card(self,title,components,body='',color='#8EDBFF',ttl=120):
+        with self._lock:
+            self._mutation('display');ttl=seconds(ttl);id=self._new()
+            if not isinstance(components,list) or not 1<=len(components)<=8:raise IslandError('Expected 1–8 components')
+            interactive=any(isinstance(x,dict) and x.get('type')=='button' for x in components)
+            if interactive:self._check('interact')
+            payload={'id':id,'title':bounded_text(title,160),'body':bounded_text(body,240,False),
+                'sourceLabel':self.profile,'accentHex':bounded_text(color,7),'ttlMs':math.ceil(ttl*1000),'components':components}
+            if len(json.dumps(payload,ensure_ascii=False))>12000:raise IslandError('Card too large')
+            r=self.transport.card(payload)
+            return self._track(r,'interact' if interactive else 'display',ttl,'card')
+    def ask(self,title,mode='confirm',body='',options=None,placeholder='',ttl=120):
+        with self._lock:
+            self._mutation('interact');ttl=seconds(ttl);id=self._new()
+            if mode not in ('confirm','choice','input','approve'):raise IslandError('Invalid question mode')
+            args=['ask',mode,'--app',self.profile,'--id',id,'--title='+bounded_text(title,80),
+                '--body='+bounded_text(body,240,mode=='approve'),'--timeout',str(ttl),'--no-wait','--json']
+            if mode=='choice':
+                if not isinstance(options,list) or not 2<=len(options)<=3:raise IslandError('Expected 2–3 choices')
+                for option in options:
+                    if not isinstance(option,dict) or set(option)!= {'id','label'}:raise IslandError('Expected id and label')
+                    key=bounded_text(option['id'],48)
+                    if ':' in key:raise IslandError('Invalid choice ID')
+                    args+=['--option='+key+':'+bounded_text(option['label'],32)]
+            elif options is not None:raise IslandError('Options only for choice')
+            if mode=='input' and placeholder:args+=['--placeholder='+bounded_text(placeholder,80)]
+            r=self.transport.call(args)
+            return self._track(r,'interact',ttl,'ask')
+    def result(self,handle,wait_seconds=0):
+        # Wait at most five seconds so revocation is rechecked before releasing
+        # a reply. Do not hold the session lock during the blocking D-Bus wait.
+        with self._lock:
+            row=dict(self._owned(handle));seconds(wait_seconds,5,0)
+        r=self.transport.call(['watch',row['id'],'--timeout',str(wait_seconds),'--json'],row['token'],timeout=wait_seconds+8)
+        with self._lock:
+            self._check(row['scope'])
+            if self.handles.get(handle,{}).get('id')!=row['id']:raise IslandError('Handle closed')
+            # Only documented fields; never expose the internal ID/token.
+            out={k:r[k] for k in ('ok','status','type','action','text','reason','atMs','expiresAtMs') if k in r}
+            return out
+    def clear(self,handle):
+        with self._lock:
+            row=self._owned(handle);self._mutation(row['scope'])
+            self.transport.call(['activity','clear',row['id'],'--json'],row['token'])
+            self.handles.pop(handle,None)
+            return {'ok':True}
