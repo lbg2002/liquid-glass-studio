@@ -43,6 +43,7 @@ jobs:
           /usr/bin/python3 -m venv --system-site-packages /tmp/liquid-mcp-test
           /tmp/liquid-mcp-test/bin/pip install -r sdk/requirements-mcp.txt
           dbus-run-session -- /tmp/liquid-mcp-test/bin/python tests/test_agent_mcp.py
+          dbus-run-session -- /tmp/liquid-mcp-test/bin/python tests/bench_mcp_resources.py
       - name: Package verified candidate source
         run: |
           mkdir -p dist

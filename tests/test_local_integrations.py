@@ -55,6 +55,26 @@ class TestIntegration(unittest.TestCase):
         self.assertFalse(self.m.runtime_status()['installAllowed'])
         with self.assertRaises(PolicyError):self.m.install_runtime()
         self.assertTrue(managed.exists())
+    def test_runtime_failure_preserves_legacy(self):
+        from unittest.mock import patch
+        import subprocess
+        managed,legacy=self.m.runtime_paths()
+        self.put(legacy/'bin/python',b'legacy')
+        with patch('liquid_island.integrations.subprocess.run',side_effect=subprocess.CalledProcessError(1,['python'])):
+            with self.assertRaises(PolicyError):self.m.install_runtime()
+        self.assertFalse(managed.exists())
+        self.assertEqual((legacy/'bin/python').read_bytes(),b'legacy')
+    def test_runtime_success_and_idempotence(self):
+        from unittest.mock import patch
+        managed,legacy=self.m.runtime_paths()
+        def fake_run(args,**kwargs):
+            if 'venv' in args:self.put(managed/'bin/python',b'fake')
+        with patch('liquid_island.integrations.subprocess.run',side_effect=fake_run) as run:
+            self.assertTrue(self.m.install_runtime()['changed'])
+            self.assertFalse(self.m.install_runtime()['changed'])
+            self.assertEqual(run.call_count,3)
+        self.assertTrue(self.m.runtime_status()['managedReady'])
+        self.assertEqual(self.m.entry('codex')['command'],str(managed/'bin/python'))
     def test_zcode_disabled(self):
         skill,config,_=self.m.paths('zcode')
         self.put(config,b'{"features":{"mcp":false}}')

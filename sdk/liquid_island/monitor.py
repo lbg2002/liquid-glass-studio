@@ -30,7 +30,7 @@ class AgentMonitor:
     def events(self):
         with self.store._lock():
             return list(reversed(self._read()))
-    def record(self,profile,operation,outcome):
+    def record(self,profile,operation,outcome,coalesce_seconds=0):
         profile_name(profile)
         if operation not in OPERATIONS or outcome not in OUTCOMES:raise PolicyError('Invalid audit metadata')
         with self.store._lock():
@@ -39,6 +39,9 @@ class AgentMonitor:
             row={'profile':profile,'operation':operation,'outcome':outcome,'at':int(time.time())}
             # Coalesce identical events in a second to reduce write amplification.
             if rows and rows[-1]==row:return
+            if coalesce_seconds and rows and outcome=='ok':
+                last=rows[-1]
+                if all(last[k]==row[k] for k in ('profile','operation','outcome')) and 0<=row['at']-last['at']<coalesce_seconds:return
             rows=(rows+[row])[-MAX_EVENTS:]
             fd,tmp=tempfile.mkstemp(prefix='.audit-',dir=self.store.root)
             try:
@@ -46,8 +49,8 @@ class AgentMonitor:
                 os.replace(tmp,self.store.root/'.audit.json')
             finally:
                 if os.path.exists(tmp):os.unlink(tmp)
-    def safe_record(self,*args):
-        try:self.record(*args)
+    def safe_record(self,*args,**kwargs):
+        try:self.record(*args,**kwargs)
         except (OSError,ValueError,PolicyError):pass
     def clear(self):
         with self.store._lock():
@@ -100,15 +103,17 @@ class AgentMonitor:
 def audited(method):
     @wraps(method)
     def wrapped(self,*args,**kwargs):
-        outcome='failed'
+        outcome='failed';coalesce=0
         try:
             result=method(self,*args,**kwargs)
             outcome='ok'
+            if method.__name__=='update' or (method.__name__=='result' and isinstance(result,dict) and result.get('status')=='pending'):
+                coalesce=5
             return result
         except PolicyError:
             outcome='denied'
             raise
         finally:
             # Log only names, outcome and time, not arguments/results/IDs.
-            self.monitor.safe_record(self.profile,method.__name__,outcome)
+            self.monitor.safe_record(self.profile,method.__name__,outcome,coalesce_seconds=coalesce)
     return wrapped

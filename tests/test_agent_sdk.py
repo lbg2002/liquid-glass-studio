@@ -81,6 +81,17 @@ class TestSDK(unittest.TestCase):
             self.tick+=1;s.notify('active',ttl=120)
         self.tick+=1
         with self.assertRaises(IslandError):s.notify('ninth',ttl=120)
+    def test_metadata_coalescing(self):
+        from liquid_island.monitor import AgentMonitor
+        from unittest.mock import patch
+        monitor=AgentMonitor(self.store)
+        with patch('liquid_island.monitor.time.time',return_value=100):monitor.record('qa','update','ok',coalesce_seconds=5)
+        with patch('liquid_island.monitor.time.time',return_value=102):monitor.record('qa','update','ok',coalesce_seconds=5)
+        self.assertEqual(len(monitor.events()),1)
+        with patch('liquid_island.monitor.time.time',return_value=103):monitor.record('qa','update','denied',coalesce_seconds=5)
+        self.assertEqual(len(monitor.events()),2)
+        with patch('liquid_island.monitor.time.time',return_value=106):monitor.record('qa','update','ok',coalesce_seconds=5)
+        self.assertEqual(len(monitor.events()),3)
     def test_private_files(self):
         self.session('display')
         path=self.store.root/'test.json'
