@@ -19,6 +19,8 @@ def main(argv=None):
     sub.add_parser('list')
     integration=sub.add_parser('integration').add_subparsers(dest='action',required=True)
     integration.add_parser('list')
+    integration.add_parser('runtime-status')
+    integration.add_parser('runtime-install',help='explicitly install a separate local MCP environment; downloads dependencies')
     for action in ('plan','install','uninstall','test'):
         integration.add_parser(action).add_argument('host',choices=sorted(HOSTS))
     sub.add_parser('status',help='local grants, running MCP process leases and metadata journal')
@@ -33,6 +35,8 @@ def main(argv=None):
         if a.command=='integration':
             manager=Integrations(store=store)
             if a.action=='list':result=manager.list()
+            elif a.action=='runtime-status':result=manager.runtime_status()
+            elif a.action=='runtime-install':result=manager.install_runtime()
             elif a.action=='plan':result=manager.plan(a.host)
             elif a.action=='test':result=manager.probe(a.host)
             else:result=manager.apply(a.host,remove=a.action=='uninstall')

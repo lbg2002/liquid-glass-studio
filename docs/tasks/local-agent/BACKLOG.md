@@ -6,3 +6,7 @@
 - INT-05: DSH Skill + profile snippet; automatic profile registration blocked pending real version verification
 - INT-07/11/12: host-side handshake, version probes, custom paths (pending)
 - CORE-08: real performance measurement pending.
+
+- INT runtime setup: explicit managed venv and UI/CLI (candidate).
+- CORE latency: v2.7 direct Gio P95 6.771 ms vs CLI 78.687 ms (isolated CI); v2.8 parser reuse and active handle accounting.
+- Rust implementation not selected as default; compare only if measurable improvement. DSH actual profile automation and true host verification pending.

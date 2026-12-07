@@ -2,6 +2,7 @@
 Only owned entries are removed; foreign changes are never overwritten on uninstall.
 """
 import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -108,9 +109,50 @@ class Integrations:
         manifest=self.store.root/('.integration-'+host+'.json')
         for path in (skill,config):check_tree(path,self.home)
         return skill,config,manifest
+    def runtime_paths(self):
+        root=self.home/'.local/share/liquid-shell'
+        check_tree(root,self.home)
+        managed=root/'mcp-runtime-v1'
+        check_tree(managed,self.home)
+        return managed,root/'mcp-venv'
+    def runtime_status(self):
+        managed,legacy=self.runtime_paths()
+        ready=(managed/'.liquid-ready').is_file() and (managed/'bin/python').is_file()
+        return {'managedReady':ready,'legacyPresent':(legacy/'bin/python').is_file(),
+                'path':str(managed),'installAllowed':not managed.exists()}
+    def install_runtime(self):
+        """Explicit owner-side action. Never change an existing venv or start a service."""
+        managed,_=self.runtime_paths();parent=managed.parent
+        parent.mkdir(parents=True,exist_ok=True)
+        fd=os.open(parent/'.mcp-runtime.lock',os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW|os.O_CLOEXEC,0o600)
+        try:
+            st=os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_uid!=os.getuid() or st.st_mode&0o077:raise PolicyError('Unsafe runtime lock')
+            try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except BlockingIOError as exc:raise PolicyError('Runtime installation already running') from exc
+            if self.runtime_status()['managedReady']:return {'ok':True,'changed':False,**self.runtime_status()}
+            if managed.exists():raise PolicyError('Incomplete runtime exists; inspect it manually before retrying')
+            managed.mkdir(mode=0o700)
+            try:
+                python=str(managed/'bin/python')
+                def run(args,timeout):
+                    subprocess.run(args,check=True,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=timeout)
+                run(['/usr/bin/python3','-m','venv','--system-site-packages',str(managed)],60)
+                run([python,'-m','pip','--disable-pip-version-check','--no-input','install','--only-binary=:all:','--timeout','15','--retries','1','-r',str(self.root/'sdk/requirements-mcp.txt')],180)
+                run([python,'-c','from gi.repository import Gio, GLib; from mcp.server.fastmcp import FastMCP'],15)
+                (managed/'.liquid-ready').write_text('v1\n',encoding='utf-8')
+            except (OSError,subprocess.SubprocessError) as exc:
+                # Only the directory created by this invocation is removed.
+                shutil.rmtree(managed)
+                raise PolicyError('Runtime setup failed; check python3-venv, PyGObject and pip network access') from exc
+            return {'ok':True,'changed':True,**self.runtime_status()}
+        finally:os.close(fd)
     def entry(self,host):
-        python=self.home/'.local/share/liquid-shell/mcp-venv/bin/python'
-        return {'command':str(python),'args':[str(self.root/'bin/liquid-agent'),'serve','--profile',host]}
+        managed,legacy=self.runtime_paths()
+        python=(managed if self.runtime_status()['managedReady'] else legacy)/'bin/python'
+        entry={'command':str(python),'args':[str(self.root/'bin/liquid-agent'),'serve','--profile',host]}
+        if host=='zcode':entry['type']='stdio'
+        return entry
     def skill(self):
         return (self.root/'skills/liquid-island/SKILL.md').read_bytes()
     def _manifest(self,path):
@@ -121,6 +163,7 @@ class Integrations:
         result={'host':host,'name':HOSTS[host][0],'detected':bool(shutil.which(HOSTS[host][1]) or (self.home/('.'+host)).is_dir()),
                 'skill':str(skill),'config':str(config),'mcpMode':'manual-profile-snippet' if host=='dsh' else 'automatic',
                 'runtimeReady':Path(self.entry(host)['command']).is_file(),
+                'runtimeManaged':self.runtime_status()['managedReady'],
                 'managed':self._manifest(manifest) is not None,
                 'profile':host,'defaultScopes':['display','interact','weather.read'],'requiresRestart':True}
         return result
@@ -135,7 +178,10 @@ class Integrations:
         if not plan['managed']:raise PolicyError('Install integration first')
         if not plan['runtimeReady']:raise PolicyError('MCP runtime missing; follow LOCAL-INTEGRATION.md')
         self.store.authorize(host)
-        entry=self.entry(host)
+        # Test the command that is actually registered, not a newer unused runtime.
+        _,_,manifest=self.paths(host)
+        entry=self._manifest(manifest)['entry']
+        if entry!=self.entry(host):raise PolicyError('Integration needs upgrade before testing')
         # Local self-test only, no host launch or network. Never print third-party stderr.
         env=dict(os.environ)
         env.pop('LIQUID_ACTIVITY_TOKEN',None)
@@ -166,6 +212,9 @@ class Integrations:
             elif sr is not None or skill.parent.exists():
                 raise PolicyError('Existing skill directory; no overwrite')
             if host=='zcode' and not remove:
+                features=obj(cr).get('features',{})
+                if not isinstance(features,dict) or features.get('mcp') is False:
+                    raise PolicyError('ZCode MCP feature disabled; enable it in the host settings first')
                 # Native config takes precedence over all .agents MCP servers.
                 # Refuse to silently disable them.
                 shared=self.home/'.agents/mcp.json';check_tree(shared,self.home)

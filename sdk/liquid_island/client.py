@@ -99,13 +99,20 @@ class AgentSession:
         now=self.clock()
         for h,row in list(self.handles.items()):
             if row['until']<=now:self.handles.pop(h,None)
-        if len(self.handles)>=8:raise IslandError('At most eight active or retained handles per session')
+        active=sum(row['activeUntil']>now for row in self.handles.values())
+        if active>=8:raise IslandError('At most eight active handles per session')
+        # Preserve recent results without consuming active capacity; bounded retention.
+        while len(self.handles)>=32:
+            oldest=next((h for h,row in self.handles.items() if row['activeUntil']<=now),None)
+            if oldest is None:raise IslandError('Handle capacity exhausted')
+            self.handles.pop(oldest)
         return self.profile+':'+secrets.token_hex(12)
     def _track(self,result,scope,ttl,kind):
         if not isinstance(result,dict) or result.get('ok') is not True or not isinstance(result.get('token'),str) or not isinstance(result.get('id'),str):
             raise IslandError('Invalid activity creation response')
         h=secrets.token_hex(12)
-        self.handles[h]={'id':result['id'],'token':result['token'],'scope':scope,'until':self.clock()+ttl+120,'kind':kind}
+        now=self.clock()
+        self.handles[h]={'id':result['id'],'token':result['token'],'scope':scope,'activeUntil':now+ttl,'until':now+ttl+120,'kind':kind}
         return {'ok':True,'handle':h,'expiresAtMs':result.get('expiresAtMs')}
     def _owned(self,handle):
         if not isinstance(handle,str) or handle not in self.handles:raise IslandError('Unknown session handle')
@@ -122,7 +129,7 @@ class AgentSession:
             self._check()
             return {'profile':self.profile,'scopes':grant['scopes'],'expiresAt':grant['expiresAt'],
                 'apiVersion':api.get('api',{}).get('apiVersion'),'ask':bool(api.get('ask')),'cards':bool(api.get('interactiveCards')),
-                'maxTTLSeconds':120,'maxHandles':8,'configKeys':sorted(CONFIG_KEYS),'transport':'direct-gio' if isinstance(self.transport,DirectTransport) else 'cli-compatible'}
+                'maxTTLSeconds':120,'maxHandles':8,'maxRetainedHandles':32,'configKeys':sorted(CONFIG_KEYS),'transport':'direct-gio' if isinstance(self.transport,DirectTransport) else 'cli-compatible'}
     @audited
     def weather(self,period='current'):
         with self._lock:
@@ -180,7 +187,8 @@ class AgentSession:
             self._mutation('display');ttl=seconds(ttl)
             self.transport.call(['activity','update',row['id'],'--progress',str(fraction(progress)),
                 '--subtitle='+bounded_text(subtitle,240,False),'--ttl',str(ttl),'--json'],row['token'])
-            row['until']=self.clock()+ttl+120
+            row['activeUntil']=self.clock()+ttl
+            row['until']=row['activeUntil']+120
             return {'ok':True,'handle':handle}
     @audited
     def finish(self,handle,title):
@@ -189,7 +197,8 @@ class AgentSession:
             if row['kind']!='activity':raise IslandError('Only progress activities can be finished')
             self._mutation('display')
             self.transport.call(['activity','finish',row['id'],'--title='+bounded_text(title,160),'--ttl','12','--json'],row['token'])
-            row['until']=self.clock()+132
+            row['activeUntil']=self.clock()+12
+            row['until']=row['activeUntil']+120
             return {'ok':True,'handle':handle}
     @audited
     def card(self,title,components,body='',color='#8EDBFF',ttl=120):
@@ -233,6 +242,10 @@ class AgentSession:
             if self.handles.get(handle,{}).get('id')!=row['id']:raise IslandError('Handle closed')
             # Only documented fields; never expose the internal ID/token.
             out={k:r[k] for k in ('ok','status','type','action','text','reason','atMs','expiresAtMs') if k in r}
+            if r.get('ok') is True and r.get('status') in ('answered','denied','dismissed','timed_out','cancelled','unavailable'):
+                current=self.handles[handle]
+                current['activeUntil']=min(current['activeUntil'],self.clock())
+                current['until']=min(current['until'],self.clock()+120)
             return out
     @audited
     def clear(self,handle):

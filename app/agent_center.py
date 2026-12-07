@@ -30,8 +30,9 @@ class AgentCenter(Gtk.Box):
         refresh.set_tooltip_text('刷新状态');refresh.connect('clicked',lambda *_:self.refresh())
         self.summary.add_suffix(refresh);top.add(self.summary);self.append(top)
         self.integrations=Integrations(store=self.store)
-        self.integration_group=Adw.PreferencesGroup(title='本地智能体集成',description='先预览路径，再安装；MCP 环境需提前准备。授权独立管理。')
+        self.integration_group=Adw.PreferencesGroup(title='本地智能体集成',description='本地 MCP 环境可按需安装；先预览路径，再配置智能体。授权独立管理。')
         self.integration_rows=[];self.append(self.integration_group)
+        self._runtime_busy=False
         self.grants=Adw.PreferencesGroup(title='授权档案');self.append(self.grants)
         form=Adw.PreferencesGroup(title='新增 / 更新授权')
         self.name=Adw.EntryRow(title='智能体名称（英文 ID）')
@@ -119,8 +120,35 @@ class AgentCenter(Gtk.Box):
             except (OSError,ValueError,PolicyError) as error:message='测试失败：'+str(error)
             GLib.idle_add(done,message)
         threading.Thread(target=run,daemon=True).start()
+    def _install_runtime(self,button):
+        if self._runtime_busy:return
+        dialog=Adw.MessageDialog(transient_for=self.get_root(),heading='安装本地 MCP 环境',body='将在独立目录创建 Python 虚拟环境并通过 pip 下载固定版本依赖。不会修改现有环境、自动授权或启动常驻服务。')
+        dialog.add_response('cancel','取消');dialog.add_response('install','安装');dialog.set_close_response('cancel')
+        def response(_dialog,choice):
+            if choice!='install' or self._runtime_busy:return
+            self._runtime_busy=True;button.set_sensitive(False)
+            def done(message):
+                self._runtime_busy=False;self.toast(message);self.refresh();return GLib.SOURCE_REMOVE
+            def run():
+                try:
+                    self.integrations.install_runtime();message='MCP 环境已就绪；对已安装智能体点击修复 / 升级'
+                except (OSError,ValueError,PolicyError) as error:message='安装失败：'+str(error)
+                GLib.idle_add(done,message)
+            threading.Thread(target=run,daemon=True).start()
+        dialog.connect('response',response);dialog.present()
     def _refresh_integrations(self):
         self._reset(self.integration_group,self.integration_rows)
+        try:
+            runtime=self.integrations.runtime_status()
+            text='直接 Gio 环境已就绪' if runtime['managedReady'] else '旧环境可兼容使用' if runtime['legacyPresent'] else '尚未安装'
+            row=self._row('本地 MCP 运行环境',text)
+            if not runtime['managedReady']:
+                button=Gtk.Button(label='安装环境',valign=Gtk.Align.CENTER)
+                button.set_sensitive(runtime['installAllowed'] and not self._runtime_busy)
+                button.connect('clicked',self._install_runtime);row.add_suffix(button)
+            self.integration_group.add(row);self.integration_rows.append(row)
+        except (OSError,PolicyError,ValueError) as error:
+            row=self._row('MCP 环境',str(error));self.integration_group.add(row);self.integration_rows.append(row)
         for item in self.integrations.list():
             if item.get('blocked'):
                 row=self._row(item['name'],item['blocked'])

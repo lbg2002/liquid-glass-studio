@@ -243,3 +243,6 @@ gjs -m tests/test_power_policy.js
 
 ### 2.7 本地智能体接口与集成（候选）
 SDK/MCP 优先使用进程内 Gio，兼容旧环境。设置中提供三种本地智能体 Skill 安装、Codex/ZCode MCP 注册、DSH Profile 配置片段、长期授权。详见 [本地集成](docs/LOCAL-INTEGRATION.md) 和 [开发任务](docs/tasks/local-agent/README.md)。Rust 重写及实际客户端验收尚未完成，不含远程桥接。
+
+### 2.8 本地集成完善（候选）
+新增按需 MCP 环境安装、ZCode stdio 兼容修复、进程内参数解析复用、活动句柄容量改进。仍无远程服务或新增常驻进程。详情见 [本地集成](docs/LOCAL-INTEGRATION.md)。

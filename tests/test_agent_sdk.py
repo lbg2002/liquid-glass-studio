@@ -68,6 +68,19 @@ class TestSDK(unittest.TestCase):
         self.tick+=1
         s.update(a['handle'],.5)
         self.assertEqual(self.t.calls[-1][1],'a'*64)
+    def test_retained_handles_do_not_block_new_work(self):
+        s=self.session('display')
+        for i in range(40):
+            self.tick+=2
+            s.notify('short',ttl=1)
+        self.assertLessEqual(len(s.handles),32)
+        self.assertEqual(sum(r['activeUntil']>self.tick for r in s.handles.values()),1)
+    def test_active_handle_limit(self):
+        s=self.session('display')
+        for i in range(8):
+            self.tick+=1;s.notify('active',ttl=120)
+        self.tick+=1
+        with self.assertRaises(IslandError):s.notify('ninth',ttl=120)
     def test_private_files(self):
         self.session('display')
         path=self.store.root/'test.json'

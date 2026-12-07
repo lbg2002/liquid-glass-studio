@@ -287,6 +287,8 @@ def gio_modules():
 
 from contextvars import ContextVar
 _local_result = ContextVar('liquid_local_result', default=None)
+from threading import local as _thread_local
+_local_parser = _thread_local()
 
 def json_out(value):
     sink=_local_result.get()
@@ -297,7 +299,9 @@ def json_out(value):
 
 def execute_agent_local(argv, token=None):
     """In-process entry point, never capture or redirect process stdout."""
-    args=build_parser().parse_args(argv)
+    # Reuse immutable parser definitions per worker thread, not parsed values.
+    if not hasattr(_local_parser,'parser'):_local_parser.parser=build_parser()
+    args=_local_parser.parser.parse_args(argv)
     if args.command not in ('capabilities','weather','config','island','notify','activity','ask','watch'):
         raise ValueError('Not a supported SDK operation')
     if args.command=='config' and args.subcommand not in ('get','set'):
@@ -305,7 +309,8 @@ def execute_agent_local(argv, token=None):
     if args.command=='activity' and args.subcommand not in ('create','update','finish','clear'):
         raise ValueError('Not a supported SDK activity operation')
     if hasattr(args,'token'):
-        args.token=token or ''
+        if not token:raise ValueError('Explicit SDK token required')
+        args.token=token
     if args.command=='ask' and not args.no_wait:
         raise ValueError('SDK requires nonblocking ask')
     sink=[]

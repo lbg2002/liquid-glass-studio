@@ -25,6 +25,7 @@ class TestIntegration(unittest.TestCase):
         original={'model':'test','mcp':{'servers':{'other':{'command':'other'}}}}
         self.put(config,json.dumps(original).encode())
         self.m.apply('zcode')
+        self.assertEqual(json.loads(config.read_bytes())['mcp']['servers'][SERVER]['type'],'stdio')
         self.assertFalse(self.m.apply('zcode')['changed'])
         x=json.loads(config.read_bytes());x['new']='keep';self.put(config,json.dumps(x).encode())
         self.m.apply('zcode',remove=True)
@@ -47,6 +48,18 @@ class TestIntegration(unittest.TestCase):
         skill,config,manifest=self.m.paths('codex')
         self.m.plan('codex')
         self.assertFalse(skill.exists() or config.exists() or manifest.exists())
+    def test_runtime_plan_and_existing(self):
+        managed,legacy=self.m.runtime_paths()
+        self.assertTrue(self.m.runtime_status()['installAllowed'])
+        managed.mkdir(parents=True)
+        self.assertFalse(self.m.runtime_status()['installAllowed'])
+        with self.assertRaises(PolicyError):self.m.install_runtime()
+        self.assertTrue(managed.exists())
+    def test_zcode_disabled(self):
+        skill,config,_=self.m.paths('zcode')
+        self.put(config,b'{"features":{"mcp":false}}')
+        with self.assertRaises(PolicyError):self.m.apply('zcode')
+        self.assertFalse(skill.exists())
     def test_long_grant(self):
         g=self.store.grant('codex',['display'],hours=0)
         self.assertTrue(g['active']);self.assertEqual(g['expiresAt'],0)
