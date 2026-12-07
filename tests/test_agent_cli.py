@@ -23,6 +23,12 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(settings.get_string('island-idle-style'),old)
         self.assertTrue(apply(settings,schema,GLib,{'island-idle-style':'signature','island-signature-text':'Hello'})['ok'])
         self.assertEqual(settings.get_string('island-idle-style'),'signature')
+    def test_theme_presets(self):
+        settings,schema,GLib=M['load_settings']()
+        presets=M['read_json_file'](M['ROOT']/'shared'/'presets.json')['presets']
+        for p in presets:
+            updates={**p['values'],'preset':p['id']}
+            self.assertTrue(M['apply_settings'](settings,schema,GLib,updates,set(updates),True)['dryRun'])
     def test_runtime(self):
         main=M['main'];call=Mock(return_value={'ok':True,'weather':{'city':'闵行','hourly':[]}})
         with patch.dict(main.__globals__,{'runtime_call':call}),contextlib.redirect_stdout(io.StringIO()) as out:

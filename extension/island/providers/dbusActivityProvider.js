@@ -308,7 +308,8 @@ export class DbusActivityProvider {
         }
 
         this._emit();
-        if (rec.kind === 'alert' && (rec.title || rec.body))
+        if (rec.kind === 'alert' && (rec.title || rec.body) &&
+            !(appId.startsWith('agent:') && payload.silent === true))
             this._emitAlertSignal(rec.sourceLabel || rec.appId, rec.title, rec.body);
         if (shouldToastDbusActivity(prev, rec, payload))
             this._onToastActivity?.({id: `dbus:${appId}`, ...rec});

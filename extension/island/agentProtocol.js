@@ -16,7 +16,7 @@ export function validateAgentPayload(input,previous=null){
             throw Error('Invalid '+key);
     }
     if(!p.title?.trim())throw Error('Title is required');
-    if(p.accentHex!==undefined&&!/^#[a-fA-F0-9]{6}$/.test(p.accentHex))throw Error('Invalid accentHex');
+    if(p.accentHex!==undefined&&(typeof p.accentHex!=='string'||!/^#[a-fA-F0-9]{6}$/.test(p.accentHex)))throw Error('Invalid accentHex');
     if(p.iconName&&!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(p.iconName))throw Error('Invalid iconName');
     if(p.progress!==undefined&&(!Number.isFinite(p.progress)||p.progress<0||p.progress>1))throw Error('Invalid progress');
     if(p.silent!==undefined&&typeof p.silent!=='boolean')throw Error('Invalid silent');

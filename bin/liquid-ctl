@@ -313,7 +313,10 @@ def require_ok(result):
 
 def load_settings():
     Gio,GLib=gio_modules()
-    source=Gio.SettingsSchemaSource.new_from_directory(str(ROOT/'extension'/'schemas'),Gio.SettingsSchemaSource.get_default(),False)
+    try:
+        source=Gio.SettingsSchemaSource.new_from_directory(str(ROOT/'extension'/'schemas'),Gio.SettingsSchemaSource.get_default(),False)
+    except GLib.Error as exc:
+        raise ValueError('Schema not compiled; run install.sh') from exc
     schema=source.lookup(SCHEMA_ID,False)
     if schema is None: raise ValueError('Schema not compiled; run install.sh')
     return Gio.Settings.new_full(schema,None,None),schema,GLib
@@ -340,7 +343,7 @@ def validate_setting(settings,schema,GLib,key,value,allowed=WRITABLE):
         # Only colors, never arbitrary CSS.
         if not re.fullmatch(r'#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0(?:\.\d+)?|1(?:\.0+)?))?\s*\)',value):
             raise ValueError('Invalid color for '+key)
-    variant=GLib.Variant(t,value)
+    variant=GLib.Variant(t,float(value) if t=='d' else value)
     if not sk.range_check(variant):raise ValueError('Out of range: '+key)
     return variant
 
@@ -352,7 +355,7 @@ def parse_setting(schema,key,text):
     except ValueError as exc:raise ValueError('Use JSON for non-string values') from exc
 
 def apply_settings(settings,schema,GLib,updates,allowed=WRITABLE,dry_run=False):
-    if not isinstance(updates,dict) or not updates or len(updates)>128:raise ValueError('Expected a nonempty config object')
+    if not isinstance(updates,dict) or not updates or len(updates)>128 or not all(isinstance(k,str) for k in updates):raise ValueError('Expected a nonempty config object')
     validated={key:validate_setting(settings,schema,GLib,key,val,allowed) for key,val in updates.items()}
     before={key:settings.get_value(key).unpack() for key in updates}
     if not dry_run:

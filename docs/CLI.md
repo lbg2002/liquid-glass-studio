@@ -50,3 +50,5 @@ Weather reads cached data. Refresh acknowledges request submission, not successf
 
 ## Not implemented yet
 Declarative component cards, ask/wait/replies, token-scoped event streaming, per-agent policy UI, remote bridge, temporary theme preview, full media and drop controls. Do not advertise these as available.
+
+The CI includes a real isolated session-bus round trip with the existing provider (not a mocked CLI), exercising creation, patch, token rejection, legacy namespace rejection, expiry, finish and clear. GNOME Shell rendering and actual desktop configuration are separate live acceptance tests.
