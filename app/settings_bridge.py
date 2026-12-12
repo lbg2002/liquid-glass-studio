@@ -321,6 +321,8 @@ class SettingsBridge:
             'reduce-motion': s.get_boolean('reduce-motion'),
             'island-enable-gsconnect': s.get_boolean('island-enable-gsconnect'),
             'island-enable-sysmon': s.get_boolean('island-enable-sysmon'),
+            'weather-favorites': s.get_strv('weather-favorites'),
+            'island-private-notifications': s.get_boolean('island-private-notifications'),
             'island-enable-automation': s.get_boolean('island-enable-automation'),
         }
 

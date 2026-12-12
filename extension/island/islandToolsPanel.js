@@ -19,7 +19,8 @@ const TOOL_SPECS = [
     {id: 'mixer', icon: 'audio-speakers-symbolic', tip: '混音与电源', check: c => c.islandEnableAudioMixer !== false || c.islandEnablePowerEvents !== false},
     {id: 'weather', icon: 'weather-few-clouds-symbolic', tip: '实时天气', check: c => Boolean(c.islandEnableWeather)||c.islandIdleStyle==='weather'},
     {id: 'sysmon', icon: 'utilities-system-monitor-symbolic', tip: '按需性能监控', check: c => Boolean(c.islandEnableSysmon)},
-    {id: 'history', icon: 'document-open-recent-symbolic', tip: '最近已关闭通知', check: c => c.islandNotifHistory !== false},
+    {id: 'tasks', icon: 'system-run-symbolic', tip: '智能体任务', check: c => Boolean(c.islandEnableDbusApi)},
+    {id: 'history', icon: 'document-open-recent-symbolic', tip: '最近已关闭通知', check: c => !c.islandPrivateNotifications && c.islandNotifHistory !== false},
 ];
 
 export class IslandToolsPanel {
@@ -126,8 +127,14 @@ export class IslandToolsPanel {
 
         const state = this._handlers.getToolState?.() || {};
         const visibleSpecs = TOOL_SPECS.filter(spec => spec.check(this._config));
-        this._strip.destroy_all_children();
-        this._toolButtons.clear();
+        const stripKey = JSON.stringify([visibleSpecs.map(s=>s.id), this._activeTool,
+            state.caffeineActive, state.nightLight]);
+        const rebuild = this._stripKey !== stripKey;
+        if (rebuild) {
+            this._stripKey = stripKey;
+            this._strip.destroy_all_children();
+            this._toolButtons.clear();
+        }
 
         if (visibleSpecs.length === 0) {
             this._strip.visible = false;
@@ -135,7 +142,7 @@ export class IslandToolsPanel {
             return;
         }
 
-        for (const spec of visibleSpecs) {
+        for (const spec of rebuild ? visibleSpecs : []) {
             const active = this._activeTool === spec.id ||
                 (spec.id === 'caffeine' && state.caffeineActive) ||
                 (spec.id === 'nightlight' && state.nightLight);
@@ -171,9 +178,15 @@ export class IslandToolsPanel {
         this._strip.visible = true;
 
         if (this._activeTool && visibleSpecs.some(s => s.id === this._activeTool)) {
+            const detailKey = JSON.stringify(this._activeTool === 'weather'
+                ? [state.weather, this._config.islandWeatherCardMode, this._weatherMode]
+                : this._activeTool === 'tasks' ? state.tasks : null);
+            const unchanged = this._detailKey === detailKey;
+            this._detailKey = detailKey;
             const keepMounted = this._panel.visible &&
                 this._renderedTool === this._activeTool &&
-                (this._activeTool === 'scratch' || this._activeTool === 'calc') &&
+                (this._activeTool === 'scratch' || this._activeTool === 'calc' ||
+                    this._activeTool === 'sysmon' || (unchanged && ['weather','tasks'].includes(this._activeTool))) &&
                 this._panel.get_n_children() > 0;
             if (!keepMounted)
                 this.refresh();
@@ -205,6 +218,8 @@ export class IslandToolsPanel {
             this._renderWeather();
         else if (this._activeTool === 'sysmon')
             this._renderSysmon();
+        else if (this._activeTool === 'tasks')
+            this._renderTasks();
         else if (this._activeTool === 'history')
             this._renderHistory();
         else
@@ -488,6 +503,24 @@ export class IslandToolsPanel {
         });
     }
 
+    _renderTasks() {
+        const tasks = this._handlers.getToolState?.()?.tasks || [];
+        this._addHeader('智能体任务 · ' + tasks.length, new St.Label({text:'本地'}));
+        const lines = tasks.slice().sort((a,b)=>Number(b.waiting)-Number(a.waiting))
+            .slice(0,5).map(t => {
+                const status = t.waiting ? '等待操作' : Number.isFinite(t.progress)
+                    ? Math.round(t.progress*100)+'%' : '活动中';
+                return [t.profile || 'Agent', status, t.title].join(' · ');
+            });
+        if (!lines.length) lines.push('暂无主动提交的任务');
+        if (tasks.length > 5) lines.push('另有 '+(tasks.length-5)+' 项，详见活动列表');
+        for (const text of lines) {
+            const label = new St.Label({text,style_class:'ls-island-tool-sub'});
+            label.clutter_text.ellipsize=Pango.EllipsizeMode.END;
+            this._panel.add_child(label);
+        }
+    }
+
     _renderWeather() {
         const w=this._handlers.getToolState?.()?.weather;
         const city=(w?.city||this._config?.islandWeatherCity||'自动定位').slice(0,40);
@@ -509,7 +542,7 @@ export class IslandToolsPanel {
             const aqi=label('AQI '+w.aqi+' '+(w.airQuality||''));
             aqi.set_style('color: '+(w.aqi<=50?'#91D6A1':w.aqi<=100?'#F0CF83':w.aqi<=150?'#F4B57D':'#EDA2A1')+';');
             this._panel.add_child(aqi);
-        }else this._panel.add_child(label('AQI 暂无站点数据'));
+        }
         const tabs=new St.BoxLayout({style_class:'ls-island-tool-row'});
         const mode=forecastMode(this._weatherMode||this._config.islandWeatherCardMode||'auto',w);
         for(const [id,name] of [['current','实况'],['hourly','未来24小时'],['weekly','未来7天']]) {
@@ -534,7 +567,7 @@ export class IslandToolsPanel {
             const strip=new St.BoxLayout({style_class:'ls-island-weather-forecast'});
             for(const item of data.slice(0,days?7:24)) {
                 const col=new St.BoxLayout({orientation:Clutter.Orientation.VERTICAL,style_class:'ls-island-weather-column'});
-                col.add_child(label(days?item.date.slice(5):item.time.slice(11,16)));
+                col.add_child(label(days?item.date.slice(5):((item.time.slice(0,10)!==data[0].time.slice(0,10)?'次日 ':'')+item.time.slice(11,16))));
                 const name=weatherIcon(item.description||'');
                 col.add_child(icon(name,24));
                 col.add_child(label(item.description||'—'));
@@ -553,7 +586,7 @@ export class IslandToolsPanel {
         const age=Math.max(0,Math.floor((Date.now()-w.updatedAtMs)/60000));
         const footer=new St.BoxLayout({style_class:'ls-island-tool-row'});
         const conditionNote=w.conditionSource==='中央气象台预报'?' · 天气现象为时段预测':w.conditionSource==='Open-Meteo 模式估计'?' · 天气现象为模式估计':'';
-        const status=label((w.observedAt?'数据 '+w.observedAt+' · ':'')+'获取于 '+age+' 分钟前'+conditionNote);
+        const status=label((w.offline?'离线 · ':w.retrying?'重试中 · ':'')+(w.observedAt?'数据 '+w.observedAt+' · ':'')+'获取于 '+age+' 分钟前'+conditionNote);
         status.x_expand=true;status.clutter_text.ellipsize=Pango.EllipsizeMode.END;
         footer.add_child(status);
         footer.add_child(this._makePill('刷新',false,()=>this._handlers.refreshWeather?.()));

@@ -120,7 +120,7 @@ export class MprisProvider {
 
     _emit() {
         if (this._running)
-            this._onChanged?.(this.getActivities());
+            this._onChanged?.();
     }
 
     _addPlayer(busName) {

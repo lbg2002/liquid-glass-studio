@@ -116,7 +116,7 @@ export class WorkflowProvider {
     }
 
     _changed() {
-        this._onChanged?.(this.getActivities());
+        this._onChanged?.();
     }
 
     _card(scope, card, duration, toast = true) {
@@ -608,6 +608,7 @@ export class WorkflowProvider {
                 }
                 if (!scope.active || token !== generation)
                     return;
+                scope.retrying = false;
                 scope.summary = summary;
                 lastSolarPhase = solarPhase(summary);
                 ok = true;
@@ -625,6 +626,10 @@ export class WorkflowProvider {
                 lastAlertKey = this._weatherAlerts ? alertKey : '';
                 this._changed();
             } catch {
+                if (scope.active && token === generation && !scope.retrying) {
+                    scope.retrying = true;
+                    this._changed();
+                }
                 // Retain the last successful summary; retry rather than wait for the normal interval.
             } finally {
                 running = false;
@@ -667,6 +672,8 @@ export class WorkflowProvider {
         scope.connect(monitor, 'network-changed', (_monitor, available) => {
             const restored = available && !online;
             online = available;
+            scope.offline = !online;
+            this._changed();
             if (restored)
                 scope.refetch();
         });
@@ -691,7 +698,8 @@ export class WorkflowProvider {
 
     getWeatherSummary() {
         const summary = this._features.get('weather')?.summary;
-        return summary ? {...summary} : null;
+        const scope = this._features.get('weather');
+        return summary ? {...summary, offline:!!scope.offline, retrying:!!scope.retrying} : null;
     }
 
     readSysmonSnapshot() {

@@ -241,3 +241,28 @@ report('S16',{failure,trace,retained:Boolean(island._current)});
 
 globalThis.print=msg=>console.log('test_power_policy.js',msg);
 await import('../../tests/test_power_policy.js');
+
+// A burst schedules one idle. Grouped IDs resolve only after the list exists.
+fixture.idle_add = (priority, fn) => add(priority,0,fn);
+let flushes = 0;
+const bannersSeen = [];
+const grouped = Object.assign(Object.create(IslandController.prototype), {
+    _config:{islandEnabled:true}, _pendingBanners:new Set(),
+    _recompute(){flushes++;this._activities=[{id:'lead',groupedIds:['msg49','msg48']}];},
+    _onIncomingNotification:id=>bannersSeen.push(id)
+});
+const beforeBurst = timers.size;
+for(let j=0;j<50;j++) grouped._scheduleRender('msg'+j);
+assert.equal(timers.size,beforeBurst+1);
+fire(grouped._frameId);
+assert.equal(flushes,1);
+assert.deepEqual(bannersSeen,['lead']);
+grouped._scheduleRender('next');
+grouped._cancelRender();
+assert.equal(timers.size,beforeBurst);
+grouped._config.islandPillWheelAction='activity';
+grouped._activities=[{id:'first'},{id:'second'}];
+grouped._current=grouped._activities[0];
+grouped._handlePillWheel(1);
+assert.equal(grouped._preferredId,'second');
+console.log('BURST_CANCEL_WHEEL_OK');

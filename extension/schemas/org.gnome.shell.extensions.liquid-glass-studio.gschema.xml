@@ -448,6 +448,8 @@
     <key type="b" name="island-enable-sysmon"><default>false</default></key>
     <key type="b" name="island-enable-automation"><default>true</default></key>
 
+    <key type="as" name="weather-favorites"><default>[]</default></key>
+    <key type="b" name="island-private-notifications"><default>false</default></key>
     <!-- Telemetry Snapshot -->
     <key type="s" name="runtime-status-json">
       <default>'{}'</default>

@@ -328,6 +328,10 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._win_w, self._win_h, self._handle_rect = compute_window_geometry(self._edge)
         self._region_idle = 0
         self._closed = False
+        self._thumb_epoch = 0
+        self._thumb_cache = {}
+        self._thumb_queue = []
+        self._thumb_busy = False
         self._expanded = False
         self._pinned = False
         self._dialog_open = False
@@ -481,6 +485,9 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._status_lbl.set_ellipsize(Pango.EllipsizeMode.END)
         self._status_lbl.set_visible(False)
         self._drawer.append(self._status_lbl)
+        self._search = Gtk.SearchEntry(placeholder_text='搜索名称、文本或来源 · 批量操作仍按选择范围')
+        self._search.connect('search-changed', lambda *_: self._filter_rows())
+        self._drawer.append(self._search)
 
         self._scroll = Gtk.ScrolledWindow()
         self._scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -957,7 +964,15 @@ class DropHubWindow(Gtk.ApplicationWindow):
             self._status_lbl.set_visible(False)
         return GLib.SOURCE_REMOVE
 
+    def _filter_rows(self):
+        query = self._search.get_text().strip().casefold()
+        for item, row in getattr(self, '_rows', []):
+            row.set_visible(not query or query in (item.title+' '+item.source_dir+' '+item.text).casefold())
+
     def _rebuild_list(self) -> None:
+        self._rows = []
+        self._thumb_epoch += 1
+        self._thumb_queue.clear()
         while (child := self._list_box.get_first_child()) is not None:
             self._list_box.remove(child)
 
@@ -1004,7 +1019,10 @@ class DropHubWindow(Gtk.ApplicationWindow):
             return
 
         for item in items:
-            self._list_box.append(self._make_item_row(item))
+            row = self._make_item_row(item)
+            self._rows.append((item,row))
+            self._list_box.append(row)
+        self._filter_rows()
 
     def _make_item_row(self, item: HubItem) -> Gtk.Widget:
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -1063,34 +1081,47 @@ class DropHubWindow(Gtk.ApplicationWindow):
         return row
 
     def _make_item_thumb(self, item: HubItem) -> Gtk.Widget:
-        if item.kind == 'image' and item.path:
-            try:
-                pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(item.path, 40, 40, True)
-                pic = Gtk.Picture.new_for_paintable(Gdk.Texture.new_for_pixbuf(pb))
-                pic.set_size_request(40, 40)
-                pic.add_css_class('hub-thumb')
-                return pic
-            except Exception:
-                pass
-        if item.path and item.kind != 'text':
-            try:
-                gf = Gio.File.new_for_path(item.path)
-                info = gf.query_info('standard::icon', Gio.FileQueryInfoFlags.NONE, None)
-                gicon = info.get_icon()
-                if gicon is not None:
-                    img = Gtk.Image.new_from_gicon(gicon)
-                    img.set_pixel_size(28)
-                    img.set_size_request(40, 40)
-                    return img
-            except Exception:
-                pass
-        icon_name = 'text-x-generic-symbolic' if item.kind == 'text' else (
-            'folder-symbolic' if (item.is_dir or item.kind == 'folder') else 'text-x-generic-symbolic'
-        )
-        img = Gtk.Image.new_from_icon_name(icon_name)
-        img.set_pixel_size(26)
+        icon = 'folder-symbolic' if item.is_dir else 'text-x-generic-symbolic'
+        img = Gtk.Image.new_from_icon_name('image-x-generic-symbolic' if item.kind == 'image' else icon)
+        img.set_pixel_size(32)
         img.set_size_request(40, 40)
+        if item.kind == 'image' and item.path:
+            self._thumb_queue.append((self._thumb_epoch, item.path, img))
+            self._next_thumb()
         return img
+
+    def _next_thumb(self):
+        if self._closed or self._thumb_busy or not self._thumb_queue:
+            return
+        epoch, path, img = self._thumb_queue.pop(0)
+        self._thumb_busy = True
+
+        def finish(key, pixbuf):
+            self._thumb_busy = False
+            if self._closed:
+                return GLib.SOURCE_REMOVE
+            if epoch == self._thumb_epoch and pixbuf is not None:
+                if len(self._thumb_cache) >= 32 and key not in self._thumb_cache:
+                    self._thumb_cache.pop(next(iter(self._thumb_cache)))
+                self._thumb_cache[key] = pixbuf
+                img.set_from_paintable(Gdk.Texture.new_for_pixbuf(pixbuf))
+            self._next_thumb()
+            return GLib.SOURCE_REMOVE
+
+        def load():
+            key = pixbuf = None
+            try:
+                info = os.stat(path)
+                key = (path, info.st_mtime_ns, info.st_size)
+                pixbuf = self._thumb_cache.get(key)
+                if pixbuf is None and os.path.isfile(path):
+                    pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, 40, 40, True)
+            except (OSError, GLib.Error):
+                pass
+            finally:
+                GLib.idle_add(finish, key, pixbuf)
+
+        threading.Thread(target=load, daemon=True).start()
 
     def _on_item_toggled(self, item_id: str, active: bool) -> None:
         self.store.set_selected(item_id, active)
@@ -1222,6 +1253,8 @@ class DropHubWindow(Gtk.ApplicationWindow):
 
     def cleanup(self) -> None:
         self._closed = True
+        self._thumb_queue.clear()
+        self._thumb_cache.clear()
         if self._region_idle:
             GLib.source_remove(self._region_idle)
             self._region_idle = 0

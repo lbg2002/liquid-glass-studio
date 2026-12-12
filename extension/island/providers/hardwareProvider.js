@@ -128,7 +128,7 @@ export class HardwareProvider {
     }
 
     _changed() {
-        this._onChanged?.(this.getActivities());
+        this._onChanged?.();
     }
 
     _card(scope, card, duration, toast = true) {

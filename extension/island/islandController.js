@@ -76,14 +76,16 @@ export class IslandController {
 
         this._clock = new ClockRelocator();
         this._catalog = new AppCatalog();
-        this._mpris = new MprisProvider(() => this._recompute(true));
+        this._pendingBanners = new Set();
+        this._frameId = 0;
+        this._mpris = new MprisProvider(() => this._scheduleRender());
         this._dbus = new DbusActivityProvider({
             onChanged: () => this._recompute(true),
             onToastActivity: act => this._onProviderToast(act),
         });
         this._notifications = new NotificationProvider({
-            onChanged: () => this._recompute(true),
-            onIncomingNotification: notifId => this._onIncomingNotification(notifId),
+            onChanged: () => this._scheduleRender(),
+            onIncomingNotification: notifId => this._scheduleRender(notifId),
             onActivateWindow: desktopEntry => this._activateByDesktopEntry(desktopEntry),
         });
         this._osd = new SystemOsdProvider({
@@ -98,10 +100,7 @@ export class IslandController {
             },
         });
         this._workflow = new WorkflowProvider({
-            onChanged: () => {
-                this._recompute(true);
-                this._view?.refreshToolPanel?.();
-            },
+            onChanged: () => this._recompute(true),
             onToastActivity: act => this._onProviderToast(act),
             onScreenshotCaptured: () => {},
         });
@@ -257,6 +256,7 @@ export class IslandController {
         this._effectiveMode = effectiveMode || 'touch-only';
 
         if (!config?.islandEnabled) {
+            this._cancelRender();
             this._mpris.destroy();
             this._dbus.destroy();
             this._notifications.destroy();
@@ -388,6 +388,35 @@ export class IslandController {
         return out;
     }
 
+    _cancelRender() {
+        if (this._frameId)
+            GLib.source_remove(this._frameId);
+        this._frameId = 0;
+        this._pendingBanners?.clear();
+    }
+
+    _scheduleRender(notifId = null) {
+        if (this._destroyed || !this._config?.islandEnabled)
+            return;
+        if (notifId) {
+            this._pendingBanners.delete(notifId);
+            this._pendingBanners.add(notifId);
+        }
+        if (this._frameId) return;
+        this._frameId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            this._frameId = 0;
+            const pending = [...this._pendingBanners];
+            this._pendingBanners.clear();
+            this._recompute(true);
+            const ids = new Set(pending);
+            const cards = this._activities.filter(a => ids.has(a.id) ||
+                a.groupedIds?.some(id => ids.has(id)));
+            for (const card of cards.slice(0, 3).reverse())
+                this._onIncomingNotification(card.id);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
     _recompute(notifyStats) {
         if (!this._config?.islandEnabled)
             return;
@@ -397,6 +426,13 @@ export class IslandController {
         const notifList = this._config.islandEnableNotifications !== false
             ? this._notifications.getActivities()
             : [];
+        if (this._config.islandPrivateNotifications) {
+            for (const n of notifList) {
+                n.title = '新通知';
+                n.body = n.otpCode = '';
+                n.notifActions = [];
+            }
+        }
         const extraList = [
             ...this._hardware.getActivities(),
             ...this._workflow.getActivities(),
@@ -418,7 +454,7 @@ export class IslandController {
 
         this._activities = list;
         this._current = current;
-        if (!current)
+        if (!current || current.id !== this._preferredId)
             this._preferredId = null;
 
         const idle = current ? null : idlePillActivity(this._config, this._workflow.getWeatherSummary());
@@ -582,6 +618,14 @@ export class IslandController {
         const mode = this._config?.islandPillWheelAction || 'volume';
         if (mode === 'none')
             return;
+        if (mode === 'activity') {
+            const list = this._activities;
+            if (list.length < 2) return;
+            const index = list.findIndex(a => a.id === this._current?.id);
+            this._preferredId = list[(index + (deltaDir > 0 ? -1 : 1) + list.length) % list.length].id;
+            this._recompute(true);
+            return;
+        }
         if (mode === 'track') {
             if (deltaDir > 0)
                 this._prevTrack();
@@ -660,6 +704,10 @@ export class IslandController {
             nightLight,
             colorResult: this._colorResult,
             weather: this._workflow.getWeatherSummary(),
+            tasks: this._activities.filter(a => a.agentGeneration).map(a => ({
+                profile: a.agentProfile, title: a.title, progress: a.progress,
+                waiting: Boolean(a.agentInteraction || a.actions?.length),
+            })),
             network: this._hardware.getNetworkSummary(),
         };
     }
@@ -995,6 +1043,7 @@ export class IslandController {
 
     destroy() {
         this._destroyed = true;
+        this._cancelRender();
         this._colorSeq++;
         if (this._colorCancellable) {
             this._colorCancellable.cancel();

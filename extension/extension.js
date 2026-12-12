@@ -50,7 +50,7 @@ const DBUS_IFACE_XML = `
   </interface>
 </node>`;
 
-const SKIP_CONFIG_KEYS = new Set(['runtime-status-json', 'bms-backup-json']);
+const SKIP_CONFIG_KEYS = new Set(['runtime-status-json', 'bms-backup-json', 'weather-favorites']);
 
 export default class LiquidGlassStudioExtension extends Extension {
     enable() {
@@ -294,6 +294,7 @@ export default class LiquidGlassStudioExtension extends Extension {
             reduceMotion: s.get_boolean('reduce-motion'),
             islandEnableGsconnect: s.get_boolean('island-enable-gsconnect'),
             islandEnableSysmon: s.get_boolean('island-enable-sysmon'),
+            islandPrivateNotifications: s.get_boolean('island-private-notifications'),
             islandEnableAutomation: s.get_boolean('island-enable-automation'),
         };
     }
@@ -399,6 +400,7 @@ export default class LiquidGlassStudioExtension extends Extension {
         this._lastWidth = auto.compactMaxWidth;
         const config = {
             ...baseConfig,
+            batteryAnimation: Boolean(ctx.onBattery && baseConfig.islandEnableAutomation),
             islandCompactMaxWidth: auto.compactMaxWidth ?? baseConfig.islandCompactMaxWidth,
             islandGlassRefraction: baseConfig.islandGlassRefraction && (auto.effectiveRefraction !== false),
             islandCardStyle: auto.effectiveRefraction === false ? 'frosted-css' : baseConfig.islandCardStyle,

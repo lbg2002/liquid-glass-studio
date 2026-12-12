@@ -216,7 +216,10 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         content_box.append(self._preview_revealer)
         content_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
         content_box.append(self._stack)
-        toolbar.set_content(content_box)
+        layout = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        content_box.set_hexpand(True)
+        layout.append(content_box)
+        toolbar.set_content(layout)
 
         # Build 6 pages (QuickStart, Dynamic Island, Modules Store, Appearance, Surfaces, Power)
         self._build_quickstart_page()
@@ -225,16 +228,33 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         self._build_appearance_page()
         self._build_surfaces_page()
         self._build_power_page()
-        self._agent_center = AgentCenter(self._show_toast)
-        page = self._stack.add_titled(self._wrap_page(self._agent_center), 'agents', '智能体')
-        page.set_icon_name('system-users-symbolic')
-        page=self._stack.add_titled(self._wrap_page(MaintenancePage(self._show_toast)), 'about', '关于')
-        page.set_icon_name('help-about-symbolic')
+        self._agent_center = None
+        self._lazy_pages = {}
+        for name, title, icon in [('agents','智能体','system-users-symbolic'),('about','关于','help-about-symbolic')]:
+            holder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            self._lazy_pages[name] = holder
+            self._stack.add_titled(self._wrap_page(holder), name, title).set_icon_name(icon)
+        sidebar = Gtk.ListBox()
+        sidebar.add_css_class('navigation-sidebar')
+        for index in range(navigation.get_model().get_n_items()):
+            label = Gtk.Label(label=navigation.get_model().get_string(index), xalign=0)
+            label.set_margin_start(14)
+            label.set_margin_end(28)
+            sidebar.append(label)
+        sidebar.select_row(sidebar.get_row_at_index(0))
+        sidebar.connect('row-selected', lambda _,row: navigation.set_selected(row.get_index()) if row else None)
+        breakpoint = Adw.Breakpoint.new(Adw.BreakpointCondition.parse('max-width: 920px'))
+        breakpoint.add_setter(sidebar, 'visible', False)
+        breakpoint.add_setter(navigation, 'visible', True)
+        navigation.set_visible(False)
+        self.add_breakpoint(breakpoint)
+        layout.prepend(sidebar)
         def navigate(widget, *_args):
             pages = self._stack.get_pages()
             index = widget.get_selected()
             if index >= pages.get_n_items():
                 return
+            sidebar.select_row(sidebar.get_row_at_index(index))
             self._stack.set_visible_child(pages.get_item(index).get_child())
             self._preview_toggle.set_active(index in (0, 1, 3, 4) and self.get_height() >= 720)
         navigation.connect('notify::selected', navigate)
@@ -276,6 +296,13 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         elif self._telemetry_timer_id:
             GLib.source_remove(self._telemetry_timer_id)
             self._telemetry_timer_id = 0
+        if page in self._lazy_pages:
+            holder = self._lazy_pages.pop(page)
+            if page == 'agents':
+                self._agent_center = AgentCenter(self._show_toast)
+                holder.append(self._agent_center)
+            else:
+                holder.append(MaintenancePage(self._show_toast))
         if page == 'agents':
             self._agent_center.refresh()
 
@@ -595,6 +622,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             [
                 ('volume', '调节系统主音量（并弹出胶囊进度）'),
                 ('track', '切换上一首 / 下一首媒体曲目'),
+                ('activity', '切换活动卡片'),
                 ('none', '关闭滚轮手势'),
             ],
         )
@@ -606,20 +634,11 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         self._attach_row(g_main, signature_row)
         self._add_color_row(g_main, 'island-signature-color', '签名颜色', '自定义签名文字颜色', mark_custom=False)
         self._add_switch_row(g_main, 'island-signature-bold', '签名粗体', '仅签名模式生效')
-        self._add_slider_row(g_main, 'island-whale-period-sec', '鲸游周期', '越长游动越慢，固定 10 次/秒位置更新', 30, 90, 2, is_int=True, unit='秒', mark_custom=False)
-        self._add_switch_row(g_main, 'island-weather-compact', '天气极简显示', '仅图标和温度')
-        self._add_switch_row(g_main, 'island-weather-show-city', '天气显示城市', '天气模式下显示城市名')
+        self._add_slider_row(g_main, 'island-whale-period-sec', '鲸游周期', '越长游动越慢，开启自动化后电池供电时降为 5 次/秒', 30, 90, 2, is_int=True, unit='秒', mark_custom=False)
         self._add_combo_row(g_main, 'island-expand-trigger', '通知展开方式', '悬浮展开不抢占桌面输入，点击模式保留原行为', [['hover','鼠标悬浮'],['click','鼠标点击']])
         self._add_combo_row(g_main, 'island-animation-style', '过渡动画', '保留原有液态玻璃与磨砂渲染', [['spring','弹性展开'],['smooth','平滑伸缩'],['fade','柔和渐变'],['none','无动画']])
-        self._add_combo_row(g_main, 'island-weather-source', '天气数据源', '国内省份+区县优先中央气象台，海外 Open-Meteo', [['auto','自动选择'],['nmc','中央气象台'],['open-meteo','Open-Meteo'],['wttr','wttr.in']])
-        self._add_combo_row(g_main, 'island-weather-left', '天气左侧', '', [['sunrise','日出'],['sunset','日落'],['wind','风向风力'],['humidity','湿度'],['feels','体感温度'],['none','隐藏']])
-        self._add_combo_row(g_main, 'island-weather-right', '天气右侧', '', [['sunrise','日出'],['sunset','日落'],['wind','风向风力'],['humidity','湿度'],['feels','体感温度'],['none','隐藏']])
-        self._add_combo_row(g_main, 'island-weather-card-mode', '天气悬浮卡片', '', [['auto','自动（小时优先）'],['current','当前实况'],['hourly','未来24小时'],['weekly','未来7天']])
-        self._add_switch_row(g_main,'island-weather-solar-tint','晨昏渐变玻璃','根据所选城市日出日落变化')
         self._add_slider_row(g_main, 'island-animation-duration-ms', '展开动画时长',
             '使用系统减少动态效果设置时自动关闭动画', 150, 600, 50, is_int=True, unit='ms', mark_custom=False)
-        self._add_slider_row(g_main, 'island-weather-interval-min', '天气自动刷新间隔',
-            '失败自动重试；关闭天气功能且不使用天气待机时停止', 5, 120, 5, is_int=True, unit='分钟', mark_custom=False)
         self._row_panel_dbl = self._add_combo_row(
             g_main,
             'panel-double-click-action',
@@ -729,6 +748,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             description='自动弹窗、验证码识别、同应用聚合与专注防打扰（不包含任何剪贴板历史监控）',
         )
         self._add_switch_row(g_notif2, 'island-notif-otp-copy', '验证码 / 取件码一键复制', '自动识别 4–8 位验证码并在通知卡片生成高亮复制按钮')
+        self._add_switch_row(g_notif2, 'island-private-notifications', '隐藏通知内容', '灵动岛保留来源，隐藏正文、标题、验证码和历史入口')
         self._add_switch_row(g_notif2, 'island-notif-group-by-app', '同应用通知自动折叠聚合', '群消息连续到达时合并为单张带角标卡片，保持界面整洁')
         self._add_switch_row(g_notif2, 'island-notif-snooze', '卡片 15 分钟“稍后提醒”', '专注时点一下闹钟按钮先收起，15 分钟后再次提醒')
         self._add_switch_row(g_notif2, 'island-notif-history', '误关通知内存找回（不写盘）', '手滑关掉通知后可在快捷工具的“最近已关闭”里一键恢复')
@@ -843,8 +863,19 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         self._add_switch_row(g_wf, 'island-enable-lan-share', '中转站临时局域网快传（按需启动 HTTP）', '点击“快传”才启动单次本地文件下载链接，传完或超时自动关闭（无常驻服务）')
         self._add_switch_row(g_wf, 'island-enable-quick-tools', '展开底部微工具条（番茄钟 / 计算换算 / 便签 / 取色 / 防息屏 / 护眼）', '集成全能安全表达式计算器、单位换算、屏幕取色、轻量 Markdown 便签与防锁屏')
         self._add_switch_row(g_wf, 'island-enable-calendar', '系统日历会议倒计时提醒', '自动读取 GNOME 日历下场日程，会前 5 分钟通过单次定时器在胶囊浮现倒计时')
+        box.append(g_wf)
+        g_wf = Adw.PreferencesGroup(title='天气与地点')
         self._add_switch_row(g_wf, 'island-enable-weather', '天气与降雨提醒', '按设置间隔刷新，失败自动重试。天气待机可单独使用')
 
+        self._add_switch_row(g_wf, 'island-weather-compact', '天气极简显示', '仅图标和温度')
+        self._add_switch_row(g_wf, 'island-weather-show-city', '天气显示城市', '天气模式下显示城市名')
+        self._add_combo_row(g_wf, 'island-weather-source', '天气数据源', '国内省份+区县优先中央气象台，海外 Open-Meteo', [['auto','自动选择'],['nmc','中央气象台'],['open-meteo','Open-Meteo'],['wttr','wttr.in']])
+        self._add_combo_row(g_wf, 'island-weather-left', '天气左侧', '', [['sunrise','日出'],['sunset','日落'],['wind','风向风力'],['humidity','湿度'],['feels','体感温度'],['none','隐藏']])
+        self._add_combo_row(g_wf, 'island-weather-right', '天气右侧', '', [['sunrise','日出'],['sunset','日落'],['wind','风向风力'],['humidity','湿度'],['feels','体感温度'],['none','隐藏']])
+        self._add_combo_row(g_wf, 'island-weather-card-mode', '天气悬浮卡片', '', [['auto','自动（小时优先）'],['current','当前实况'],['hourly','未来24小时'],['weekly','未来7天']])
+        self._add_switch_row(g_wf,'island-weather-solar-tint','晨昏渐变玻璃','根据所选城市日出日落变化')
+        self._add_slider_row(g_wf, 'island-weather-interval-min', '天气自动刷新间隔',
+            '失败自动重试；关闭天气功能且不使用天气待机时停止', 5, 120, 5, is_int=True, unit='分钟', mark_custom=False)
         weather_model = Gtk.StringList.new([label for _, label in GLOBAL_WEATHER_CITIES])
         self._weather_city_combo = Adw.ComboRow(
             title='天气城市（支持全球城市）',
@@ -877,6 +908,38 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         weather_box.append(weather_apply_btn)
         weather_custom_row.add_suffix(weather_box)
         g_wf.add(weather_custom_row)
+        favorites = Adw.ComboRow(title='收藏地点', enable_search=True)
+        def reload_places(*_):
+            places = self.bridge.settings.get_strv('weather-favorites')
+            favorites.set_model(Gtk.StringList.new(['选择收藏地点', *places]))
+            favorites.set_selected(0)
+        def choose_place(row, *_):
+            index = row.get_selected()
+            places = self.bridge.settings.get_strv('weather-favorites')
+            if 0 < index <= len(places):
+                location = places[index-1]
+                if location.startswith('nmc:'):
+                    apply_nmc_station(location, location)
+                else:
+                    self.bridge.set_value('island-weather-city', location, mark_custom=False)
+        def change_places(_, remove):
+            city = self.bridge.settings.get_string('island-weather-city')
+            if not city:
+                self._show_toast('请先应用一个具体地点')
+                return
+            places = [p for p in self.bridge.settings.get_strv('weather-favorites') if p != city]
+            if not remove:
+                places.insert(0, city)
+            self.bridge.settings.set_strv('weather-favorites', places[:20])
+        reload_places()
+        favorites.connect('notify::selected', choose_place)
+        self.bridge.settings.connect('changed::weather-favorites', reload_places)
+        for remove, icon, tip in [(False,'starred-symbolic','收藏当前地点'),(True,'non-starred-symbolic','移除当前地点')]:
+            button = Gtk.Button(icon_name=icon, valign=Gtk.Align.CENTER)
+            button.set_tooltip_text(tip)
+            button.connect('clicked', change_places, remove)
+            favorites.add_suffix(button)
+        g_wf.add(favorites)
         box.append(g_wf)
 
         g_dev = Adw.PreferencesGroup(

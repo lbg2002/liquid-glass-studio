@@ -1746,6 +1746,8 @@ export class IslandView {
     }
 
     _syncProgressTimer() {
+        if (this._progressTimerId && this._mode !== 'closed' && this._hasTickingCards())
+            return;
         if (this._progressTimerId) {
             GLib.source_remove(this._progressTimerId);
             this._progressTimerId = 0;
@@ -1790,6 +1792,16 @@ export class IslandView {
             return;
         const now = Date.now();
         const hard = this._toastHardDeadlineMs || (now + 8000);
+        if (this._replyTarget || this._draggingCard) {
+            this._toastHardDeadlineMs = now + 3000;
+            this._toastDwellDeadlineMs = now + 1500;
+            this._toastTimerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
+                this._toastTimerId = 0;
+                this._armToastTimer();
+                return GLib.SOURCE_REMOVE;
+            });
+            return;
+        }
         if (now >= hard) {
             this.collapse(false);
             return;
@@ -2117,7 +2129,8 @@ export class IslandView {
             return;
         }
         const period = this._config?.islandWhalePeriodSec || 46;
-        const key = [style,width,height,moving,period].join(':');
+        const interval = this._config?.batteryAnimation ? 200 : 100;
+        const key = [style,width,height,moving,period,interval].join(':');
         if (this._idleAnimationKey === key)
             return;
         this._stopIdleAnimation();
@@ -2143,7 +2156,7 @@ export class IslandView {
             frame();
             // 10 Hz transform updates; no per-frame shader or layout changes.
             if (moving)
-                this._idleTickId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 100, frame);
+                this._idleTickId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, interval, frame);
             return;
         }
         const actor = this._idleDecoration;
