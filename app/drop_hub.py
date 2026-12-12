@@ -32,7 +32,7 @@ if str(APP_DIR) not in sys.path:
 
 from drop_hub_dnd import DropHubDndController
 from drop_hub_reveal import reveal_file
-from drop_hub_logic import export_files, HubItem, HubStore, compute_window_geometry, format_size, safe_zip_items
+from drop_hub_logic import duplicates, export_files, HubItem, HubStore, compute_window_geometry, format_size, safe_zip_items
 
 SCHEMA_ID = 'org.gnome.shell.extensions.liquid-glass-studio'
 SCHEMA_DIR = ROOT_DIR / 'extension' / 'schemas'
@@ -330,6 +330,8 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._thumb_cache = {}
         self._thumb_queue = []
         self._thumb_busy = False
+        self._checking = False
+        self._duplicates = set()
         self._expanded = False
         self._pinned = False
         self._dialog_open = False
@@ -487,8 +489,8 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._search.connect('search-changed', lambda *_: self._filter_rows())
         self._drawer.append(self._search)
         controls = Gtk.Box(spacing=4)
-        self._kind = Gtk.DropDown.new_from_strings(['全部','固定','图片','文件','目录','文本'])
-        self._kind.connect('notify::selected', lambda *_: self._filter_rows())
+        self._kind = Gtk.DropDown.new_from_strings(['全部','固定','图片','文件','目录','文本','重复'])
+        self._kind.connect('notify::selected', self._change_filter)
         controls.append(self._kind)
         self._prefix = Gtk.Entry(placeholder_text='副本前缀（可选）', hexpand=True, width_chars=5)
         controls.append(self._prefix)
@@ -552,7 +554,8 @@ class DropHubWindow(Gtk.ApplicationWindow):
         collapse_btn.connect('clicked', lambda *_a: self.set_expanded(False))
         self._collapse_btn = collapse_btn
 
-        clear_btn = Gtk.Button(label='清未固定')
+        clear_btn = Gtk.Button(icon_name='edit-clear-all-symbolic')
+        clear_btn.set_tooltip_text('移除全部未固定项')
         clear_btn.add_css_class('hub-pill-btn')
         clear_btn.connect('clicked', self._on_clear_clicked)
 
@@ -883,6 +886,9 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._cancel_collapse_timer()
         self._expanded = expanded
         if expanded:
+            ttl = self._settings.get_string('drop-hub-expiry') if self._settings else ''
+            if self.store.expire_copies({'hour':1,'day':24,'week':168}.get(ttl,0)):
+                self._rebuild_list()
             self._handle.set_visible(False)
             self._handle.remove_css_class('expanded')
             self._drawer.set_visible(True)
@@ -973,11 +979,31 @@ class DropHubWindow(Gtk.ApplicationWindow):
             self._status_lbl.set_visible(False)
         return GLib.SOURCE_REMOVE
 
+    def _change_filter(self, *_):
+        if self._kind.get_selected() != 6 or self._checking:
+            self._filter_rows()
+            return
+        self._checking = True
+        items = list(self.store.items)
+        self._set_status('正在比较同大小文件…')
+        def finish(ids):
+            self._checking = False
+            if not self._closed and self._kind.get_selected() == 6:
+                self._duplicates = ids
+                self._filter_rows()
+                self._set_status(f'发现 {len(ids)} 个内容重复的文件，未自动删除')
+            return GLib.SOURCE_REMOVE
+        def check():
+            GLib.idle_add(finish, duplicates(items))
+        threading.Thread(target=check, daemon=True).start()
+
     def _filter_rows(self):
         query = self._search.get_text().strip().casefold()
         for item, row in getattr(self, '_rows', []):
-            kind = ('','pin','image','file','folder','text')[self._kind.get_selected()]
+            kind = ('','pin','image','file','folder','text','dup')[self._kind.get_selected()]
             match = not kind or (item.pinned if kind == 'pin' else item.kind == kind)
+            if kind == 'dup':
+                match = item.id in self._duplicates
             row.set_visible(match and query in (item.title+' '+item.source_dir+' '+item.text).casefold())
 
     def _rebuild_list(self) -> None:
@@ -1169,7 +1195,21 @@ class DropHubWindow(Gtk.ApplicationWindow):
             return
         win = Gtk.Window(title=item.title, transient_for=self, default_width=520, default_height=380)
         if item.kind == 'image':
-            win.set_child(Gtk.Picture.new_for_filename(item.path))
+            picture = Gtk.Picture()
+            win.set_child(picture)
+            def show(pixbuf):
+                if pixbuf:
+                    picture.set_paintable(Gdk.Texture.new_for_pixbuf(pixbuf))
+                else:
+                    win.set_child(Gtk.Label(label='图片不可用'))
+                return GLib.SOURCE_REMOVE
+            def load():
+                try:
+                    image = GdkPixbuf.Pixbuf.new_from_file_at_scale(item.path, 1024, 768, True)
+                except GLib.Error:
+                    image = None
+                GLib.idle_add(show, image)
+            threading.Thread(target=load, daemon=True).start()
         else:
             view = Gtk.TextView(editable=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
             win.set_child(Gtk.ScrolledWindow(child=view))

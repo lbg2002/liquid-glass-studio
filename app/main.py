@@ -861,6 +861,9 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             '拖出文件到目标应用后自动移出中转站',
             '开启后文件一旦成功拖出使用即自动清理条目；关闭则保留条目以便反复多次拖出',
         )
+        self._add_combo_row(g_hub, 'drop-hub-expiry', '临时副本保留时间',
+            '展开时清理过期的未固定文本和临时图片，保留外部文件与固定项',
+            [('off','关闭'),('hour','1 小时'),('day','1 天'),('week','7 天')])
         hub_page = g_hub
 
         g_wf = Adw.PreferencesGroup(

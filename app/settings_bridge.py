@@ -280,6 +280,7 @@ class SettingsBridge:
             'island-enable-privacy': s.get_boolean('island-enable-privacy'),
             'island-enable-downloads': s.get_boolean('island-enable-downloads'),
             'island-enable-drop-shelf': s.get_boolean('island-enable-drop-shelf'),
+            'drop-hub-expiry': s.get_string('drop-hub-expiry'),
             'drop-hub-edge': s.get_string('drop-hub-edge'),
             'drop-hub-auto-remove': s.get_boolean('drop-hub-auto-remove'),
             'island-enable-screenshot-card': s.get_boolean('island-enable-screenshot-card'),

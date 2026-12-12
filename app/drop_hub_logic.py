@@ -385,6 +385,13 @@ class HubStore:
         self._commit_items([replace(i, pinned=not i.pinned) if i is item else i for i in self.items])
         return True
 
+    def expire_copies(self, hours, now=None):
+        if hours not in (1, 24, 168):
+            return 0
+        cutoff = (time.time() if now is None else now) - hours * 3600
+        return self.remove_ids([i.id for i in self.items if not i.pinned and
+                                (i.is_temp or i.kind == 'text') and i.added_at <= cutoff])
+
     def clear_unpinned(self):
         self._commit_items([i for i in self.items if i.pinned])
 
@@ -706,3 +713,38 @@ def export_files(paths, folder, prefix=''):
         except OSError:
             continue
     return done
+
+def duplicates(items):
+    """Compare only regular files of equal size, never mutate the source."""
+    import hashlib
+    groups = {}
+    matches = set()
+    for item in items:
+        if not item.path or item.is_dir:
+            continue
+        try:
+            info = os.stat(item.path, follow_symlinks=False)
+            if stat.S_ISREG(info.st_mode):
+                groups.setdefault(info.st_size, []).append(item)
+        except OSError:
+            continue
+    for group in groups.values():
+        if len(group) < 2:
+            continue
+        seen = {}
+        for item in group:
+            try:
+                with open(item.path, 'rb', opener=lambda p,f: os.open(p, f|os.O_NOFOLLOW|os.O_NONBLOCK)) as stream:
+                    before = os.fstat(stream.fileno())
+                    if not stat.S_ISREG(before.st_mode):
+                        continue
+                    digest = hashlib.file_digest(stream, 'sha256').digest()
+                    if os.fstat(stream.fileno()).st_mtime_ns != before.st_mtime_ns:
+                        continue
+                if digest in seen:
+                    matches.update((seen[digest], item.id))
+                else:
+                    seen[digest] = item.id
+            except OSError:
+                continue
+    return matches

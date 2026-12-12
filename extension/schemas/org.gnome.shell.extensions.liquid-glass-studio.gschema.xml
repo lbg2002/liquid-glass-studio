@@ -394,6 +394,7 @@
     <key type="b" name="island-enable-privacy"><default>true</default></key>
     <key type="b" name="island-enable-downloads"><default>true</default></key>
     <key type="b" name="island-enable-drop-shelf"><default>true</default></key>
+    <key type="s" name="drop-hub-expiry"><default>'off'</default></key>
     <key type="s" name="drop-hub-edge">
       <choices>
         <choice value="right"/>
