@@ -9,6 +9,12 @@ import {EDGE_SIZES, dockPoint, snapTarget} from './dropHubGeometry.js';
 
 const MAX_RESTARTS = 4;
 
+export function acceptsEdgeDrag(formats) {
+    return formats.some(mime => mime.startsWith('image/') ||
+        ['text/uri-list','x-special/gnome-copied-files','application/vnd.portal.filetransfer',
+            'application/vnd.portal.files','application/vnd.code.uri-list','x-special/gnome-icon-list'].includes(mime));
+}
+
 export class DropHubCoordinator {
     constructor(extensionPath = '', onEdgeChanged = null) {
         this._extensionPath = extensionPath;
@@ -76,6 +82,9 @@ export class DropHubCoordinator {
         if (!this._enabled)
             this._restartCount = 0;
         this._edgeOffset = config?.dropHubOffsets?.[wantEdge] ?? null;
+        this._wakeEnabled = config?.dropHubWake !== false;
+        if (!this._wakeEnabled)
+            this._setDragZone(false);
         this._enabled = true;
         this._edge = wantEdge;
 
@@ -132,6 +141,59 @@ export class DropHubCoordinator {
         }
     }
 
+    // Forward only a drag-state bit. Never read the contents of the selection.
+    _watchDragZone() {
+        const type = Meta.SelectionType?.SELECTION_DND ?? Meta.SelectionType?.DND;
+        if (this._selectionId || type == null)
+            return;
+        try {
+            this._selection = global.display.get_selection();
+            this._selectionId = this._selection.connect('owner-changed', (selection, kind, owner) => {
+                if (kind !== type)
+                    return;
+                let eligible = false;
+                if (owner && this._wakeEnabled) {
+                    try {
+                        const formats = selection.get_mimetypes(type) || [];
+                        eligible = acceptsEdgeDrag(formats);
+                    } catch (_) { /* GTK handle remains available */ }
+                }
+                this._setDragZone(eligible);
+            });
+        } catch (_) {
+            this._selection = null;
+        }
+    }
+
+    _setDragZone(active) {
+        const channel = this._dragChannel;
+        if (!channel || channel.failed)
+            return;
+        channel.desired = active;
+        if (channel.busy || channel.sent === active)
+            return;
+        channel.busy = true;
+        channel.sent = active;
+        try {
+            channel.stream.write_bytes_async(new GLib.Bytes(Uint8Array.of(active ? 1 : 0)),
+                GLib.PRIORITY_DEFAULT, null, (stream, result) => {
+                    try { stream.write_bytes_finish(result); } catch (_) { channel.failed = true; }
+                    channel.busy = false;
+                    if (this._dragChannel === channel)
+                        this._setDragZone(channel.desired);
+                });
+        } catch (_) {
+            channel.failed = true;
+        }
+    }
+
+    _unwatchDragZone() {
+        if (this._selectionId)
+            this._selection.disconnect(this._selectionId);
+        this._selectionId = 0;
+        this._selection = this._dragChannel = null;
+    }
+
     _start() {
         if (this._destroyed || !this._enabled || this._subprocess)
             return;
@@ -145,10 +207,10 @@ export class DropHubCoordinator {
         const pythonBin = GLib.file_test('/usr/bin/python3', GLib.FileTest.IS_EXECUTABLE)
             ? '/usr/bin/python3'
             : 'python3';
-        const argv = [pythonBin, scriptPath, '--managed', '--edge', this._edge];
+        const argv = [pythonBin, scriptPath, '--managed', '--drag-channel', '--edge', this._edge];
 
         const launcher = new Gio.SubprocessLauncher({
-            flags: Gio.SubprocessFlags.NONE,
+            flags: Gio.SubprocessFlags.STDIN_PIPE,
         });
         try {
             let proc = null;
@@ -163,9 +225,12 @@ export class DropHubCoordinator {
                 proc = launcher.spawnv(argv);
             }
             this._subprocess = proc;
+            this._dragChannel = {stream:proc.get_stdin_pipe(), sent:false, desired:false};
+            this._watchDragZone();
             proc?.wait_async(null, () => {
                 if (this._subprocess !== proc)
                     return;
+                this._unwatchDragZone();
                 const exitedExpectedly = this._stopping || this._destroyed || !this._enabled;
                 const shouldStartAfterStop = this._pendingRestart && this._enabled && !this._destroyed;
                 this._stopping = false;
@@ -390,6 +455,7 @@ export class DropHubCoordinator {
     }
 
     _stop() {
+        this._unwatchDragZone();
         this._stopping = true;
         if (this._restartTimerId) {
             GLib.source_remove(this._restartTimerId);

@@ -118,6 +118,7 @@ try:
         'drop-hub-offset-top': 13,
         'drop-hub-hover': False,
         'drop-hub-compact': True,
+        'drop-hub-wake': False,
         'drop-hub-delay': 450,
         'drop-hub-auto-remove': True,
         'island-enable-screenshot-card': False,

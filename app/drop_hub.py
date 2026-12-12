@@ -32,7 +32,7 @@ if str(APP_DIR) not in sys.path:
 
 from drop_hub_dnd import DropHubDndController
 from drop_hub_reveal import reveal_file
-from drop_hub_logic import duplicates, HubItem, HubStore, compute_window_geometry, format_size, safe_zip_items
+from drop_hub_logic import drag_zone, stack_items, duplicates, HubItem, HubStore, compute_window_geometry, format_size, safe_zip_items
 
 SCHEMA_ID = 'org.gnome.shell.extensions.liquid-glass-studio'
 SCHEMA_DIR = ROOT_DIR / 'extension' / 'schemas'
@@ -122,6 +122,11 @@ window.hub-window {
 }
 .hub-handle.has-items:hover {
     box-shadow: 0 0 14px rgba(96, 192, 255, 0.48);
+}
+.hub-handle.armed, .hub-handle.idle-ghost.armed {
+    background: rgba(55, 162, 229, 0.96);
+    border-color: #c5f6ff;
+    box-shadow: 0 0 17px rgba(61, 179, 255, 0.75);
 }
 .hub-handle-grip {
     background-color: rgba(255, 255, 255, 0.78);
@@ -295,10 +300,18 @@ window.hub-window {
     background: linear-gradient(135deg, rgba(123, 224, 255, 0.30), rgba(80, 165, 255, 0.26));
     border: 1px solid rgba(123, 224, 255, 0.60);
     border-radius: 16px;
-    padding: 8px 12px;
+    padding: 4px 12px;
     font-size: 13px;
     font-weight: 700;
     color: #E8FAFF;
+}
+.hub-stack-tile {
+    color: #d6f2ff;
+    background-color: #26394e;
+    border: 1px solid rgba(180, 224, 255, 0.78);
+    padding: 2px;
+    border-radius: 6px;
+    box-shadow: 1px 1px 3px rgba(0, 0, 0, 0.32);
 }
 .hub-drag-count {
     color: white;
@@ -347,6 +360,9 @@ class DropHubWindow(Gtk.ApplicationWindow):
 
         self.store = HubStore(Path(GLib.get_user_data_dir()) / 'liquid-drop-hub')
         self._win_w, self._win_h, self._handle_rect = compute_window_geometry(self._edge)
+        self._zone_watch = self._zone_timeout = 0
+        self._zone_active = False
+        self._collapse_after = 0
         self._region_idle = 0
         self._closed = False
         self._thumb_epoch = 0
@@ -357,6 +373,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._duplicates = set()
         self._expanded = False
         self._pinned = False
+        self._collection = set()
         self._dialog_open = False
         self._drag_over = False
         self._drag_out_active = False
@@ -520,7 +537,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._search.connect('changed', lambda *_: self._filter_rows())
         self._search.set_hexpand(True)
         controls = Gtk.Box(spacing=4)
-        self._kind = Gtk.DropDown.new_from_strings(['全部','固定','图片','文件','目录','文本','重复'])
+        self._kind = Gtk.DropDown.new_from_strings(['全部','固定','图片','文件','目录','文本','重复','本次收集'])
         self._kind.connect('notify::selected', self._change_filter)
         controls.append(self._kind)
         controls.append(self._search)
@@ -539,13 +556,20 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._batch_drag_pill.add_css_class('hub-drag-pill')
         self._batch_drag_pill.set_halign(Gtk.Align.FILL)
         self._batch_drag_pill.set_cursor_from_name('grab')
-        drag_icon = Gtk.Image.new_from_icon_name('send-to-symbolic')
-        drag_icon.set_hexpand(True)
-        drag_icon.set_halign(Gtk.Align.END)
+        self._stack = Gtk.Overlay(halign=Gtk.Align.END, hexpand=True, can_target=False)
+        self._stack.set_child(Gtk.Box())
+        self._stack.set_size_request(54, 28)
+        self._stack_icons = []
+        for index in (2, 1, 0):
+            icon = Gtk.Image(pixel_size=18, halign=Gtk.Align.START, valign=Gtk.Align.CENTER)
+            icon.set_margin_start(index * 13)
+            icon.add_css_class('hub-stack-tile')
+            self._stack.add_overlay(icon)
+            self._stack_icons.insert(0, icon)
+        self._stack_paths = {}
         self._batch_drag_lbl.set_hexpand(True)
         self._batch_drag_lbl.set_halign(Gtk.Align.START)
-        drag_icon.set_pixel_size(14)
-        self._batch_drag_pill.append(drag_icon)
+        self._batch_drag_pill.append(self._stack)
         self._batch_drag_pill.append(self._batch_drag_lbl)
         self._batch_drag_pill.set_tooltip_text('按住拖向任意应用（文件管理器 / 聊天软件 / 浏览器）')
         self._dnd.attach_drag_source(self._batch_drag_pill, anchor_id=None)
@@ -574,7 +598,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._select_all_btn.connect('clicked', self._on_toggle_select_all)
 
         self._pin_btn = Gtk.Button(icon_name='view-pin-symbolic')
-        self._pin_btn.set_tooltip_text('连续收集 · 保持展开直到手动收起')
+        self._pin_btn.set_tooltip_text('连续收集 · 仅显示本轮拖入内容，保持展开直到手动收起')
         self._pin_btn.add_css_class('hub-icon-btn')
         self._pin_btn.connect('clicked', self._on_toggle_pin)
 
@@ -761,8 +785,42 @@ class DropHubWindow(Gtk.ApplicationWindow):
                  'text':'insert-text-symbolic', 'file':'text-x-generic-symbolic'}
         self._handle_ico.set_from_icon_name(icons.get(latest.kind, 'folder-download-symbolic'))
 
+    def watch_drag_channel(self):
+        self._zone_watch = GLib.io_add_watch(0, GLib.PRIORITY_DEFAULT,
+            GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, self._read_zone)
+
+    def _read_zone(self, _fd, condition):
+        try:
+            data = os.read(0, 128) if condition & GLib.IO_IN else b''
+        except OSError:
+            data = b''
+        self._set_zone(bool(data and data[-1] == 1))
+        if not data:
+            self._zone_watch = 0
+            return GLib.SOURCE_REMOVE
+        return GLib.SOURCE_CONTINUE
+
+    def _set_zone(self, active):
+        if self._zone_timeout:
+            GLib.source_remove(self._zone_timeout)
+            self._zone_timeout = 0
+        self._zone_active = active and not self._drag_out_active
+        if self._zone_active:
+            self._on_handle_leave()
+            self._zone_timeout = GLib.timeout_add_seconds(45, self._expire_zone)
+            self._handle.add_css_class('armed')
+        else:
+            self._handle.remove_css_class('armed')
+        self._update_input_region()
+
+    def _expire_zone(self):
+        self._zone_timeout = 0
+        self._set_zone(False)
+        return GLib.SOURCE_REMOVE
+
     def _on_dnd_hover(self, active: bool) -> None:
         if active:
+            self._collapse_after = 0
             self._drag_over = True
             self._cancel_collapse_timer()
             self.set_expanded(True)
@@ -777,19 +835,32 @@ class DropHubWindow(Gtk.ApplicationWindow):
             if not self._status_timer_id:
                 self._status_lbl.set_visible(False)
             self._sync_handle_visibility_mode()
-            if not self._pointer_in_drawer:
+            if not self._pointer_in_drawer and not self._collapse_timer_id:
                 self._schedule_collapse(DND_LEAVE_COLLAPSE_MS)
+
+    def _record_drop(self, paths=(), item=None):
+        if not self._pinned:
+            self._reset_filter()
+            return
+        if item:
+            self._collection.add(item.id)
+        else:
+            resolved = {os.path.realpath(p) for p in paths if p and chr(0) not in p}
+            self._collection.update(i.id for i in self.store.items if i.path in resolved)
+        self._collection.intersection_update(i.id for i in self.store.items)
+        self._search.set_text('')
+        self._kind.set_selected(7)
+        self._filter_rows()
 
     def _on_drop_paths(self, paths: list[str]) -> int:
         added = self.store.add_paths(paths)
         if added > 0:
-            self._reset_filter()
+            self._record_drop(paths)
             self._rebuild_list()
             self.set_expanded(True)
             overflow = self.store.last_overflow
             self._set_status(f'已暂存 {added} 项' + (f' · 容量限制，{overflow} 项未保留' if overflow else ''), 3600)
-            if not self._pointer_in_drawer:
-                self._schedule_collapse(DROP_SUCCESS_COLLAPSE_MS)
+            self._hold_open(DROP_SUCCESS_COLLAPSE_MS)
             return added
         real_set = set()
         for raw in paths:
@@ -798,11 +869,10 @@ class DropHubWindow(Gtk.ApplicationWindow):
             except (OSError, ValueError):
                 pass
         if any(it.path in real_set for it in self.store.items):
-            self._reset_filter()
+            self._record_drop(paths)
             self.set_expanded(True)
             self._set_status('该文件已在中转站中 · 可直接拖往其他应用', 2600)
-            if not self._pointer_in_drawer:
-                self._schedule_collapse(DROP_DUP_COLLAPSE_MS)
+            self._hold_open(DROP_DUP_COLLAPSE_MS)
             return 1
         return 0
 
@@ -810,30 +880,29 @@ class DropHubWindow(Gtk.ApplicationWindow):
         item = self.store.add_temp_image_bytes(data)
         if not item:
             return 0
-        self._reset_filter()
+        self._record_drop(item=item)
         self._rebuild_list()
         self.set_expanded(True)
         self._set_status('已接收无路径图片 · 临时保存供拖出', 3600)
-        if not self._pointer_in_drawer:
-            self._schedule_collapse(DROP_SUCCESS_COLLAPSE_MS)
+        self._hold_open(DROP_SUCCESS_COLLAPSE_MS)
         return 1
 
     def _on_drop_text(self, text: str) -> int:
         item = self.store.add_text(text)
         if not item:
             return 0
-        self._reset_filter()
+        self._record_drop(item=item)
         self._rebuild_list()
         self.set_expanded(True)
         self._set_status('已存入文本片段 · 可直接拖往其他应用', 3600)
-        if not self._pointer_in_drawer:
-            self._schedule_collapse(DROP_SUCCESS_COLLAPSE_MS)
+        self._hold_open(DROP_SUCCESS_COLLAPSE_MS)
         return 1
 
     def _on_drag_out_state(self, active: bool, ids: list[str], cancelled: bool) -> None:
         self._drag_out_active = active
         if active:
             self._cancel_collapse_timer()
+            self._set_zone(False)
             self._drawer.add_css_class('sending')
             self._batch_drag_lbl.set_text(f'正在拖出  ·  {len(ids)} 项')
             return
@@ -847,8 +916,9 @@ class DropHubWindow(Gtk.ApplicationWindow):
         if not cancelled and not mixed and self._auto_remove and ids:
             self.store.remove_ids([i.id for i in self.store.items if i.id in ids and not i.pinned], keep_temp_until_cleanup=True)
             self._rebuild_list()
+        self._hold_open(1600 if cancelled else DRAG_OUT_COLLAPSE_MS)
         if not self._pointer_in_drawer:
-            self._schedule_collapse(1600 if cancelled else DRAG_OUT_COLLAPSE_MS)
+            self._schedule_collapse(DRAG_OUT_COLLAPSE_MS)
 
     def _on_handle_drag_begin(self, _gesture: Gtk.GestureDrag, start_x: float, start_y: float) -> None:
         if self._hover_expand_id:
@@ -903,7 +973,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._handle_dragging = False
 
     def _on_handle_enter(self, *_args) -> None:
-        if self._handle_pressing or self._handle_dragging:
+        if self._zone_active or self._handle_pressing or self._handle_dragging:
             return
         if self._hover_expand_id:
             GLib.source_remove(self._hover_expand_id)
@@ -940,11 +1010,15 @@ class DropHubWindow(Gtk.ApplicationWindow):
             GLib.source_remove(self._collapse_timer_id)
             self._collapse_timer_id = 0
 
+    def _hold_open(self, delay_ms):
+        self._collapse_after = GLib.get_monotonic_time() // 1000 + delay_ms
+
     def _schedule_collapse(self, delay_ms: int) -> None:
         self._cancel_collapse_timer()
         if self._pinned or self._drag_over or self._drag_out_active or self._dialog_open:
             return
-        self._collapse_timer_id = GLib.timeout_add(delay_ms, self._do_auto_collapse)
+        remaining = self._collapse_after - GLib.get_monotonic_time() // 1000
+        self._collapse_timer_id = GLib.timeout_add(max(remaining, delay_ms), self._do_auto_collapse)
 
     def _do_auto_collapse(self) -> bool:
         self._collapse_timer_id = 0
@@ -955,13 +1029,15 @@ class DropHubWindow(Gtk.ApplicationWindow):
     def _on_toggle_pin(self, *_args) -> None:
         self._pinned = not self._pinned
         if self._pinned:
+            self._collection.clear()
+            self._reset_filter()
             self._pin_btn.add_css_class('pinned')
             self._pin_btn.set_tooltip_text('退出连续收集')
             self._set_status('连续收集已开启 · 可从不同窗口依次拖入')
             self._cancel_collapse_timer()
         else:
             self._pin_btn.remove_css_class('pinned')
-            self._pin_btn.set_tooltip_text('连续收集 · 保持展开直到手动收起')
+            self._pin_btn.set_tooltip_text('连续收集 · 仅显示本轮拖入内容，保持展开直到手动收起')
             self._set_status('')
         self._sync_handle_visibility_mode()
 
@@ -975,12 +1051,31 @@ class DropHubWindow(Gtk.ApplicationWindow):
     def _drag_items(self, anchor_id):
         return self.store.get_drag_items(anchor_id, self._visible_ids())
 
+    def _sync_stack(self):
+        self._stack_paths.clear()
+        recent = stack_items(self._drag_items(None))
+        for index, icon in enumerate(self._stack_icons):
+            icon.set_visible(index < len(recent))
+            if index >= len(recent):
+                icon.clear()
+                continue
+            item = recent[index]
+            icon.set_from_icon_name({'folder':'folder-symbolic', 'image':'image-x-generic-symbolic',
+                                     'text':'insert-text-symbolic'}.get(item.kind, 'text-x-generic-symbolic'))
+            if item.kind == 'image':
+                self._stack_paths[item.path] = icon
+                thumb = next((v for k,v in reversed(self._thumb_cache.items()) if k[0] == item.path), None)
+                if thumb is not None:
+                    icon.set_from_paintable(Gdk.Texture.new_for_pixbuf(thumb))
+
     def _sync_selection(self):
         visible = self._visible_ids()
         n = len(visible)
         selected = sum(i.selected for i in self.store.items if i.id in visible)
+        self._sync_stack()
         self._batch_drag_pill.set_visible(n > 0)
-        self._batch_drag_lbl.set_text(f'拖出已选  ·  {selected} 项' if selected else f'拖出当前列表  ·  {n} 项')
+        group = '本次收集' if self._kind.get_selected() == 7 else '当前列表'
+        self._batch_drag_lbl.set_text(f'拖出已选  ·  {selected} 项' if selected else f'拖出{group}  ·  {n} 项')
         self._select_all_btn.set_sensitive(n > 0)
         if n and n == selected:
             self._select_all_btn.add_css_class('active')
@@ -1007,8 +1102,10 @@ class DropHubWindow(Gtk.ApplicationWindow):
             GLib.source_remove(self._hover_expand_id)
             self._hover_expand_id = 0
         self._cancel_collapse_timer()
-        if not expanded and self._pinned:
-            self._on_toggle_pin()
+        if not expanded:
+            self._collapse_after = 0
+            if self._pinned:
+                self._on_toggle_pin()
         self._expanded = expanded
         # Keep the drop target stationary during native Wayland drag negotiation.
         animate = self.get_settings().get_property('gtk-enable-animations') and not self._drag_over
@@ -1077,7 +1174,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
             else:
                 rects.append(cairo.RectangleInt(0, 0, sw, sh))
         else:
-            hr = widget_rect(self._handle)
+            hr = drag_zone(self._edge, sw, sh) if self._zone_active else widget_rect(self._handle)
             if hr is not None:
                 rects.append(cairo.RectangleInt(*hr))
             else:
@@ -1129,8 +1226,10 @@ class DropHubWindow(Gtk.ApplicationWindow):
     def _filter_rows(self):
         query = self._search.get_text().strip().casefold()
         for item, row in getattr(self, '_rows', []):
-            kind = ('','pin','image','file','folder','text','dup')[self._kind.get_selected()]
+            kind = ('','pin','image','file','folder','text','dup','session')[self._kind.get_selected()]
             match = not kind or (item.pinned if kind == 'pin' else item.kind == kind)
+            if kind == 'session':
+                match = item.id in self._collection
             if kind == 'dup':
                 match = item.id in self._duplicates
             row.set_visible(match and query in (item.title+' '+item.source_dir+' '+item.text).casefold())
@@ -1140,6 +1239,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._sync_selection()
 
     def _rebuild_list(self) -> None:
+        self._collection.intersection_update(i.id for i in self.store.items)
         self._rows = []
         self._thumb_epoch += 1
         self._thumb_queue.clear()
@@ -1288,7 +1388,10 @@ class DropHubWindow(Gtk.ApplicationWindow):
                 if len(self._thumb_cache) >= 32 and key not in self._thumb_cache:
                     self._thumb_cache.pop(next(iter(self._thumb_cache)))
                 self._thumb_cache[key] = pixbuf
-                img.set_from_paintable(Gdk.Texture.new_for_pixbuf(pixbuf))
+                texture = Gdk.Texture.new_for_pixbuf(pixbuf)
+                img.set_from_paintable(texture)
+                if path in self._stack_paths:
+                    self._stack_paths[path].set_from_paintable(texture)
                 if self.store.items and max(self.store.items, key=lambda i:i.added_at).path == path:
                     self._sync_handle_preview()
             self._next_thumb()
@@ -1391,7 +1494,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
             paths = [files.get_item(i).get_path() for i in range(files.get_n_items())]
             added = self.store.add_paths([p for p in paths if p])
             if added:
-                self._reset_filter()
+                self._record_drop(paths)
             self._rebuild_list()
             if added:
                 self._set_status(f'已加入 {added} 个文件 · 直接拖向其他应用即可')
@@ -1497,6 +1600,10 @@ class DropHubWindow(Gtk.ApplicationWindow):
 
     def cleanup(self) -> None:
         self._closed = True
+        for source in (self._zone_watch, self._zone_timeout):
+            if source:
+                GLib.source_remove(source)
+        self._zone_watch = self._zone_timeout = 0
         self._thumb_queue.clear()
         self._thumb_cache.clear()
         if self._region_idle:
@@ -1523,9 +1630,10 @@ class DropHubWindow(Gtk.ApplicationWindow):
 
 
 class DropHubApp(Gtk.Application):
-    def __init__(self, edge_override: Optional[str] = None, managed: bool = False):
+    def __init__(self, edge_override: Optional[str] = None, managed: bool = False, drag_channel=False):
         flags = Gio.ApplicationFlags.NON_UNIQUE if managed else Gio.ApplicationFlags.FLAGS_NONE
         super().__init__(application_id=HUB_APP_ID, flags=flags)
+        self._drag_channel = managed and drag_channel
         self._edge_override = edge_override
         self._win: Optional[DropHubWindow] = None
 
@@ -1542,6 +1650,8 @@ class DropHubApp(Gtk.Application):
     def do_activate(self):
         if not self._win:
             self._win = DropHubWindow(self, self._edge_override)
+            if self._drag_channel:
+                self._win.watch_drag_channel()
             sig_fn = GLibUnix.signal_add if (GLibUnix and hasattr(GLibUnix, 'signal_add')) else GLib.unix_signal_add
             sig_fn(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self._on_sigterm)
             sig_fn(GLib.PRIORITY_DEFAULT, signal.SIGINT, self._on_sigterm)
@@ -1556,17 +1666,19 @@ class DropHubApp(Gtk.Application):
 
 def main() -> int:
     edge = None
-    managed = False
+    managed = drag_channel = False
     args = [sys.argv[0]]
     it = iter(sys.argv[1:])
     for tok in it:
         if tok == '--edge':
             edge = next(it, None)
+        elif tok == '--drag-channel':
+            drag_channel = True
         elif tok == '--managed':
             managed = True
         else:
             args.append(tok)
-    app = DropHubApp(edge_override=edge, managed=managed)
+    app = DropHubApp(edge_override=edge, managed=managed, drag_channel=drag_channel)
     return app.run(args)
 
 

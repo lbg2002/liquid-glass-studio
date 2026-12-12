@@ -293,3 +293,38 @@ console.log('BURST_CANCEL_WHEEL_OK');
     assert.ok(pending.length && pending.every(id=>!timers.has(id)));
     console.log('HUB_PREVIEW_DISPOSED');
 }
+
+{
+    const {DropHubCoordinator,acceptsEdgeDrag} = await import('../../extension/core/dropHubCoordinator.js');
+    assert.equal(acceptsEdgeDrag(['text/plain']),false);
+    assert.equal(acceptsEdgeDrag(['application/vnd.portal.filetransfer']),true);
+    const hub=new DropHubCoordinator();
+    let onChange, pending, disconnected=false, reads=0;
+    const selection={
+        connect(name,cb) {assert.equal(name,'owner-changed'); onChange=cb; return 77;},
+        disconnect(id) {assert.equal(id,77);disconnected=true;},
+        get_mimetypes(){reads++;return ['text/uri-list'];}
+    };
+    const sent=[];
+    const stream={
+        write_bytes_async(bytes,_priority,_cancel,cb){sent.push(bytes[0]);pending=cb;},
+        write_bytes_finish(){return 1;}
+    };
+    globalThis.display={get_selection:()=>selection};
+    fixture.SelectionType={SELECTION_DND:2};
+    fixture.Bytes=class {constructor(data){return data;}};
+    hub._wakeEnabled=true;
+    hub._dragChannel={stream,sent:false,desired:false};
+    hub._watchDragZone();
+    onChange(selection,0,{});
+    assert.equal(reads,0);
+    onChange(selection,2,{});
+    onChange(selection,2,null);
+    assert.deepEqual(sent,[1]);
+    pending(stream);
+    pending(stream);
+    assert.deepEqual(sent,[1,0]);
+    hub._unwatchDragZone();
+    assert.ok(disconnected);
+    console.log('HUB_DRAG_CHANNEL_OK');
+}

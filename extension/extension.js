@@ -256,6 +256,7 @@ export default class LiquidGlassStudioExtension extends Extension {
             islandEnableDropShelf: s.get_boolean('island-enable-drop-shelf'),
             dropHubOffsets: {left: s.get_int('drop-hub-offset-left') / 100,
                 right: s.get_int('drop-hub-offset-right') / 100, top: s.get_int('drop-hub-offset-top') / 100},
+            dropHubWake: s.get_boolean('drop-hub-wake'),
             dropHubEdge: s.get_string('drop-hub-edge'),
             dropHubAutoRemove: s.get_boolean('drop-hub-auto-remove'),
             islandEnableScreenshotCard: s.get_boolean('island-enable-screenshot-card'),

@@ -725,3 +725,17 @@ def duplicates(items):
             except OSError:
                 continue
     return matches
+
+
+def drag_zone(edge, width, height):
+    """Logical pixels, bounded to the stationary window around the tab."""
+    if edge == 'top':
+        span = min(width, 420)
+        return ((width-span)//2, 0, span, min(height, 56))
+    span = min(height, 300)
+    depth = min(width, 56)
+    return (0 if edge == 'left' else width-depth, (height-span)//2, depth, span)
+
+
+def stack_items(items, limit=3):
+    return sorted(items, key=lambda item: item.added_at, reverse=True)[:limit]

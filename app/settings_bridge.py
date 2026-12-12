@@ -281,6 +281,7 @@ class SettingsBridge:
             'island-enable-downloads': s.get_boolean('island-enable-downloads'),
             'island-enable-drop-shelf': s.get_boolean('island-enable-drop-shelf'),
             'drop-hub-hover': s.get_boolean('drop-hub-hover'),
+            'drop-hub-wake': s.get_boolean('drop-hub-wake'),
             'drop-hub-compact': s.get_boolean('drop-hub-compact'),
             'drop-hub-delay': s.get_int('drop-hub-delay'),
             'drop-hub-offset-left': s.get_int('drop-hub-offset-left'),

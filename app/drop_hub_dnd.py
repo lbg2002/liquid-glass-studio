@@ -287,7 +287,7 @@ class DropHubDndController:
         target.connect('accept', self._accept)
         target.connect('drag-enter', self._drag_enter)
         target.connect('drag-motion', lambda _target, drop, _x, _y: _drop_action(drop))
-        target.connect('drag-leave', lambda _target, _drop: self._on_drag_hover(False))
+        target.connect('drag-leave', self._drag_leave)
         target.connect('drop', self._drop)
         widget.add_controller(target)
         return target
@@ -296,6 +296,11 @@ class DropHubDndController:
         if self._is_dragging_out() or not _drop_action(drop):
             return False
         return next(_drop_attempts(drop.get_formats()), None) is not None
+
+    def _drag_leave(self, _target, _drop):
+        # Reading the offered stream may outlive the drag. Finish owns collapse then.
+        if not self._active_reads:
+            self._on_drag_hover(False)
 
     def _drag_enter(self, _target, drop: Gdk.Drop, _x: float, _y: float) -> Gdk.DragAction:
         self._on_drag_hover(True)

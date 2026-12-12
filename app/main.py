@@ -855,6 +855,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
                 ('top', '顶部边缘（顶栏下方）'),
             ],
         )
+        self._add_switch_row(g_hub, 'drop-hub-wake', '拖动文件靠近边缘时展开', '仅拖动文件或图片时扩大手柄附近的接收范围，平时保持点击穿透')
         self._add_switch_row(g_hub, 'drop-hub-compact', '极简边缘手柄', '有文件时也只显示一条蓝色细线，隐藏缩略图和数量')
         hover = self._add_switch_row(g_hub, 'drop-hub-hover', '悬停展开', '关闭后仍可点击手柄或拖入文件展开')
         delay = self._add_slider_row(g_hub, 'drop-hub-delay', '悬停延迟', '调高可减少鼠标经过时误触',

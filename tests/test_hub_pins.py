@@ -60,3 +60,18 @@ with TemporaryDirectory() as directory:
     hub.cleanup()
     assert all(p.read_text() == p.name for p in files)
 print('HUB_COLLECT_REFERENCES_OK')
+
+from drop_hub_logic import drag_zone, stack_items
+assert drag_zone('left',440,376)==(0,38,56,300)
+assert drag_zone('right',440,376)==(384,38,56,300)
+assert drag_zone('top',560,276)==(70,0,420,56)
+with TemporaryDirectory() as directory:
+    hub = HubStore(directory)
+    for n in range(5):
+        item=hub.add_text(str(n))
+        item.added_at=n
+    hub.toggle_pin(hub.items[-1].id)
+    assert [i.text for i in stack_items(hub.items)]==['4','3','2']
+    hub.set_selected(hub.items[0].id,True)
+    assert [i.text for i in stack_items(hub.get_drag_items())]==['0']
+print('HUB_STACK_ZONE_OK')
