@@ -32,7 +32,7 @@ if str(APP_DIR) not in sys.path:
 
 from drop_hub_dnd import DropHubDndController
 from drop_hub_reveal import reveal_file
-from drop_hub_logic import HubItem, HubStore, compute_window_geometry, format_size, safe_zip_items
+from drop_hub_logic import export_files, HubItem, HubStore, compute_window_geometry, format_size, safe_zip_items
 
 SCHEMA_ID = 'org.gnome.shell.extensions.liquid-glass-studio'
 SCHEMA_DIR = ROOT_DIR / 'extension' / 'schemas'
@@ -322,9 +322,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._auto_remove = bool(self._settings.get_boolean('drop-hub-auto-remove')) if self._settings else False
         self._lan_share_enabled = bool(self._settings.get_boolean('island-enable-lan-share')) if self._settings else False
 
-        runtime_dir = Path(GLib.get_user_runtime_dir() or f'/tmp/liquid-hub-{os.getuid()}')
-        self.store = HubStore(runtime_dir / 'liquid-drop-hub')
-
+        self.store = HubStore(Path(GLib.get_user_data_dir()) / 'liquid-drop-hub')
         self._win_w, self._win_h, self._handle_rect = compute_window_geometry(self._edge)
         self._region_idle = 0
         self._closed = False
@@ -488,6 +486,17 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._search = Gtk.SearchEntry(placeholder_text='搜索名称、文本或来源 · 批量操作仍按选择范围')
         self._search.connect('search-changed', lambda *_: self._filter_rows())
         self._drawer.append(self._search)
+        controls = Gtk.Box(spacing=4)
+        self._kind = Gtk.DropDown.new_from_strings(['全部','固定','图片','文件','目录','文本'])
+        self._kind.connect('notify::selected', lambda *_: self._filter_rows())
+        controls.append(self._kind)
+        self._prefix = Gtk.Entry(placeholder_text='副本前缀（可选）', hexpand=True, width_chars=5)
+        controls.append(self._prefix)
+        export = Gtk.Button(label='复制所选')
+        export.set_tooltip_text('仅复制选中的文件，可按前缀编号，跳过重名文件')
+        export.connect('clicked', self._export_selected)
+        controls.append(export)
+        self._drawer.append(controls)
 
         self._scroll = Gtk.ScrolledWindow()
         self._scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -543,7 +552,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         collapse_btn.connect('clicked', lambda *_a: self.set_expanded(False))
         self._collapse_btn = collapse_btn
 
-        clear_btn = Gtk.Button(label='清空')
+        clear_btn = Gtk.Button(label='清未固定')
         clear_btn.add_css_class('hub-pill-btn')
         clear_btn.connect('clicked', self._on_clear_clicked)
 
@@ -748,7 +757,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
             self._cancel_collapse_timer()
             return
         if not cancelled and self._auto_remove and ids:
-            self.store.remove_ids(ids, keep_temp_until_cleanup=True)
+            self.store.remove_ids([i.id for i in self.store.items if i.id in ids and not i.pinned], keep_temp_until_cleanup=True)
             self._rebuild_list()
         if not self._pointer_in_drawer:
             self._schedule_collapse(DRAG_OUT_COLLAPSE_MS)
@@ -967,7 +976,9 @@ class DropHubWindow(Gtk.ApplicationWindow):
     def _filter_rows(self):
         query = self._search.get_text().strip().casefold()
         for item, row in getattr(self, '_rows', []):
-            row.set_visible(not query or query in (item.title+' '+item.source_dir+' '+item.text).casefold())
+            kind = ('','pin','image','file','folder','text')[self._kind.get_selected()]
+            match = not kind or (item.pinned if kind == 'pin' else item.kind == kind)
+            row.set_visible(match and query in (item.title+' '+item.source_dir+' '+item.text).casefold())
 
     def _rebuild_list(self) -> None:
         self._rows = []
@@ -1057,6 +1068,21 @@ class DropHubWindow(Gtk.ApplicationWindow):
         text_col.append(lbl)
         text_col.append(sub)
         row.append(text_col)
+        pin = Gtk.Button(icon_name='starred-symbolic' if item.pinned else 'non-starred-symbolic')
+        pin.set_tooltip_text('取消固定' if item.pinned else '固定到下次启动')
+        pin.add_css_class('hub-icon-btn')
+        pin.connect('clicked', lambda *_: self._toggle_item_pin(item.id))
+        row.append(pin)
+        if item.path:
+            gesture = Gtk.GestureClick()
+            gesture.connect('released', lambda *_: self._copy_path(item.path))
+            sub.add_controller(gesture)
+            sub.set_tooltip_text('点击复制绝对路径')
+        if item.kind == 'text' or item.kind == 'image' or item.path.lower().endswith(('.txt','.md','.log','.pdf')):
+            click = Gtk.GestureClick()
+            click.connect('released', lambda *_: self._preview_item(item))
+            lbl.add_controller(click)
+            lbl.set_tooltip_text('点击预览')
 
         if item.path:
             open_btn = Gtk.Button(icon_name='document-open-symbolic')
@@ -1127,13 +1153,69 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self.store.set_selected(item_id, active)
         self._rebuild_list()
 
+    def _toggle_item_pin(self, uid):
+        if self.store.toggle_pin(uid):
+            self._rebuild_list()
+        else:
+            self._set_status('需保留一个接收位置')
+
+    def _copy_path(self, path):
+        self.get_clipboard().set(path)
+        self._set_status('已复制路径')
+
+    def _preview_item(self, item):
+        if item.path.lower().endswith('.pdf'):
+            self._open_path(item.path)
+            return
+        win = Gtk.Window(title=item.title, transient_for=self, default_width=520, default_height=380)
+        if item.kind == 'image':
+            win.set_child(Gtk.Picture.new_for_filename(item.path))
+        else:
+            view = Gtk.TextView(editable=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+            win.set_child(Gtk.ScrolledWindow(child=view))
+            if item.text:
+                view.get_buffer().set_text(item.text)
+            else:
+                buffer = view.get_buffer()
+                def read():
+                    try:
+                        with open(item.path,'rb') as stream:
+                            data = stream.read(32768).decode('utf-8','replace')
+                    except OSError as error:
+                        data = str(error)
+                    GLib.idle_add(buffer.set_text, data)
+                threading.Thread(target=read, daemon=True).start()
+        win.present()
+
+    def _export_selected(self, *_):
+        paths = [i.path for i in self.store.items if i.selected and i.path and not i.is_dir]
+        prefix = self._prefix.get_text().strip()
+        if not paths or '/' in prefix:
+            self._set_status('请选中文件，前缀不能包含 /')
+            return
+        self._dialog_open = True
+        def picked(dialog, result):
+            self._dialog_open = False
+            try:
+                folder = dialog.select_folder_finish(result).get_path()
+            except GLib.Error:
+                return
+            if not folder:
+                self._set_status('请选择本地目录')
+                return
+            def copy():
+                done = export_files(paths, folder, prefix)
+                GLib.idle_add(self._set_status, f'已复制 {done} 项，跳过 {len(paths)-done} 项')
+            threading.Thread(target=copy, daemon=False).start()
+        Gtk.FileDialog(title=f'复制 {len(paths)} 个文件到').select_folder(self, None, picked)
+
     def _on_remove_item(self, item_id: str) -> None:
         self.store.remove_ids([item_id])
         self._rebuild_list()
 
     def _on_clear_clicked(self, *_args) -> None:
         self._stop_lan_share()
-        self.store.clear()
+        self.store.clear_unpinned()
         self._rebuild_list()
 
     def _on_pick_files(self, *_args) -> None:

@@ -9,7 +9,7 @@ import stat
 import time
 import uuid
 import zipfile
-from dataclasses import asdict, dataclass, field
+from dataclasses import replace, asdict, dataclass, field
 from pathlib import Path
 import tempfile
 from typing import Iterable, Optional, Sequence
@@ -168,6 +168,7 @@ class HubItem:
     selected: bool = False
     added_at: float = field(default_factory=time.time)
     source_dir: str = ''
+    pinned: bool = False
 
     def __post_init__(self) -> None:
         if self.is_dir and self.kind == 'file':
@@ -311,6 +312,7 @@ class HubStore:
                 size_bytes=max(0, size) if type(size) is int else 0,
                 is_dir=is_dir,
                 is_temp=is_temp,
+                pinned=record.get("pinned") is True,
                 selected=record.get('selected') is True,
                 added_at=added_at if type(added_at) is int or (
                     type(added_at) is float and math.isfinite(added_at)
@@ -360,7 +362,7 @@ class HubStore:
 
     def _commit_items(self, candidate, keep_temp=False):
         previous = self.items
-        self.items = candidate[:self.max_items]
+        self.items = sorted(candidate, key=lambda it: not it.pinned)[:self.max_items]
         try:
             self.save_state()
         except Exception:
@@ -373,6 +375,18 @@ class HubStore:
                     self._retired_temp_paths.append(item.path)
                 else:
                     self._unlink_if_temp(item)
+
+    def toggle_pin(self, uid):
+        item = next((i for i in self.items if i.id == uid), None)
+        if not item:
+            return False
+        if not item.pinned and sum(i.pinned for i in self.items) >= self.max_items - 1:
+            return False  # reserve one slot for incoming items
+        self._commit_items([replace(i, pinned=not i.pinned) if i is item else i for i in self.items])
+        return True
+
+    def clear_unpinned(self):
+        self._commit_items([i for i in self.items if i.pinned])
 
     def add_paths(self, paths: Iterable[str]) -> int:
         candidate = list(self.items)
@@ -410,7 +424,7 @@ class HubStore:
         if added:
             self.last_overflow = max(0, len(candidate) - self.max_items)
             self._commit_items(candidate)
-        return min(added, self.max_items)
+        return min(added, self.max_items - sum(i.pinned for i in self.items))
 
     def add_temp_image_bytes(self, img_bytes: bytes, prefix: str = 'drop-img') -> Optional[HubItem]:
         ext = detect_image_ext(img_bytes)
@@ -530,6 +544,12 @@ class HubStore:
         return count
 
     def cleanup(self) -> None:
+        if any(i.pinned for i in self.items):
+            self._commit_items([replace(i, selected=False) for i in self.items if i.pinned])
+            for path in self._retired_temp_paths:
+                self._unlink_path_if_temp(path)
+            self._retired_temp_paths.clear()
+            return
         self.clear()
         try:
             self._state_path.unlink(missing_ok=True)
@@ -662,3 +682,27 @@ def safe_zip_items(items: Sequence[HubItem], out_dir: str | Path, skipped=None) 
         except OSError:
             pass
         return None
+
+def export_files(paths, folder, prefix=''):
+    """Create copies exclusively. Existing destinations are never overwritten."""
+    import shutil
+    if '/' in prefix or chr(0) in prefix:
+        raise ValueError('名称不能包含路径分隔符')
+    done = 0
+    for n, path in enumerate(paths, 1):
+        src = Path(path)
+        dst = Path(folder) / (f'{prefix}-{n:03d}{src.suffix}' if prefix else src.name)
+        try:
+            if not src.is_file() or src.is_symlink():
+                continue
+            with src.open('rb') as inp, dst.open('xb') as out:
+                try:
+                    shutil.copyfileobj(inp, out)
+                    out.flush()
+                except OSError:
+                    dst.unlink(missing_ok=True)
+                    raise
+            done += 1
+        except OSError:
+            continue
+    return done
