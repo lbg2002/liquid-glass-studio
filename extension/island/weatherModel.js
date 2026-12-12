@@ -220,7 +220,12 @@ export function normalizeMeteo(d,location,queryCity,now=Date.now()) {
         dailySource:'Open-Meteo',hourlySource:'Open-Meteo',daily:(daily.time||[]).slice(0,7).map((date,i)=>({date,
             high:weatherNumber(daily.temperature_2m_max?.[i]),low:weatherNumber(daily.temperature_2m_min?.[i]),
             description:wmoDescription(weatherNumber(daily.weather_code?.[i])),wind:windDirection(weatherNumber(daily.wind_direction_10m_dominant?.[i]))})),
+        showers:(d.minutely_15?.time||[]).map((time,i)=>({time,
+            mm:weatherNumber(d.minutely_15.precipitation?.[i])}))
+            .filter(x=>x.time>start&&x.mm!==null&&x.mm>=0&&
+                Date.parse(x.time+'Z')-Date.parse(start+'Z')<=7200000).slice(0,8),
         hourly:(h.time||[]).map((time,i)=>({time,temperature:weatherNumber(h.temperature_2m?.[i]),description:wmoDescription(weatherNumber(h.weather_code?.[i])),
+            probability:weatherNumber(h.precipitation_probability?.[i]),uv:weatherNumber(h.uv_index?.[i]),
             precipitation:weatherNumber(h.precipitation?.[i]),humidity:weatherNumber(h.relative_humidity_2m?.[i]),
             windSpeed:weatherNumber(h.wind_speed_10m?.[i]),wind:windDirection(weatherNumber(h.wind_direction_10m?.[i]))})).filter(x=>x.time>=local&&x.time>=start&&(!end||x.time<=end)).slice(0,24)};
 }
@@ -234,4 +239,27 @@ export function weatherEdge(id,w) {
     if(id==='humidity')return Number.isFinite(w?.humidity)?w.humidity+'%':'--';
     if(id==='feels')return Number.isFinite(w?.feelsLikeC)?Math.round(w.feelsLikeC)+'°':'--';
     return '';
+}
+
+export function daylightPercent(w, now=Date.now()) {
+    if (solarPhase(w,now)==='neutral') return null;
+    const d=new Date(now+w.utcOffsetSeconds*1000);
+    const start=minute(w.sunrise), end=minute(w.sunset);
+    return Math.max(0,Math.min(100,Math.round(100*(d.getUTCHours()*60+d.getUTCMinutes()-start)/(end-start))));
+}
+
+export function trendBars(values, zeroBased=false) {
+    const valid=values.filter(Number.isFinite);
+    if (!valid.length) return '';
+    const low=zeroBased?0:Math.min(...valid), range=Math.max(...valid)-low;
+    return values.map(v=>Number.isFinite(v)?'▁▂▃▄▅▆▇█'[range?Math.round(7*(v-low)/range):(zeroBased?0:3)]:'·').join('');
+}
+
+export function rideWindow(w, now=Date.now()) {
+    if (!Number.isFinite(w?.utcOffsetSeconds)) return [];
+    const local=now+w.utcOffsetSeconds*1000;
+    return (w.hourly||[]).filter(item=>{
+        const delta=Date.parse(item.time+'Z')-local;
+        return delta>0 && delta<=7200000;
+    }).slice(0,2);
 }

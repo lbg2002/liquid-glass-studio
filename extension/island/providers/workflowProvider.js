@@ -523,7 +523,7 @@ export class WorkflowProvider {
             const data=await request('https://api.open-meteo.com/v1/forecast?latitude='+loc.lat+'&longitude='+loc.lon+
                 '&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,precipitation,is_day,wind_speed_10m,wind_direction_10m'+
                 '&daily=temperature_2m_max,temperature_2m_min,weather_code,sunrise,sunset,wind_direction_10m_dominant'+
-                '&hourly=temperature_2m,weather_code,precipitation,relative_humidity_2m,wind_speed_10m,wind_direction_10m&wind_speed_unit=ms&timezone=auto&forecast_days=7',token);
+                '&minutely_15=precipitation&forecast_minutely_15=12&hourly=temperature_2m,weather_code,precipitation,precipitation_probability,uv_index,relative_humidity_2m,wind_speed_10m,wind_direction_10m&wind_speed_unit=ms&timezone=auto&forecast_days=7',token);
             const summary=normalizeMeteo(data,loc,city);
             if(!summary)throw new Error('invalid Open-Meteo weather');
             return summary;
@@ -574,6 +574,7 @@ export class WorkflowProvider {
                     if(loc?.country==='CN'&&norm(loc.city)===norm(summary.stationCity)&&nmcQuery(loc.admin||'')?.province===nmcQuery(summary.province)?.province){
                         const extra=await meteo(city,token,loc);
                         summary.hourly=extra.hourly;
+                        summary.showers=extra.showers;
                         if(summary.hourly.length){summary.hourlySource='Open-Meteo';summary.hourlyDiagnostic='OPEN_METEO_FALLBACK';}
                         if(!summary.description&&extra.description){
                             summary.description=extra.description;
@@ -609,6 +610,11 @@ export class WorkflowProvider {
                 if (!scope.active || token !== generation)
                     return;
                 scope.retrying = false;
+                const previous=scope.summary;
+                const samples=previous?.city===summary.city && previous.queryCity===summary.queryCity
+                    ? previous.samples||[] : [];
+                summary.samples=[...samples.filter(x=>x.at> Date.now()-86400000 &&
+                    x.at < summary.updatedAtMs-60000), {at:summary.updatedAtMs, temp:summary.temperatureC}].slice(-48);
                 scope.summary = summary;
                 lastSolarPhase = solarPhase(summary);
                 ok = true;

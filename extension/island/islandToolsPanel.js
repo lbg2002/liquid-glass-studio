@@ -7,7 +7,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {formatMs, idleWeatherColor} from './islandLogic.js';
-import {forecastMode,weatherIcon,solarPhase,solarPalette,weatherDisplayCondition} from './weatherModel.js';
+import {daylightPercent,trendBars,rideWindow,forecastMode,weatherIcon,solarPhase,solarPalette,weatherDisplayCondition} from './weatherModel.js';
 
 const TOOL_SPECS = [
     {id: 'pomodoro', icon: 'alarm-symbolic', tip: '番茄专注', check: c => c.islandEnableQuickTools !== false},
@@ -544,14 +544,35 @@ export class IslandToolsPanel {
             this._panel.add_child(aqi);
         }
         const tabs=new St.BoxLayout({style_class:'ls-island-tool-row'});
-        const mode=forecastMode(this._weatherMode||this._config.islandWeatherCardMode||'auto',w);
-        for(const [id,name] of [['current','实况'],['hourly','未来24小时'],['weekly','未来7天']]) {
+        const mode=this._weatherMode==='ride'?'ride':forecastMode(this._weatherMode||this._config.islandWeatherCardMode||'auto',w);
+        for(const [id,name] of [['current','实况'],['hourly','未来24小时'],['weekly','未来7天'],['ride','骑行']]) {
             const btn=this._makePill(name,mode===id,()=>{this._weatherMode=id;this.refresh();this._onLayoutChanged?.();});
             // Always allow opening tabs; show a truthful empty state instead of a dead button.
             tabs.add_child(btn);
         }
         this._panel.add_child(tabs);
-        if(mode==='current') {
+        if(mode==='ride') {
+            const slots=rideWindow(w);
+            this._panel.add_child(label('未来两小时 · '+(w.hourlySource||w.source||'天气')));
+            if(!slots.length)this._panel.add_child(label('暂无对应时段的逐小时预报'));
+            for(const x of slots) {
+                this._panel.add_child(label([x.time.slice(11,16), fmt(x.temperature,'°'),
+                    '风 '+fmt(x.windSpeed,'m/s'),'雨 '+fmt(x.precipitation,'mm'),
+                    fmt(x.probability,'%'),'UV '+fmt(x.uv)].join('   ')));
+            }
+            const rain=(w.showers||[]).filter(x=>{
+                const delta=Date.parse(x.time+'Z')-Date.now()-w.utcOffsetSeconds*1000;
+                return delta>0 && delta<=7200000;
+            });
+            if(rain.length) {
+                this._panel.add_child(label('Open-Meteo · 每15分钟降水量（mm）'));
+                for(let i=0;i<rain.length;i+=4)
+                    this._panel.add_child(label(rain.slice(i,i+4).map(x=>x.time.slice(11,16)+' '+x.mm).join('    ')));
+            } else this._panel.add_child(label('暂无 15 分钟降水数据'));
+        } else if(mode==='current') {
+            const daylight=daylightPercent(w);
+            if(daylight!==null)this._panel.add_child(label('日照进度  '+ '━'.repeat(Math.round(daylight/5))+'●'+'─'.repeat(20-Math.round(daylight/5))+'  '+daylight+'%'));
+            if(w.samples?.length>1)this._panel.add_child(label('近期气温  '+trendBars(w.samples.slice(-24).map(x=>x.temp))));
             this._panel.add_child(label('日出 '+(w.sunrise||'—')+'   日落 '+(w.sunset||'—')+'   '+(w.windDirection||'')+' '+(w.windPower||fmt(w.windSpeed,'m/s'))));
             this._panel.add_child(label('今日 '+fmt(w.minTempC,'°')+' / '+fmt(w.maxTempC,'°')));
             if(w.alertText)this._panel.add_child(label(w.alertText.slice(0,80)));
@@ -563,6 +584,12 @@ export class IslandToolsPanel {
                 empty.clutter_text.line_wrap=true;
                 this._panel.add_child(empty);
             }else{
+            if(!days) {
+                const temps=trendBars(data.slice(0,24).map(x=>x.temperature));
+                const rain=trendBars(data.slice(0,24).map(x=>x.precipitation),true);
+                if(temps)this._panel.add_child(label('气温趋势  '+temps));
+                if(rain)this._panel.add_child(label('降水趋势  '+rain));
+            }
             const sc=new St.ScrollView({hscrollbar_policy:St.PolicyType.AUTOMATIC,vscrollbar_policy:St.PolicyType.NEVER,overlay_scrollbars:true,x_expand:true});
             const strip=new St.BoxLayout({style_class:'ls-island-weather-forecast'});
             for(const item of data.slice(0,days?7:24)) {
@@ -574,7 +601,7 @@ export class IslandToolsPanel {
                 col.add_child(label(days?fmt(item.high,'°')+' / '+fmt(item.low,'°'):fmt(item.temperature,'°'),'ls-island-weather-value'));
                 if(days)col.add_child(label(item.nightDescription||''));
                 col.add_child(label([item.wind,item.windPower||(!days&&Number.isFinite(item.windSpeed)?item.windSpeed+'m/s':'')].filter(Boolean).join(' ')||'—'));
-                col.add_child(label('雨 '+fmt(item.precipitation,'mm')));
+                col.add_child(label('雨 '+fmt(item.precipitation,'mm')+(Number.isFinite(item.probability)?' · '+item.probability+'%':'')));
                 if(!days)col.add_child(label('湿 '+fmt(item.humidity,'%')));
                 strip.add_child(col);
             }

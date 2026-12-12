@@ -69,3 +69,8 @@ assert(parseNmcHourlyPage(html,now,'闵行').length===0,'undated station page re
 const cross='<div>闵行 发布时间：12-31 12:00 降水 气温 风速 风向 湿度</div>'+row('23:00',5)+row('01日02:00',4);
 assert(parseNmcHourlyPage(cross,Date.parse('2026-12-31T13:00:00Z'),'闵行')[1].time==='2027-01-01T02:00','year boundary');
 print('NMC_PUBLISHED_DATE_OK');
+import {daylightPercent,trendBars,rideWindow} from '../extension/island/weatherModel.js';
+assert(daylightPercent(o,now)===25 && daylightPercent(o,now+86400000)===null,'daylight');
+assert(trendBars([0,null,2])==='▁·█' && !trendBars([null]),'sparse');
+assert(rideWindow(o,now).length===1 && !rideWindow(o,now+7200000).length,'ride time zone');
+assert(trendBars([0,0],true)==='▁▁','no rain');
