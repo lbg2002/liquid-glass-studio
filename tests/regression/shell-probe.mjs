@@ -41,7 +41,7 @@ globalThis.fixture = fixture;
 registerHooks({resolve(spec, ctx, next) {
     if (/^(gi|resource):/.test(spec) || spec.includes('/effects/')) {
         const code = 'export default globalThis.fixture; export const Urgency={CRITICAL:3};' +
-            'export class Extension {} export class LiquidLensOverlayEffect {} export class LiquidBackdropGlassEffect {}';
+            'export const layoutManager={addTopChrome(){},removeChrome(){}}; export class Extension {} export class LiquidLensOverlayEffect {} export class LiquidBackdropGlassEffect {}';
         return {url:'data:text/javascript,'+encodeURIComponent(code),shortCircuit:true};
     }
     return next(spec,ctx);
@@ -266,3 +266,30 @@ grouped._current=grouped._activities[0];
 grouped._handlePillWheel(1);
 assert.equal(grouped._preferredId,'second');
 console.log('BURST_CANCEL_WHEEL_OK');
+
+// Snap feedback must reuse its actor, never capture input, and disappear on detach.
+{
+    const {DropHubCoordinator} = await import('../../extension/core/dropHubCoordinator.js');
+    const hub = new DropHubCoordinator();
+    let made=0, destroyed=0, committed=null;
+    fixture.Widget=class {
+        constructor(opts) { assert.equal(opts.reactive,false); made++; }
+        set_size(width,height) { Object.assign(this,{width,height}); }
+        set_position(x,y) { Object.assign(this,{x,y}); }
+        destroy() { destroyed++; }
+    };
+    hub._target=()=>({edge:'left',offset:0.31,x:0,y:350,width:8,height:108});
+    hub._onEdgeChanged=(edge,percent)=>{ committed=[edge,percent]; };
+    hub._snapWindow=()=>{};
+    hub._previewSnap();
+    hub._previewSnap();
+    assert.equal(made,1);
+    hub._snapAfterDrag({});
+    assert.deepEqual(committed,['left',31]);
+    const pending=hub._snapTimerIds.slice();
+    hub._detachWindow();
+    hub._detachWindow();
+    assert.equal(destroyed,1);
+    assert.ok(pending.length && pending.every(id=>!timers.has(id)));
+    console.log('HUB_PREVIEW_DISPOSED');
+}

@@ -98,7 +98,10 @@ export default class LiquidGlassStudioExtension extends Extension {
             onAdaptiveTheme: theme => this._applyAdaptiveWallpaperTheme(theme),
             onDayNightSwitch: presetId => this._applyPresetId(presetId),
         });
-        this._dropHub = new DropHubCoordinator(this.path, edge => {
+        this._dropHub = new DropHubCoordinator(this.path, (edge, percent) => {
+            const key = 'drop-hub-offset-' + edge;
+            if (this._settings && this._settings.get_int(key) !== percent)
+                this._settings.set_int(key, percent);
             if (this._settings && this._settings.get_string('drop-hub-edge') !== edge)
                 this._settings.set_string('drop-hub-edge', edge);
         });
@@ -251,6 +254,8 @@ export default class LiquidGlassStudioExtension extends Extension {
             islandEnablePrivacy: s.get_boolean('island-enable-privacy'),
             islandEnableDownloads: s.get_boolean('island-enable-downloads'),
             islandEnableDropShelf: s.get_boolean('island-enable-drop-shelf'),
+            dropHubOffsets: {left: s.get_int('drop-hub-offset-left') / 100,
+                right: s.get_int('drop-hub-offset-right') / 100, top: s.get_int('drop-hub-offset-top') / 100},
             dropHubEdge: s.get_string('drop-hub-edge'),
             dropHubAutoRemove: s.get_boolean('drop-hub-auto-remove'),
             islandEnableScreenshotCard: s.get_boolean('island-enable-screenshot-card'),

@@ -38,8 +38,7 @@ SCHEMA_ID = 'org.gnome.shell.extensions.liquid-glass-studio'
 SCHEMA_DIR = ROOT_DIR / 'extension' / 'schemas'
 HUB_APP_ID = 'io.github.lbg2002.LiquidShell.DropHub'
 
-HOVER_EXPAND_IDLE_MS = 110
-HOVER_EXPAND_ACTIVE_MS = 90
+HOVER_DELAY_MS = 250
 DRAWER_LEAVE_COLLAPSE_MS = 220
 DND_LEAVE_COLLAPSE_MS = 350
 DRAG_OUT_COLLAPSE_MS = 350
@@ -60,7 +59,8 @@ window.hub-window {
 }
 
 .hub-handle {
-    background: linear-gradient(180deg, rgba(44, 53, 74, 0.90), rgba(26, 32, 46, 0.94));
+    background: linear-gradient(145deg, rgba(45, 55, 74, 0.97), rgba(13, 17, 26, 0.96));
+    transition: background-color 120ms ease-out, border-color 120ms ease-out;
     border: 1px solid rgba(255, 255, 255, 0.34);
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.38);
     padding: 0 10px;
@@ -92,8 +92,7 @@ window.hub-window {
     border-color: rgba(123, 224, 255, 0.65);
 }
 .hub-handle.idle-ghost {
-    background: rgba(255, 255, 255, 0.12);
-    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(210, 226, 250, 0.08));
+    background: rgba(20, 25, 35, 0.48);
     border: 1px solid rgba(255, 255, 255, 0.34);
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.16);
     padding: 0;
@@ -113,6 +112,17 @@ window.hub-window {
     border-top: none;
 }
 
+.hub-handle.idle-ghost.has-items {
+    background-color: rgba(43, 121, 184, 0.85);
+    border-color: rgba(167, 233, 255, 0.82);
+}
+.hub-handle.idle-ghost:hover {
+    background-color: rgba(58, 152, 222, 0.95);
+    border-color: #c1efff;
+}
+.hub-handle.has-items:hover {
+    box-shadow: 0 0 14px rgba(96, 192, 255, 0.48);
+}
 .hub-handle-grip {
     background-color: rgba(255, 255, 255, 0.78);
     border-radius: 99px;
@@ -135,8 +145,8 @@ window.hub-window {
     color: #0D131D;
     background-color: #7BE0FF;
     border-radius: 99px;
-    padding: 0 6px;
-    min-width: 16px;
+    padding: 1px 2px;
+    min-width: 14px;
 }
 
 .hub-drawer {
@@ -160,7 +170,8 @@ window.hub-window {
     border-right: none;
 }
 .hub-drawer.dropping {
-    border: 2px solid #7BE0FF;
+    border-color: #7BE0FF;
+    box-shadow: inset 0 0 0 1px rgba(123,224,255,0.58);
     background: linear-gradient(160deg, rgba(34, 54, 78, 0.95), rgba(22, 34, 52, 0.97));
 }
 .hub-drawer.dropping.edge-top {
@@ -308,7 +319,7 @@ window.hub-window {
 
 
 def _load_settings() -> Optional[Gio.Settings]:
-    required = ('drop-hub-expiry', 'drop-hub-edge', 'drop-hub-auto-remove', 'island-enable-lan-share')
+    required = ('drop-hub-hover', 'drop-hub-delay', 'drop-hub-compact', 'drop-hub-expiry', 'drop-hub-edge', 'drop-hub-auto-remove', 'island-enable-lan-share')
     try:
         default_src = Gio.SettingsSchemaSource.get_default()
         schema = None
@@ -407,7 +418,8 @@ class DropHubWindow(Gtk.ApplicationWindow):
     def _bind_settings(self) -> None:
         if not self._settings:
             return
-        self._settings.connect('changed::drop-hub-edge', self._on_settings_changed)
+        for key in ('drop-hub-edge', 'drop-hub-compact', 'drop-hub-hover', 'drop-hub-delay'):
+            self._settings.connect('changed::' + key, self._on_settings_changed)
         self._settings.connect('changed::drop-hub-auto-remove', self._on_settings_changed)
         self._settings.connect('changed::island-enable-lan-share', self._on_settings_changed)
 
@@ -418,6 +430,10 @@ class DropHubWindow(Gtk.ApplicationWindow):
             next_edge = self._resolve_edge(None)
             if next_edge != self._edge:
                 self._apply_edge_layout(next_edge)
+        elif key == 'drop-hub-compact':
+            self._sync_handle_visibility_mode()
+        elif key in ('drop-hub-hover', 'drop-hub-delay'):
+            self._on_handle_leave()
         elif key == 'drop-hub-auto-remove':
             self._auto_remove = self._settings.get_boolean('drop-hub-auto-remove')
         elif key == 'island-enable-lan-share':
@@ -450,6 +466,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self.set_size_request(self._win_w, self._win_h)
         self._overlay.set_size_request(self._win_w, self._win_h)
         self._sync_drawer_margins()
+        self._sync_transition()
 
         for cls in ('edge-right', 'edge-left', 'edge-top'):
             self._handle.remove_css_class(cls)
@@ -489,7 +506,6 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._drawer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self._drawer.add_css_class('hub-drawer')
         self._drawer.add_css_class(f'edge-{self._edge}')
-        self._drawer.set_visible(False)
         self._drawer.set_hexpand(True)
         self._drawer.set_vexpand(True)
         self._sync_drawer_margins()
@@ -499,6 +515,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._status_lbl.set_ellipsize(Pango.EllipsizeMode.END)
         self._status_lbl.set_visible(False)
         self._drawer.append(self._status_lbl)
+        self._rows = []
         self._search = Gtk.SearchEntry(placeholder_text='搜索文件、文字或来源')
         self._search.connect('changed', lambda *_: self._filter_rows())
         self._search.set_hexpand(True)
@@ -557,7 +574,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._select_all_btn.connect('clicked', self._on_toggle_select_all)
 
         self._pin_btn = Gtk.Button(icon_name='view-pin-symbolic')
-        self._pin_btn.set_tooltip_text('固定展开（不自动收起）')
+        self._pin_btn.set_tooltip_text('连续收集 · 保持展开直到手动收起')
         self._pin_btn.add_css_class('hub-icon-btn')
         self._pin_btn.connect('clicked', self._on_toggle_pin)
 
@@ -590,9 +607,14 @@ class DropHubWindow(Gtk.ApplicationWindow):
         drawer_motion = Gtk.EventControllerMotion()
         drawer_motion.connect('enter', self._on_drawer_enter)
         drawer_motion.connect('leave', self._on_drawer_leave)
-        self._drawer.add_controller(drawer_motion)
-
-        overlay.set_child(self._drawer)
+        self._reveal = Gtk.Revealer(hexpand=True, vexpand=True)
+        self._reveal.set_child(self._drawer)
+        self._reveal.add_controller(drawer_motion)
+        overlay.set_child(self._reveal)
+        self._sync_transition()
+        keys = Gtk.EventControllerKey()
+        keys.connect('key-pressed', self._on_key)
+        self.add_controller(keys)
 
         # 2) Persistent Huawei SuperHub-style Edge Tab (ALWAYS visible so Wayland DnD never loses its target)
         _, _, (_, _, hw, hh) = compute_window_geometry(self._edge)
@@ -621,7 +643,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._handle_inner = inner
 
         self._handle_ico = Gtk.Image.new_from_icon_name('folder-download-symbolic')
-        self._handle_ico.set_pixel_size(14)
+        self._handle_ico.set_pixel_size(18)
 
         self._handle_title = Gtk.Label(label='中转站')
         self._handle_title.add_css_class('hub-handle-title')
@@ -649,7 +671,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         inner.append(self._handle_count)
         self._handle.append(inner)
 
-        self._handle.set_tooltip_text('悬停展开 · 按住可拖动吸附到屏幕上/左/右边缘')
+        self._handle.set_tooltip_text('点击展开 · 拖动调整吸附位置')
         self._handle.set_cursor_from_name('grab')
 
         handle_drag = Gtk.GestureDrag()
@@ -668,12 +690,31 @@ class DropHubWindow(Gtk.ApplicationWindow):
         overlay.add_overlay(self._handle)
         self._rebuild_list()
 
+    def _sync_transition(self):
+        direction = {'left': Gtk.RevealerTransitionType.SLIDE_RIGHT,
+                     'right': Gtk.RevealerTransitionType.SLIDE_LEFT,
+                     'top': Gtk.RevealerTransitionType.SLIDE_DOWN}
+        self._reveal.set_transition_type(direction[self._edge])
+
+    def _on_key(self, _controller, key, _code, state):
+        if not self._expanded:
+            return False
+        if key == Gdk.KEY_Escape:
+            if self._search.get_text() or self._kind.get_selected():
+                self._reset_filter()
+            else:
+                self.set_expanded(False)
+            return True
+        if key in (Gdk.KEY_f, Gdk.KEY_F) and state & Gdk.ModifierType.CONTROL_MASK:
+            self._search.grab_focus()
+            return True
+        return False
+
     def _is_idle_ghost(self) -> bool:
         return (
             not self._expanded
             and not self._drag_over
-            and not self._pinned
-            and len(self.store.items) == 0
+            and (not self.store.items or (self._settings and self._settings.get_boolean("drop-hub-compact")))
         )
 
     def _sync_handle_visibility_mode(self) -> None:
@@ -703,6 +744,22 @@ class DropHubWindow(Gtk.ApplicationWindow):
                 self._handle_grip.set_size_request(4, 42)
             self._handle.set_size_request(hw, hh)
         self._handle.set_visible(not self._expanded)
+        self._sync_handle_preview()
+        self._queue_input_region()
+
+    def _sync_handle_preview(self):
+        if not self.store.items or self._is_idle_ghost() or self._expanded:
+            self._handle_ico.set_from_icon_name('folder-download-symbolic')
+            return
+        latest = max(self.store.items, key=lambda item: item.added_at)
+        if latest.kind == 'image':
+            thumb = next((v for k, v in reversed(self._thumb_cache.items()) if k[0] == latest.path), None)
+            if thumb is not None:
+                self._handle_ico.set_from_paintable(Gdk.Texture.new_for_pixbuf(thumb))
+                return
+        icons = {'image':'image-x-generic-symbolic', 'folder':'folder-symbolic',
+                 'text':'insert-text-symbolic', 'file':'text-x-generic-symbolic'}
+        self._handle_ico.set_from_icon_name(icons.get(latest.kind, 'folder-download-symbolic'))
 
     def _on_dnd_hover(self, active: bool) -> None:
         if active:
@@ -797,6 +854,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         if self._hover_expand_id:
             GLib.source_remove(self._hover_expand_id)
             self._hover_expand_id = 0
+        self._handle.set_cursor_from_name('grabbing')
         self._handle_pressing = True
         self._handle_dragging = False
         self._handle_press_xy = (float(start_x), float(start_y))
@@ -833,12 +891,14 @@ class DropHubWindow(Gtk.ApplicationWindow):
 
     def _on_handle_drag_end(self, _gesture: Gtk.GestureDrag, offset_x: float, offset_y: float) -> None:
         was_click = not self._handle_dragging and abs(offset_x) < 6 and abs(offset_y) < 6
+        self._handle.set_cursor_from_name('grab')
         self._handle_pressing = False
         self._handle_dragging = False
         if was_click:
             self.set_expanded(not self._expanded)
 
     def _on_handle_drag_cancel(self, *_args) -> None:
+        self._handle.set_cursor_from_name('grab')
         self._handle_pressing = False
         self._handle_dragging = False
 
@@ -848,7 +908,10 @@ class DropHubWindow(Gtk.ApplicationWindow):
         if self._hover_expand_id:
             GLib.source_remove(self._hover_expand_id)
         if not self._expanded:
-            delay = HOVER_EXPAND_IDLE_MS if self._is_idle_ghost() else HOVER_EXPAND_ACTIVE_MS
+            self._hover_expand_id = 0
+            if self._settings and not self._settings.get_boolean('drop-hub-hover'):
+                return
+            delay = self._settings.get_int('drop-hub-delay') if self._settings else HOVER_DELAY_MS
             self._hover_expand_id = GLib.timeout_add(delay, self._finish_hover_expand)
         else:
             self._cancel_collapse_timer()
@@ -893,9 +956,13 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._pinned = not self._pinned
         if self._pinned:
             self._pin_btn.add_css_class('pinned')
+            self._pin_btn.set_tooltip_text('退出连续收集')
+            self._set_status('连续收集已开启 · 可从不同窗口依次拖入')
             self._cancel_collapse_timer()
         else:
             self._pin_btn.remove_css_class('pinned')
+            self._pin_btn.set_tooltip_text('连续收集 · 保持展开直到手动收起')
+            self._set_status('')
         self._sync_handle_visibility_mode()
 
     def _reset_filter(self):
@@ -940,17 +1007,23 @@ class DropHubWindow(Gtk.ApplicationWindow):
             GLib.source_remove(self._hover_expand_id)
             self._hover_expand_id = 0
         self._cancel_collapse_timer()
+        if not expanded and self._pinned:
+            self._on_toggle_pin()
         self._expanded = expanded
+        # Keep the drop target stationary during native Wayland drag negotiation.
+        animate = self.get_settings().get_property('gtk-enable-animations') and not self._drag_over
+        self._reveal.set_transition_duration((175 if expanded else 135) if animate else 0)
+        self._reveal.set_reveal_child(expanded)
         if expanded:
             ttl = self._settings.get_string('drop-hub-expiry') if self._settings else ''
             if self.store.expire_copies({'hour':1,'day':24,'week':168}.get(ttl,0)):
                 self._rebuild_list()
             self._handle.set_visible(False)
             self._handle.remove_css_class('expanded')
-            self._drawer.set_visible(True)
+            self._handle.set_cursor_from_name('grab')
         else:
             self._pointer_in_drawer = False
-            self._drawer.set_visible(False)
+            self._drawer.remove_css_class('sending')
             self._handle.remove_css_class('expanded')
             self._handle.set_visible(True)
         self._sync_handle_visibility_mode()
@@ -998,7 +1071,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
 
         rects: list[cairo.RectangleInt] = []
         if self._expanded:
-            dr = widget_rect(self._drawer)
+            dr = widget_rect(self._reveal)
             if dr is not None:
                 rects.append(cairo.RectangleInt(*dr))
             else:
@@ -1062,6 +1135,8 @@ class DropHubWindow(Gtk.ApplicationWindow):
                 match = item.id in self._duplicates
             row.set_visible(match and query in (item.title+' '+item.source_dir+' '+item.text).casefold())
 
+        if self._rows:
+            self._no_match.set_visible(not self._visible_ids())
         self._sync_selection()
 
     def _rebuild_list(self) -> None:
@@ -1111,6 +1186,9 @@ class DropHubWindow(Gtk.ApplicationWindow):
             row = self._make_item_row(item)
             self._rows.append((item,row))
             self._list_box.append(row)
+        self._no_match = Gtk.Label(label='没有匹配项 · 按 Esc 重置筛选', vexpand=True)
+        self._no_match.add_css_class('hub-empty-sub')
+        self._list_box.append(self._no_match)
         self._filter_rows()
 
     def _make_item_row(self, item: HubItem) -> Gtk.Widget:
@@ -1211,6 +1289,8 @@ class DropHubWindow(Gtk.ApplicationWindow):
                     self._thumb_cache.pop(next(iter(self._thumb_cache)))
                 self._thumb_cache[key] = pixbuf
                 img.set_from_paintable(Gdk.Texture.new_for_pixbuf(pixbuf))
+                if self.store.items and max(self.store.items, key=lambda i:i.added_at).path == path:
+                    self._sync_handle_preview()
             self._next_thumb()
             return GLib.SOURCE_REMOVE
 
@@ -1370,8 +1450,8 @@ class DropHubWindow(Gtk.ApplicationWindow):
             self._rebuild_list()
             return
         items = [it for it in self._drag_items(None) if it.path and os.path.isfile(it.path)]
-        if not items:
-            self._set_status('请先添加或勾选需要快传的文件')
+        if len(items) != 1:
+            self._set_status('快传一次发送一个文件，请只选一项')
             return
         ctl = ROOT_DIR / 'bin' / 'liquid-ctl'
         cmd = [str(ctl) if os.access(ctl, os.X_OK) else 'liquid-ctl', 'share', items[0].path, '--timeout', '120']

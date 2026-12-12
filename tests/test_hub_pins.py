@@ -44,3 +44,19 @@ with TemporaryDirectory() as directory:
     assert hub.expire_copies(1, note.added_at + 3600) == 1
     assert len(hub.items) == 4 and (base/'a').read_text() == 'one'
 print('HUB_EXPIRY_DUPLICATES_OK')
+
+with TemporaryDirectory() as directory:
+    base = Path(directory)
+    hub = HubStore(base/'hub')
+    files = [base/name for name in ('first.txt','second.txt','third.txt')]
+    for src in files:
+        src.write_text(src.name)
+        assert hub.add_paths([src]) == 1
+    assert hub.add_paths(files) == 0
+    assert [i.title for i in hub.get_drag_items()] == [p.name for p in reversed(files)]
+    hub.toggle_pin(hub.items[-1].id)
+    hub.clear_unpinned()
+    assert len(hub.items) == 1
+    hub.cleanup()
+    assert all(p.read_text() == p.name for p in files)
+print('HUB_COLLECT_REFERENCES_OK')

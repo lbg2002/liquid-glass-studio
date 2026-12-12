@@ -4,11 +4,9 @@ import Meta from 'gi://Meta';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-const EDGE_SIZES = {
-    right: {width: 440, height: 376},
-    left: {width: 440, height: 376},
-    top: {width: 560, height: 276},
-};
+import St from 'gi://St';
+import {EDGE_SIZES, dockPoint, snapTarget} from './dropHubGeometry.js';
+
 const MAX_RESTARTS = 4;
 
 export class DropHubCoordinator {
@@ -77,8 +75,7 @@ export class DropHubCoordinator {
 
         if (!this._enabled)
             this._restartCount = 0;
-        if (wantEdge !== this._edge)
-            this._edgeOffset = null;
+        this._edgeOffset = config?.dropHubOffsets?.[wantEdge] ?? null;
         this._enabled = true;
         this._edge = wantEdge;
 
@@ -100,6 +97,8 @@ export class DropHubCoordinator {
             this._grabBeginSig = global.display.connect('grab-op-begin', (_d, win, _op) => {
                 if (win && win === this._window) {
                     this._draggingWindow = true;
+                    this._previewEdge = this._edge;
+                    this._previewSnap();
                     this._clearSnapTimers();
                 }
             });
@@ -108,7 +107,11 @@ export class DropHubCoordinator {
             this._grabEndSig = global.display.connect('grab-op-end', (_d, win, _op) => {
                 if (this._draggingWindow && (!win || win === this._window)) {
                     this._draggingWindow = false;
-                    this._snapAfterDrag(win || this._window);
+                    try {
+                        this._snapAfterDrag(win || this._window);
+                    } finally {
+                        this._hidePreview();
+                    }
                 }
             });
         }
@@ -235,6 +238,8 @@ export class DropHubCoordinator {
         }
 
         this._winSigs.push(win.connect('position-changed', () => {
+            if (this._draggingWindow)
+                this._previewSnap();
             if (!this._repositioning && !this._draggingWindow)
                 this._snapWindow();
         }));
@@ -297,48 +302,46 @@ export class DropHubCoordinator {
         return panelVisible ? Math.round(Main.panel.height || 32) : 0;
     }
 
+    _target() {
+        const [px, py] = global.get_pointer();
+        const mon = this._resolveMonitor(px, py);
+        return mon ? snapTarget(mon, this._panelHeightForMonitor(mon), px, py, this._previewEdge) : null;
+    }
+
+    _previewSnap() {
+        const target = this._target();
+        if (!target)
+            return;
+        this._previewEdge = target.edge;
+        if (!this._preview) {
+            this._preview = new St.Widget({reactive: false, can_focus: false,
+                style: 'background-color: rgba(114, 225, 255, 0.94); border-radius: 4px; box-shadow: 0 0 12px rgba(58, 160, 255, 0.64);'});
+            Main.layoutManager.addTopChrome(this._preview, {affectsInputRegion: false, affectsStruts: false});
+        }
+        if (this._preview.width !== target.width)
+            this._preview.set_size(target.width, target.height);
+        if (this._preview.x !== target.x || this._preview.y !== target.y)
+            this._preview.set_position(target.x, target.y);
+    }
+
+    _hidePreview() {
+        this._previewEdge = null;
+        if (this._preview) {
+            Main.layoutManager.removeChrome(this._preview);
+            this._preview.destroy();
+            this._preview = null;
+        }
+    }
+
     _snapAfterDrag(win) {
         if (!win || this._destroyed)
             return;
-        const [px, py] = global.get_pointer();
-        const mon = this._resolveMonitor(px, py);
-        if (!mon)
+        const target = this._target();
+        if (!target)
             return;
-
-        const panelH = this._panelHeightForMonitor(mon);
-        const topY = mon.y + panelH;
-        const distTop = Math.max(0, py - topY);
-        const distLeft = Math.max(0, px - mon.x);
-        const distRight = Math.max(0, (mon.x + mon.width) - px);
-
-        let nextEdge = 'right';
-        if (distTop <= distLeft && distTop <= distRight)
-            nextEdge = 'top';
-        else if (distLeft <= distRight)
-            nextEdge = 'left';
-
-        const size = EDGE_SIZES[nextEdge] || EDGE_SIZES.right;
-        if (nextEdge === 'top') {
-            const centerX = mon.x + mon.width / 2;
-            if (Math.abs(px - centerX) <= 90) {
-                this._edgeOffset = 0.5;
-            } else {
-                const span = Math.max(1, mon.width - size.width);
-                this._edgeOffset = Math.max(0, Math.min(1, (px - mon.x - size.width / 2) / span));
-            }
-        } else {
-            const availH = Math.max(1, (mon.height - panelH) - size.height);
-            this._edgeOffset = Math.max(0, Math.min(1, (py - topY - size.height / 2) / availH));
-        }
-
-        if (nextEdge !== this._edge) {
-            this._edge = nextEdge;
-            try {
-                this._onEdgeChanged?.(nextEdge);
-            } catch (_e) {
-                // ignore
-            }
-        }
+        this._edge = target.edge;
+        this._edgeOffset = target.offset;
+        this._onEdgeChanged?.(target.edge, Math.round(target.offset * 100));
         this._snapWindow();
         this._scheduleFollowupSnaps([80, 240]);
     }
@@ -355,17 +358,7 @@ export class DropHubCoordinator {
         const width = (rect?.width > 0) ? rect.width : fallback.width;
         const height = (rect?.height > 0) ? rect.height : fallback.height;
         const panelH = this._panelHeightForMonitor(mon);
-        const topY = mon.y + panelH;
-
-        let x = mon.x + mon.width - width;
-        let y = topY + Math.round(Math.max(0, (mon.height - panelH) - height) * (this._edgeOffset ?? 0.42));
-        if (this._edge === 'left') {
-            x = mon.x;
-        } else if (this._edge === 'top') {
-            const frac = this._edgeOffset ?? 0.5;
-            x = mon.x + Math.round(Math.max(0, mon.width - width) * frac);
-            y = topY;
-        }
+        const {x, y} = dockPoint(mon, panelH, this._edge, this._edgeOffset, {width, height});
 
         if (rect && rect.x === x && rect.y === y)
             return;
@@ -380,6 +373,7 @@ export class DropHubCoordinator {
     }
 
     _detachWindow() {
+        this._hidePreview();
         this._draggingWindow = false;
         this._clearSnapTimers();
         if (this._window) {

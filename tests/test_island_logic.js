@@ -366,3 +366,30 @@ import {overlayMotion} from '../extension/island/islandLogic.js';
        !overlayMotion({},true,200).spring)
         throw Error('overlay motion bounds');
 }
+
+import {dockPoint, snapTarget, EDGE_SIZES} from '../extension/core/dropHubGeometry.js';
+{
+    const landscape={x:0,y:0,width:2560,height:1440};
+    const portrait={x:-1080,y:-320,width:1080,height:1920};
+    function verify(ok, message) {
+        if (!ok) throw Error(message);
+    }
+    const t=snapTarget(landscape,32,1264,33,'right');
+    verify(t.edge==='top' && t.offset===0.5 && t.y===32,'top panel center magnet');
+    verify(snapTarget(landscape,32,50,73,'left').edge==='left','corner hysteresis');
+    verify(snapTarget(landscape,32,50,40,'left').edge==='top','corner release');
+    verify(snapTarget(portrait,0,-1,1560,'top').edge==='right','secondary right edge');
+    for (const [m,h] of [[landscape,32],[portrait,0]]) {
+        for(let u=0;u<=20;u++) for(let v=0;v<=20;v++) {
+            const target=snapTarget(m,h,m.x+u*m.width/20,m.y+v*m.height/20);
+            const {edge,offset}=target;
+            const {x,y}=dockPoint(m,h,edge,offset);
+            const size=EDGE_SIZES[edge];
+            verify(offset>=0 && offset<=1 && x>=m.x && y>=m.y+h &&
+                x+size.width<=m.x+m.width && y+size.height<=m.y+m.height,'drawer outside display');
+            verify(edge==='top' ? target.x+target.width/2===x+size.width/2 :
+                target.y+target.height/2===y+size.height/2,'preview mismatch');
+        }
+    }
+    print('DOCK_GEOMETRY_OK');
+}

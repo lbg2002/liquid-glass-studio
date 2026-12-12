@@ -395,6 +395,12 @@
     <key type="b" name="island-enable-downloads"><default>true</default></key>
     <key type="b" name="island-enable-drop-shelf"><default>true</default></key>
     <key type="s" name="drop-hub-expiry"><default>'off'</default></key>
+    <key type="b" name="drop-hub-hover"><default>true</default></key>
+    <key type="b" name="drop-hub-compact"><default>false</default></key>
+    <key type="i" name="drop-hub-delay"><range min="100" max="800"/><default>250</default></key>
+    <key type="i" name="drop-hub-offset-left"><range min="0" max="100"/><default>42</default></key>
+    <key type="i" name="drop-hub-offset-right"><range min="0" max="100"/><default>42</default></key>
+    <key type="i" name="drop-hub-offset-top"><range min="0" max="100"/><default>50</default></key>
     <key type="s" name="drop-hub-edge">
       <choices>
         <choice value="right"/>

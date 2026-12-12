@@ -848,13 +848,23 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             g_hub,
             'drop-hub-edge',
             '中转站吸附边缘位置',
-            '改换边缘位置后立即生效，平时收起不遮挡桌面或窗口点击',
+            '拖动手柄可预览吸附位置，三条边分别记住落点',
             [
                 ('right', '屏幕右侧边缘（推荐 · 贴近鼠标主操区）'),
                 ('left', '屏幕左侧边缘'),
-                ('top', '顶部居中边缘（顶栏下方）'),
+                ('top', '顶部边缘（顶栏下方）'),
             ],
         )
+        self._add_switch_row(g_hub, 'drop-hub-compact', '极简边缘手柄', '有文件时也只显示一条蓝色细线，隐藏缩略图和数量')
+        hover = self._add_switch_row(g_hub, 'drop-hub-hover', '悬停展开', '关闭后仍可点击手柄或拖入文件展开')
+        delay = self._add_slider_row(g_hub, 'drop-hub-delay', '悬停延迟', '调高可减少鼠标经过时误触',
+            100, 800, 50, is_int=True, unit=' ms', mark_custom=False)
+        hover.bind_property('active', delay, 'sensitive', GObject.BindingFlags.SYNC_CREATE)
+        positions = Adw.ExpanderRow(title='精调吸附位置', subtitle='侧边从上到下，顶部从左到右')
+        g_hub.add(positions)
+        for edge, title in [('left','左侧'),('right','右侧'),('top','顶部')]:
+            self._add_slider_row(positions, 'drop-hub-offset-' + edge, title, '', 0, 100, 1,
+                is_int=True, unit='%', mark_custom=False)
         self._add_switch_row(
             g_hub,
             'drop-hub-auto-remove',
