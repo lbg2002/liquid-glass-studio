@@ -326,6 +326,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self.store = HubStore(runtime_dir / 'liquid-drop-hub')
 
         self._win_w, self._win_h, self._handle_rect = compute_window_geometry(self._edge)
+        self._region_idle = 0
         self._closed = False
         self._expanded = False
         self._pinned = False
@@ -362,8 +363,8 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._build_ui()
         self._bind_settings()
         self.connect('realize', self._on_realized)
-        self.connect('map', lambda *_a: GLib.idle_add(self._update_input_region))
-        self.connect('notify::default-width', lambda *_a: GLib.idle_add(self._update_input_region))
+        self.connect('map', lambda *_a: self._queue_input_region())
+        self.connect('notify::default-width', lambda *_a: self._queue_input_region())
         self.connect('close-request', lambda *_a: (self.cleanup(), False)[1])
 
     def _on_realized(self, *_args) -> None:
@@ -374,7 +375,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
             except Exception:
                 self._surface_layout_sig = 0
         self._update_input_region()
-        GLib.idle_add(self._update_input_region)
+        self._queue_input_region()
 
     def _resolve_edge(self, override: Optional[str]) -> str:
         if override in ('right', 'left', 'top'):
@@ -457,7 +458,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         )
         self._sync_handle_visibility_mode()
         self._update_input_region()
-        GLib.idle_add(self._update_input_region)
+        self._queue_input_region()
 
     def _build_ui(self) -> None:
         overlay = Gtk.Overlay()
@@ -693,7 +694,8 @@ class DropHubWindow(Gtk.ApplicationWindow):
         if added > 0:
             self._rebuild_list()
             self.set_expanded(True)
-            self._set_status(f'已存入 {added} 项 · 直接按住列表条目拖向其他应用', 3600)
+            overflow = self.store.last_overflow
+            self._set_status(f'已存入 {added} 项' + (f' · 容量限制，{overflow} 项未保留' if overflow else ''), 3600)
             if not self._pointer_in_drawer:
                 self._schedule_collapse(DROP_SUCCESS_COLLAPSE_MS)
             return added
@@ -876,7 +878,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._sync_handle_visibility_mode()
         self._update_input_region()
         self.queue_draw()
-        GLib.idle_add(self._update_input_region)
+        self._queue_input_region()
 
     def _idle_ghost_rect(self) -> tuple[int, int, int, int]:
         if self._edge == 'top':
@@ -885,6 +887,14 @@ class DropHubWindow(Gtk.ApplicationWindow):
         if self._edge == 'left':
             return (0, y, IDLE_STRIP_THICK, IDLE_STRIP_LEN_SIDE)
         return (max(0, self._win_w - IDLE_STRIP_THICK), y, IDLE_STRIP_THICK, IDLE_STRIP_LEN_SIDE)
+
+    def _queue_input_region(self):
+        if self._closed or self._region_idle:
+            return
+        def run():
+            self._region_idle = 0
+            return self._update_input_region()
+        self._region_idle = GLib.idle_add(run)
 
     def _update_input_region(self) -> bool:
         if self._closed:
@@ -974,7 +984,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._share_btn.set_label('停止快传' if self._lan_proc else '快传')
         self._sync_handle_visibility_mode()
         if not self._expanded:
-            GLib.idle_add(self._update_input_region)
+            self._queue_input_region()
 
         if count == 0:
             empty = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -1130,22 +1140,29 @@ class DropHubWindow(Gtk.ApplicationWindow):
             self._set_status('中转站暂无可打包内容')
             return
         downloads = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) or str(Path.home())
+        if getattr(self, '_zip_busy', False):
+            return
+        self._zip_busy = True
         self._set_status('正在后台安全打包 ZIP…', 0)
 
         def worker():
             out_path = None
+            skipped = []
             try:
-                out_path = safe_zip_items(items, downloads)
+                out_path = safe_zip_items(items, downloads, skipped)
             except Exception:
                 out_path = None
-            GLib.idle_add(self._on_zip_done, out_path)
+            GLib.idle_add(self._on_zip_done, out_path, len(skipped))
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _on_zip_done(self, out_path: Optional[str]) -> bool:
+    def _on_zip_done(self, out_path: Optional[str], skipped=0) -> bool:
+        self._zip_busy = False
         if self._closed:
             return GLib.SOURCE_REMOVE
-        if out_path:
+        if out_path and skipped:
+            self._set_status(f'部分完成 · 跳过 {skipped} 项 · {os.path.basename(out_path)}', 8000)
+        elif out_path:
             self._set_status(f'已打包：{os.path.basename(out_path)}（Downloads）', 4500)
         else:
             self._set_status('未找到可打包的常规文件', 3000)
@@ -1205,6 +1222,9 @@ class DropHubWindow(Gtk.ApplicationWindow):
 
     def cleanup(self) -> None:
         self._closed = True
+        if self._region_idle:
+            GLib.source_remove(self._region_idle)
+            self._region_idle = 0
         self._dnd.shutdown()
         self._cancel_collapse_timer()
         if self._hover_expand_id:

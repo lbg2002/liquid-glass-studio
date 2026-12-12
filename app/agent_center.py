@@ -118,7 +118,7 @@ class AgentCenter(Gtk.Box):
         def run():
             try:
                 result=self.integrations.probe(host)
-                message='本地 MCP 握手通过 · '+str(result.get('transport',''))+' · '+str(result.get('toolCount',0))+' 个工具'
+                message='握手通过，尚未验证宿主显示 · '+str(result.get('transport',''))+' · '+str(result.get('toolCount',0))+' 个工具'
             except (OSError,ValueError,PolicyError) as error:message='测试失败：'+str(error)
             GLib.idle_add(done,message)
         threading.Thread(target=run,daemon=True).start()
@@ -179,7 +179,7 @@ class AgentCenter(Gtk.Box):
                 switch=Gtk.Button(label='切换标准' if item['currentMode']=='lite' else '使用 Lite',valign=Gtk.Align.CENTER)
                 switch.connect('clicked',lambda *_,h=item['host'],m='standard' if item['currentMode']=='lite' else 'lite':self._integration_preview(h,mode=m));row.add_suffix(switch)
                 if item['managed']:
-                    probe=Gtk.Button(label='测试',valign=Gtk.Align.CENTER)
+                    probe=Gtk.Button(label='测试连接',valign=Gtk.Align.CENTER)
                     probe.set_sensitive(item['runtimeReady'])
                     probe.connect('clicked',lambda b,h=item['host']:self._test_integration(h,b));row.add_suffix(probe)
                     remove=Gtk.Button(label='卸载',valign=Gtk.Align.CENTER)

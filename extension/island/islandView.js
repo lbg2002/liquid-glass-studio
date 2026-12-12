@@ -1233,6 +1233,7 @@ export class IslandView {
                 reactive: true,
                 can_focus: true,
             });
+            snoozeBtn.accessible_name = act.groupedIds?.length > 1 ? '仅稍后提醒最新一条' : '15 分钟后提醒';
             snoozeBtn.connect('clicked', () => {
                 const target = rec.activity;
                 if (!target)
@@ -1247,7 +1248,9 @@ export class IslandView {
         for (const item of actions) {
             const btn = new St.Button({
                 label: item.label,
-                style_class: 'ls-island-mini-action',
+                style_class: act.agentInteraction === 'choice'
+                    ? 'ls-island-mini-action ls-island-choice' : 'ls-island-mini-action',
+                x_expand: act.agentInteraction === 'choice',
                 reactive: true,
                 can_focus: true,
             });
@@ -1274,6 +1277,7 @@ export class IslandView {
                 reactive: true,
                 can_focus: true,
             });
+            closeBtn.accessible_name = act.groupedIds?.length > 1 ? '关闭整组' : '关闭';
             closeBtn.connect('clicked', () => {
                 const target = rec.activity;
                 if (!target)

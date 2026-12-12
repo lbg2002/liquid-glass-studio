@@ -55,12 +55,13 @@ export class WorkflowProvider {
     }
 
     configure(options = {}) {
+        const existingWeather = this._features.get('weather');
         const nextCity = sanitizeWeatherCity(options.weatherCity);
         const nextSource = ['auto', 'nmc', 'open-meteo', 'wttr'].includes(options.weatherSource) ? options.weatherSource : 'auto';
         const nextInterval = Math.max(5, Math.min(120, Number(options.weatherIntervalMin) || 15)) * 60 * 1000;
         const nextAlerts = options.weatherAlerts !== false;
-        const cityChanged = nextCity !== this._weatherCity || nextSource !== this._weatherSource ||
-            nextInterval !== this._weatherIntervalMs || nextAlerts !== this._weatherAlerts;
+        const cityChanged = nextCity !== this._weatherCity || nextSource !== this._weatherSource;
+        const intervalChanged = nextInterval !== this._weatherIntervalMs;
         this._weatherCity = nextCity;
         this._weatherSource = nextSource;
         this._weatherIntervalMs = nextInterval;
@@ -88,8 +89,11 @@ export class WorkflowProvider {
                 }
             }
         }
-        if (options.weather && cityChanged && this._features.has('weather'))
-            this._features.get('weather')?.refetch?.();
+        if (options.weather && existingWeather) {
+            if (cityChanged) existingWeather.refetch?.(true);
+            else if (intervalChanged) existingWeather.reschedule?.();
+            if (!nextAlerts) this._removeCard(existingWeather, 'weather:alert');
+        }
     }
 
     _stop(name) {
@@ -545,6 +549,10 @@ export class WorkflowProvider {
             // The JSON passedchart is observation history and is never a forecast.
             const page=summary.stationPage||nmcForecastPage(cachedStation.url);
             summary.hourlyDiagnostic=page?'NMC_PAGE_NO_FUTURE_SLOTS':'NMC_PAGE_MISSING';
+            if (scope.active && token === generation) {
+                scope.summary = {...summary};
+                this._changed();
+            }
             if(page){
                 try{
                     summary.hourly=parseNmcHourlyPage(await request(page,token,true),Date.now(),summary.stationCity);
@@ -633,7 +641,11 @@ export class WorkflowProvider {
             }
         };
         let locationKey = this._weatherCity + ':' + this._weatherSource;
-        scope.refetch = () => {
+        scope.reschedule = () => {
+            if (!running && online) schedule(this._weatherIntervalMs);
+        };
+        scope.refetch = (force=false) => {
+            if (running && !force) return;
             const nextKey = this._weatherCity + ':' + this._weatherSource;
             if (locationKey !== nextKey) {
                 locationKey = nextKey;

@@ -74,11 +74,11 @@ export class IslandToolsPanel {
     }
 
     closeTool() {
-        if (this._activeTool === 'scratch' && this._scratchDraft !== null)
-            this._handlers.saveScratchpad?.(this._scratchDraft);
+        if (this._scratchDirty)
+            this._commitDraft();
         this._activeTool = null;
         this._renderedTool = null;
-        this._scratchDraft = null;
+        if (!this._scratchDirty) this._scratchDraft = null;
         this.stopTimers();
         this._panel.destroy_all_children();
         this._panel.visible = false;
@@ -317,10 +317,19 @@ export class IslandToolsPanel {
             evaluate();
     }
 
+    _commitDraft() {
+        this._scratchDirty = !this._handlers.saveScratchpad?.(this._scratchDraft);
+        return !this._scratchDirty;
+    }
+
     _renderScratch() {
         if (this._scratchDraft === null)
-            this._scratchDraft = this._handlers.readScratchpad?.() || '';
-        const hint = new St.Label({text: '自动保存至本地笔记', style_class: 'ls-island-tool-sub'});
+            this._scratchDraft = this._handlers.readScratchpad?.() ?? null;
+        if (this._scratchDraft === null) {
+            this._panel.add_child(this._makePill('读取失败，点击重试', false, () => this.refresh()));
+            return;
+        }
+        const hint = new St.Label({text: this._scratchDirty ? '未保存，请重试' : '自动保存至本地笔记', style_class: 'ls-island-tool-sub'});
         this._addHeader('轻量悬浮便签', hint);
         const entry = new St.Entry({
             style_class: 'ls-island-tool-entry',
@@ -331,23 +340,28 @@ export class IslandToolsPanel {
         });
         entry.clutter_text.connect('text-changed', () => {
             this._scratchDraft = entry.get_text();
+            this._scratchDirty = true;
         });
         const row = new St.BoxLayout({style_class: 'ls-island-tool-row'});
         row.add_child(this._makePill('保存', false, () => {
             this._scratchDraft = entry.get_text();
-            this._handlers.saveScratchpad?.(this._scratchDraft);
-            hint.set_text('已保存');
+            this._scratchDirty = true;
+            hint.set_text(this._commitDraft() ? '已保存' : '保存失败，请重试');
         }));
         row.add_child(this._makePill('清空', false, () => {
-            this._scratchDraft = '';
+            if (!this._handlers.saveScratchpad?.('')) {
+                hint.set_text('清空失败');
+                return;
+            }
             entry.set_text('');
-            this._handlers.saveScratchpad?.('');
+            this._scratchDraft = '';
+            this._scratchDirty = false;
             hint.set_text('已清空');
         }));
         entry.clutter_text.connect('activate', () => {
             this._scratchDraft = entry.get_text();
-            this._handlers.saveScratchpad?.(this._scratchDraft);
-            hint.set_text('已保存');
+            this._scratchDirty = true;
+            hint.set_text(this._commitDraft() ? '已保存' : '保存失败，请重试');
         });
         this._panel.add_child(entry);
         this._panel.add_child(row);

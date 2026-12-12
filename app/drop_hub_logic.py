@@ -358,12 +358,25 @@ class HubStore:
         if item.is_temp:
             self._unlink_path_if_temp(item.path)
 
-    def _trim_excess(self) -> None:
-        while len(self.items) > self.max_items:
-            evicted = self.items.pop()
-            self._unlink_if_temp(evicted)
+    def _commit_items(self, candidate, keep_temp=False):
+        previous = self.items
+        self.items = candidate[:self.max_items]
+        try:
+            self.save_state()
+        except Exception:
+            self.items = previous
+            raise
+        retained = {item.id for item in self.items}
+        for item in previous:
+            if item.is_temp and item.id not in retained:
+                if keep_temp:
+                    self._retired_temp_paths.append(item.path)
+                else:
+                    self._unlink_if_temp(item)
 
     def add_paths(self, paths: Iterable[str]) -> int:
+        candidate = list(self.items)
+        self.last_overflow = 0
         added = 0
         for raw in paths:
             if not raw:
@@ -371,7 +384,7 @@ class HubStore:
             real_p = _existing_real_path(str(raw))
             if not real_p:
                 continue
-            if any(it.path == real_p for it in self.items):
+            if any(it.path == real_p for it in candidate):
                 continue
             is_dir = os.path.isdir(real_p)
             size_bytes = 0
@@ -392,12 +405,12 @@ class HubStore:
                 is_temp=False,
                 source_dir=safe_display_text(os.path.basename(os.path.dirname(real_p))),
             )
-            self.items.insert(0, item)
+            candidate.insert(0, item)
             added += 1
-        self._trim_excess()
         if added:
-            self.save_state()
-        return added
+            self.last_overflow = max(0, len(candidate) - self.max_items)
+            self._commit_items(candidate)
+        return min(added, self.max_items)
 
     def add_temp_image_bytes(self, img_bytes: bytes, prefix: str = 'drop-img') -> Optional[HubItem]:
         ext = detect_image_ext(img_bytes)
@@ -409,7 +422,15 @@ class HubStore:
         out = tdir / filename
         fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
-            os.write(fd, img_bytes)
+            remaining = memoryview(img_bytes)
+            while remaining:
+                count = os.write(fd, remaining)
+                if count <= 0:
+                    raise OSError('Image write stalled')
+                remaining = remaining[count:]
+        except Exception:
+            out.unlink(missing_ok=True)
+            raise
         finally:
             os.close(fd)
         item = HubItem(
@@ -421,9 +442,11 @@ class HubStore:
             is_dir=False,
             is_temp=True,
         )
-        self.items.insert(0, item)
-        self._trim_excess()
-        self.save_state()
+        try:
+            self._commit_items([item, *self.items])
+        except Exception:
+            self._unlink_if_temp(item)
+            raise
         return item
 
     def add_text(self, raw_text: str) -> Optional[HubItem]:
@@ -441,9 +464,11 @@ class HubStore:
             text=text,
             size_bytes=len(text.encode('utf-8')),
         )
-        self.items.insert(0, item)
-        self._trim_excess()
-        self.save_state()
+        try:
+            self._commit_items([item, *self.items])
+        except Exception:
+            self._unlink_if_temp(item)
+            raise
         return item
 
     def set_selected(self, item_id: str, selected: bool) -> bool:
@@ -489,32 +514,19 @@ class HubStore:
         id_set = set(ids)
         if not id_set:
             return 0
-        kept: list[HubItem] = []
-        removed = 0
-        for it in self.items:
-            if it.id in id_set:
-                if it.is_temp and keep_temp_until_cleanup:
-                    self._retired_temp_paths.append(it.path)
-                else:
-                    self._unlink_if_temp(it)
-                removed += 1
-            else:
-                kept.append(it)
-        self.items = kept
+        kept = [item for item in self.items if item.id not in id_set]
+        removed = len(self.items) - len(kept)
         if removed:
-            self.save_state()
+            self._commit_items(kept, keep_temp_until_cleanup)
         return removed
 
     def clear(self) -> int:
         count = len(self.items)
-        for it in self.items:
-            self._unlink_if_temp(it)
+        if count or self._state_path.exists():
+            self._commit_items([])
         for rp in self._retired_temp_paths:
             self._unlink_path_if_temp(rp)
         self._retired_temp_paths = []
-        self.items = []
-        if count or self._state_path.exists():
-            self.save_state()
         return count
 
     def cleanup(self) -> None:
@@ -544,7 +556,7 @@ def _write_fd_to_zip(zf: zipfile.ZipFile, arcname: str, fd: int) -> bool:
     return True
 
 
-def _walk_dir_fd(zf: zipfile.ZipFile, dir_fd: int, rel_prefix: str, unique_arc, skip_dev_ino: tuple[int, int]) -> int:
+def _walk_dir_fd(zf: zipfile.ZipFile, dir_fd: int, rel_prefix: str, unique_arc, skip_dev_ino: tuple[int, int], skipped) -> int:
     written = 0
     with os.scandir(dir_fd) as it:
         entries = list(it)
@@ -558,11 +570,12 @@ def _walk_dir_fd(zf: zipfile.ZipFile, dir_fd: int, rel_prefix: str, unique_arc, 
             if (st.st_dev, st.st_ino) == skip_dev_ino:
                 continue
             if stat.S_ISDIR(st.st_mode):
-                written += _walk_dir_fd(zf, child_fd, arc, unique_arc, skip_dev_ino)
+                written += _walk_dir_fd(zf, child_fd, arc, unique_arc, skip_dev_ino, skipped)
             elif stat.S_ISREG(st.st_mode):
                 if _write_fd_to_zip(zf, unique_arc(arc), child_fd):
                     written += 1
         except OSError:
+            skipped.append(arc)
             continue
         finally:
             if child_fd is not None:
@@ -573,10 +586,11 @@ def _walk_dir_fd(zf: zipfile.ZipFile, dir_fd: int, rel_prefix: str, unique_arc, 
     return written
 
 
-def safe_zip_items(items: Sequence[HubItem], out_dir: str | Path) -> Optional[str]:
+def safe_zip_items(items: Sequence[HubItem], out_dir: str | Path, skipped=None) -> Optional[str]:
     """Archive verified regular non-symlink files (plus text snippets) safely into out_dir."""
     if not items:
         return None
+    skipped = [] if skipped is None else skipped
     target_dir = Path(out_dir).expanduser().resolve()
     target_dir.mkdir(parents=True, exist_ok=True)
     out_path = str(target_dir / f'liquid-hub-{int(time.time())}-{uuid.uuid4().hex[:4]}.zip')
@@ -622,11 +636,12 @@ def safe_zip_items(items: Sequence[HubItem], out_dir: str | Path) -> Optional[st
                         continue
                     if stat.S_ISDIR(st.st_mode):
                         root_name = os.path.basename(os.path.normpath(raw_path)) or 'folder'
-                        written += _walk_dir_fd(zf, fd, root_name, unique_arc, skip_dev_ino)
+                        written += _walk_dir_fd(zf, fd, root_name, unique_arc, skip_dev_ino, skipped)
                     elif stat.S_ISREG(st.st_mode):
                         if _write_fd_to_zip(zf, unique_arc(os.path.basename(raw_path)), fd):
                             written += 1
                 except OSError:
+                    skipped.append(item.title)
                     continue
                 finally:
                     if fd is not None:

@@ -326,6 +326,8 @@ export class NotificationProvider {
             if (!this._isBannerEligible(rec, rule))
                 return;
             const now = Date.now();
+            if (rec.bannerShown && now - rec.bannerAtMs < 1000)
+                return;
             const winMs = rule === 'pinned' ? PINNED_FRESH_MS : FRESH_MS;
             rec.freshUntilMs = now + winMs;
             this._rescheduleFreshTimer();
@@ -410,7 +412,7 @@ export class NotificationProvider {
 
     _emit() {
         if (this._running)
-            this._onChanged?.(this.getActivities());
+            this._onChanged?.();
     }
 
     getUnreadCount() {
@@ -456,6 +458,7 @@ export class NotificationProvider {
                 accentHex: isPinned ? '#FF453A' : '#FF9F0A',
                 sourceLabel: isPinned ? `置顶 · ${baseSource}` : baseSource,
                 isPinned,
+                isCritical: rec.notification?.urgency === MessageTray.Urgency.CRITICAL,
                 otpCode: this._features.otpCopy ? otpCode : '',
                 isOtp: Boolean(otpCode),
                 isRestored: Boolean(rec.dismissedAtMs),
@@ -548,7 +551,7 @@ export class NotificationProvider {
         const code = extractOtpCode(rec.title, rec.body);
         const sanitize = (value, limit) => String(value ?? '')
             .replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, limit);
-        const message = value => code ? String(value ?? '').replaceAll(code, '••••') : value;
+        const message = value => code ? String(value ?? '').replace(/[0-9]{4,8}/g, '••••') : value;
         this._history.unshift({
             id: rec.id,
             title: sanitize(message(rec.title), 256),

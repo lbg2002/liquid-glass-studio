@@ -90,7 +90,7 @@ def default_transport():
     except ImportError:return CliTransport()
 
 def bounded_text(value,limit,required=True):
-    if not isinstance(value,str) or len(value)>limit or '\0' in value or (required and not value.strip()):
+    if not isinstance(value,str) or len(value.encode('utf-16-le',errors='surrogatepass'))>2*limit or '\0' in value or (required and not value.strip()):
         raise IslandError('Invalid text or length')
     return value
 def seconds(value,max_value=120,min_value=1):
@@ -189,8 +189,12 @@ class AgentSession:
     @audited
     def notify(self,title,body='',ttl=15):
         with self._lock:
-            self._mutation('display');ttl=seconds(ttl)
+            self._check('display')
+            ttl=seconds(ttl)
+            title=bounded_text(title,160)
+            body=bounded_text(body,500,False)
             id=self._new()
+            self._mutation('display')
             r=self.transport.call(['notify','--app',self.profile,'--id',id,'--title='+bounded_text(title,160),
                 '--body='+bounded_text(body,500,False),'--ttl',str(ttl),'--json'])
             return self._track(r,'display',ttl,'notify')
@@ -226,13 +230,14 @@ class AgentSession:
     @audited
     def card(self,title,components,body='',color='#8EDBFF',ttl=120):
         with self._lock:
-            self._mutation('display');ttl=seconds(ttl);id=self._new()
+            self._check('display');ttl=seconds(ttl);id=self._new()
             if not isinstance(components,list) or not 1<=len(components)<=8:raise IslandError('Expected 1–8 components')
             interactive=any(isinstance(x,dict) and x.get('type')=='button' for x in components)
             if interactive:self._check('interact')
-            payload={'id':id,'title':bounded_text(title,160),'body':bounded_text(body,240,False),
+            payload={'id':id,'title':bounded_text(title,80 if interactive else 160),'body':bounded_text(body,240,False),
                 'sourceLabel':self.profile,'accentHex':bounded_text(color,7),'ttlMs':math.ceil(ttl*1000),'components':components}
             if len(json.dumps(payload,ensure_ascii=False))>12000:raise IslandError('Card too large')
+            self._mutation('display')
             r=self.transport.card(payload)
             return self._track(r,'interact' if interactive else 'display',ttl,'card')
     @audited

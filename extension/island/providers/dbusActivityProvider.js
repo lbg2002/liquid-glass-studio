@@ -267,7 +267,6 @@ export class DbusActivityProvider {
         if (!appId || typeof appId !== 'string' || !payload || typeof payload !== 'object')
             return false;
 
-        this._cancelTtl(appId);
         const ttlMs = Number(payload.ttlMs) || 0;
         const hasTtl = ttlMs > 0 && ttlMs <= 600000;
         const rawKind = typeof payload.kind === 'string' ? payload.kind.trim().toLowerCase() : '';
@@ -320,6 +319,19 @@ export class DbusActivityProvider {
         const unchanged = renewal && JSON.stringify(prev) === JSON.stringify(rec);
         this._activities.set(appId, rec);
 
+        try {
+            if (!unchanged) this._emit();
+            if (rec.kind === 'alert' && (rec.title || rec.body) &&
+                !(appId.startsWith('agent:') && payload.silent === true))
+                this._emitAlertSignal(rec.sourceLabel || rec.appId, rec.title, rec.body);
+            if (shouldToastDbusActivity(prev, rec, payload))
+                this._onToastActivity?.({id: `dbus:${appId}`, ...rec});
+        } catch (error) {
+            if (prev) this._activities.set(appId, prev);
+            else this._activities.delete(appId);
+            throw error;
+        }
+        this._cancelTtl(appId);
         if (hasTtl) {
             const tid = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ttlMs, () => {
                 this._ttlTimers.delete(appId);
@@ -329,12 +341,6 @@ export class DbusActivityProvider {
             this._ttlTimers.set(appId, tid);
         }
 
-        if (!unchanged) this._emit();
-        if (rec.kind === 'alert' && (rec.title || rec.body) &&
-            !(appId.startsWith('agent:') && payload.silent === true))
-            this._emitAlertSignal(rec.sourceLabel || rec.appId, rec.title, rec.body);
-        if (shouldToastDbusActivity(prev, rec, payload))
-            this._onToastActivity?.({id: `dbus:${appId}`, ...rec});
         return true;
     }
 

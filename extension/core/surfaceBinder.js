@@ -26,6 +26,7 @@ export class SurfaceBinder {
         this._windowWatches = new Map(); // MetaWindow -> [ids]
         this._overviewVisible = false;
         this._watchedContainers = new Map(); // container -> [ids]
+        this._retryContainer = null;
         this._dockContainer = null;
         this._dockActor = null;
         this._dockBg = null;
@@ -382,6 +383,12 @@ export class SurfaceBinder {
                 ? new Graphene.Point({ x: pivot.x, y: pivot.y })
                 : new Graphene.Point({ x: 0, y: 0 });
             rec.actor.pivot_point = CENTER_PIVOT;
+        }
+        if (this._config?.reduceMotion) {
+            rec.actor.remove_transition?.('scale-x');
+            rec.actor.remove_transition?.('scale-y');
+            rec.actor.scale_x = rec.actor.scale_y = 1;
+            return;
         }
         const capped = rec.kind === 'panel-btn'
             ? Math.min(targetScale, 1.05)
@@ -789,6 +796,10 @@ export class SurfaceBinder {
     }
 
     _tryBindDock(container) {
+        if (this._retryContainer !== container) {
+            this._retryContainer = container;
+            this._dockRetries = 0;
+        }
         const slider = container._slider;
         const contentParent = slider?.get_child?.();
         const dash = contentParent?.get_children?.().find(c => c.get_name?.() === 'dash');
@@ -796,8 +807,8 @@ export class SurfaceBinder {
         const box = dash?._box;
 
         if (!dash || !bg) {
-            if (!this._rescanTimerId) {
-                this._rescanTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250, () => {
+            if (!this._rescanTimerId && this._dockRetries < 4) {
+                this._rescanTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250 * 2 ** this._dockRetries++, () => {
                     this._rescanTimerId = 0;
                     if (this._dockContainer)
                         this._tryBindDock(this._dockContainer);
@@ -807,6 +818,11 @@ export class SurfaceBinder {
             return;
         }
 
+        this._dockRetries = 0;
+        if (this._rescanTimerId) {
+            GLib.source_remove(this._rescanTimerId);
+            this._rescanTimerId = 0;
+        }
         this._dockActor = dash;
         this._dockBg = bg;
 
@@ -1209,6 +1225,7 @@ export class SurfaceBinder {
         this._watchedMenus = new WeakSet();
 
         this.clearBindings();
+        this._retryContainer = null;
         this._dockContainer = null;
         this._dockActor = null;
         this._dockBg = null;

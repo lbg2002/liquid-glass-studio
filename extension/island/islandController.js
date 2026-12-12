@@ -167,8 +167,8 @@ export class IslandController {
             active: Boolean(this._config?.islandEnabled && this._current),
             count: this._activities.length,
             clockRelocated: this._clock.isRelocated,
-            currentTitle: this._current?.title || '',
-            sourceLabel: this._current?.sourceLabel || '',
+            currentTitle: '',
+            sourceLabel: '',
             mprisEnabled: Boolean(this._config?.islandEnabled && this._config?.islandEnableMpris),
             dbusApiEnabled: Boolean(this._config?.islandEnabled && this._config?.islandEnableDbusApi),
             notificationsEnabled: Boolean(
@@ -266,7 +266,6 @@ export class IslandController {
             this._catalog.destroy();
             this._cancelPomodoro(false);
             this._releaseCaffeine();
-            this._stopLanShare();
             this._preferredId = null;
             this._activities = [];
             this._current = null;
@@ -453,7 +452,7 @@ export class IslandController {
         );
         if (!act)
             return;
-        if (this._suppressNonCriticalToast && !act.isPinned && !act.isKeywordBreakthrough)
+        if (this._suppressNonCriticalToast && !act.isPinned && !act.isCritical && !act.isKeywordBreakthrough)
             return;
         this._view.showNotificationToast(act);
     }
@@ -463,7 +462,6 @@ export class IslandController {
             return;
         if (this._suppressNonCriticalToast && !act.isPinned)
             return;
-        this._recompute(true);
         const match = this._activities.find(a => a.id === act.id) || act;
         this._view.showNotificationToast(match);
     }
@@ -870,9 +868,9 @@ export class IslandController {
             if (!GLib.file_test(this._scratchPath, GLib.FileTest.EXISTS))
                 return '';
             const [ok, bytes] = GLib.file_get_contents(this._scratchPath);
-            return ok ? new TextDecoder().decode(bytes) : '';
+            return ok ? new TextDecoder().decode(bytes) : null;
         } catch (_e) {
-            return '';
+            return null;
         }
     }
 

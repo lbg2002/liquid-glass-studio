@@ -24,6 +24,7 @@ def add_nmc_location_rows(group, settings, on_apply):
     province = Adw.ComboRow(title='国内省份 / 直辖市', model=Gtk.StringList.new([p[0] for p in PROVINCES]))
     group.add(province)
     district = Adw.ComboRow(title='城市 / 区县（中央气象台站点）', model=Gtk.StringList.new(['请先加载站点']))
+    district.set_enable_search(True)
     district.set_sensitive(False)
     group.add(district)
     action = Adw.ActionRow(title='选择精确气象站点', subtitle='按省加载，选中区县后应用')

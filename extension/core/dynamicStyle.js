@@ -395,6 +395,16 @@ export class DynamicStyle {
     background-color: ${chipHoverBg};
 }
 
+.ls-island-choice {
+    border-radius: 12px;
+    background-color: rgba(94, 151, 235, 0.16);
+    border: 1px solid rgba(128, 182, 245, 0.28);
+}
+.ls-island-choice:hover, .ls-island-choice:focus {
+    background-color: rgba(94, 151, 235, 0.34);
+    border-color: rgba(128, 182, 245, 0.80);
+}
+
 .ls-island-mini-close {
     width: 34px;
     height: 34px;

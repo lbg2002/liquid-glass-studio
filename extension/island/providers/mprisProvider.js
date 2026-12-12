@@ -186,6 +186,7 @@ export class MprisProvider {
                 if (!this._running || !this._players.has(busName))
                     return;
                 const [posUsec] = params.deepUnpack();
+                rec.positionSequence = (rec.positionSequence || 0) + 1;
                 rec.positionMs = Math.max(0, Math.round(Number(posUsec || 0) / 1000));
                 rec.updatedAtMs = Date.now();
                 this._emit();
@@ -220,7 +221,7 @@ export class MprisProvider {
             1200,
             null,
             (conn, res) => {
-                if (!this._running || !this._players.has(rec.busName))
+                if (!this._running || this._players.get(rec.busName)!==rec)
                     return;
                 try {
                     const [props] = conn.call_finish(res).recursiveUnpack();
@@ -245,7 +246,7 @@ export class MprisProvider {
             1200,
             null,
             (conn, res) => {
-                if (!this._running || !this._players.has(rec.busName))
+                if (!this._running || this._players.get(rec.busName)!==rec)
                     return;
                 try {
                     const [props] = conn.call_finish(res).recursiveUnpack();
@@ -263,6 +264,8 @@ export class MprisProvider {
     }
 
     _queryPosition(rec) {
+        const sequence = rec.positionSequence = (rec.positionSequence || 0) + 1;
+        const track = rec.trackId;
         Gio.DBus.session.call(
             rec.busName,
             MPRIS_PATH,
@@ -274,9 +277,10 @@ export class MprisProvider {
             1000,
             null,
             (conn, res) => {
-                if (!this._running || !this._players.has(rec.busName))
+                if (!this._running || this._players.get(rec.busName)!==rec)
                     return;
                 try {
+                    if (sequence !== rec.positionSequence || track !== rec.trackId) return;
                     const [val] = conn.call_finish(res).deepUnpack();
                     const usec = val?.deepUnpack ? val.deepUnpack() : val;
                     rec.positionMs = Math.max(0, Math.round(Number(usec || 0) / 1000));
@@ -356,6 +360,7 @@ export class MprisProvider {
         if (rec.playing && rec.updatedAtMs > 0)
             curMs += Math.max(0, Date.now() - rec.updatedAtMs);
 
+        rec.positionSequence = (rec.positionSequence || 0) + 1;
         rec.positionMs = clampedMs;
         rec.updatedAtMs = Date.now();
         this._emit();

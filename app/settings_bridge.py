@@ -517,10 +517,19 @@ class SettingsBridge:
         if schema is None:
             return False
 
+        choices = {
+            'island-weather-source': ('auto','open-meteo','nmc','wttr'),
+            'island-weather-card-mode': ('auto','weekly','hourly','current'),
+            'island-idle-style': ('fish','whale','weather','hidden','wave','signature','minimal'),
+            'island-expand-trigger': ('hover','click'),
+            'island-animation-style': ('spring','smooth','fade','none'),
+        }
         validated = []
         for key, val in data.items():
             if key in ('bms-backup-json', 'runtime-status-json') or not schema.has_key(key):
                 continue
+            if key in choices and val not in choices[key]:
+                return False
             schema_key = schema.get_key(key)
             vtype = schema_key.get_value_type().dup_string()
             try:
@@ -555,12 +564,19 @@ class SettingsBridge:
                 return False
             validated.append((key, variant))
 
-        self.suppress_custom_mark = True
+        if not validated:
+            return False
+        pending = Gio.Settings.new_full(schema, None, None)
+        pending.delay()
         try:
             for key, variant in validated:
-                self.settings.set_value(key, variant)
-        finally:
-            self.suppress_custom_mark = False
+                if not pending.set_value(key, variant):
+                    pending.revert()
+                    return False
+            pending.apply()
+        except Exception:
+            pending.revert()
+            return False
         return True
 
     def is_shell_hook_installed(self) -> bool:
@@ -661,7 +677,7 @@ class SettingsBridge:
                     info['active'] = is_active
                     info['state'] = '运行中' if is_active else '已安装（未启用）'
             except Exception:
-                pass
+                info['state'] = '无法确认'
             result[uuid] = info
         return result
 

@@ -181,7 +181,8 @@ export function normalizeNmc(raw, queryCity, now=Date.now()) {
         date:x.date,high:weatherNumber(x.day?.weather?.temperature),low:weatherNumber(x.night?.weather?.temperature),
         description:nmcCondition(x.day?.weather),nightDescription:nmcCondition(x.night?.weather),wind:str(x.day?.wind?.direct),
         windPower:str(x.day?.wind?.power),precipitation:weatherNumber(x.precipitation)}));
-    summary.minTempC=summary.daily[0]?.low??null;summary.maxTempC=summary.daily[0]?.high??null;
+    const todayRow=summary.daily.find(x=>x.date===today);
+    summary.minTempC=todayRow?.low??null;summary.maxTempC=todayRow?.high??null;
     // If the current observation lacks a condition, show this station's
     // applicable day/night forecast, explicitly labelled as a forecast.
     if(!summary.description){
@@ -206,6 +207,10 @@ export function normalizeMeteo(d,location,queryCity,now=Date.now()) {
     const utcOffsetSeconds=Number.isFinite(d.utc_offset_seconds)&&Math.abs(d.utc_offset_seconds)<=50400?d.utc_offset_seconds:null;
     const date=daily.time?.[0]||'';
     const local=String(c.time||'').replace(' ','T');
+    const start=utcOffsetSeconds===null ? local :
+        new Date(now+utcOffsetSeconds*1000).toISOString().slice(0,16);
+    const end=utcOffsetSeconds===null ? '' :
+        new Date(now+utcOffsetSeconds*1000+86400000).toISOString().slice(0,16);
     return {city:location.city,queryCity,source:'Open-Meteo',temperatureC:t,description:desc,
         iconName:weatherIcon(desc,c.is_day===0),feelsLikeC:weatherNumber(c.apparent_temperature),humidity:weatherNumber(c.relative_humidity_2m),
         windDirection:windDirection(weatherNumber(c.wind_direction_10m)),windSpeed:weatherNumber(c.wind_speed_10m),windSpeedUnit:'m/s',
@@ -217,7 +222,7 @@ export function normalizeMeteo(d,location,queryCity,now=Date.now()) {
             description:wmoDescription(weatherNumber(daily.weather_code?.[i])),wind:windDirection(weatherNumber(daily.wind_direction_10m_dominant?.[i]))})),
         hourly:(h.time||[]).map((time,i)=>({time,temperature:weatherNumber(h.temperature_2m?.[i]),description:wmoDescription(weatherNumber(h.weather_code?.[i])),
             precipitation:weatherNumber(h.precipitation?.[i]),humidity:weatherNumber(h.relative_humidity_2m?.[i]),
-            windSpeed:weatherNumber(h.wind_speed_10m?.[i]),wind:windDirection(weatherNumber(h.wind_direction_10m?.[i]))})).filter(x=>x.time>=local).slice(0,24)};
+            windSpeed:weatherNumber(h.wind_speed_10m?.[i]),wind:windDirection(weatherNumber(h.wind_direction_10m?.[i]))})).filter(x=>x.time>=local&&x.time>=start&&(!end||x.time<=end)).slice(0,24)};
 }
 export function forecastMode(mode,w) {
     if(['current','hourly','weekly'].includes(mode))return mode;

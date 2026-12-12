@@ -320,9 +320,11 @@ export default class LiquidGlassStudioExtension extends Extension {
     }
 
     _syncAutomationContext() {
-        const raw = this._readConfig();
+        const raw = this._baseConfig ?? this._readConfig();
         const ctx = this._readDesktopContext();
         const auto = resolveAutomationOverrides(raw, ctx);
+        if (auto.effectiveRefraction !== this._lastRefraction || auto.compactMaxWidth !== this._lastWidth)
+            this._scheduleApply();
         this._island?.setFocusContext({
             hasFullscreen: ctx.hasFullscreenWindow,
             activeMeetingApp: ctx.activeMeetingApp,
@@ -391,7 +393,10 @@ export default class LiquidGlassStudioExtension extends Extension {
     _applyAll() {
         const baseConfig = this._readConfig();
         const ctx = this._readDesktopContext();
+        this._baseConfig = baseConfig;
         const auto = resolveAutomationOverrides(baseConfig, ctx);
+        this._lastRefraction = auto.effectiveRefraction;
+        this._lastWidth = auto.compactMaxWidth;
         const config = {
             ...baseConfig,
             islandCompactMaxWidth: auto.compactMaxWidth ?? baseConfig.islandCompactMaxWidth,
@@ -444,7 +449,7 @@ export default class LiquidGlassStudioExtension extends Extension {
                 mprisEnabled: false,
                 dbusApiEnabled: false,
             },
-            updatedAt: Date.now(),
+
         };
     }
 
@@ -470,7 +475,7 @@ export default class LiquidGlassStudioExtension extends Extension {
     }
 
     GetRuntimeStatus() {
-        return JSON.stringify(this._buildStatusPayload());
+        return JSON.stringify({...this._buildStatusPayload(),updatedAt:Date.now()});
     }
 
     SendTestNotification() {

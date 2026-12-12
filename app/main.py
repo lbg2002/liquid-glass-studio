@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import sys
+import threading
 from pathlib import Path
 
 import gi
@@ -125,7 +126,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
     def __init__(self, app: Adw.Application):
         super().__init__(application=app, title='Liquid Shell · 液态玻璃与灵动岛')
         self.set_default_size(1040, 840)
-        self.set_size_request(780, 600)
+        self.set_size_request(580, 480)
 
         self.bridge = SettingsBridge()
         self._syncing_ui = False
@@ -153,8 +154,10 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         header.pack_start(self._preview_toggle)
 
         self._stack = Adw.ViewStack()
-        switcher = Adw.ViewSwitcher(stack=self._stack, policy=Adw.ViewSwitcherPolicy.WIDE)
-        header.set_title_widget(switcher)
+        navigation = Gtk.DropDown.new_from_strings([
+            '快速开始', '灵动岛', '功能模块', '外观调节', '生效位置', '省电与维护', '智能体', '关于'])
+        navigation.set_enable_search(True)
+        header.set_title_widget(navigation)
 
         # Right header: Test island + Test notification + Master switch
         island_test_btn = Gtk.Button(label='演示灵动岛')
@@ -194,7 +197,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         frame = Gtk.Frame(css_classes=['lgs-preview-frame'])
         frame.set_overflow(Gtk.Overflow.HIDDEN)
         self._preview = LiquidGlassPreviewWidget()
-        self._preview.set_content_height(300)
+        self._preview.set_content_height(210)
         frame.set_child(self._preview)
         preview_inner.append(frame)
 
@@ -227,28 +230,53 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         page.set_icon_name('system-users-symbolic')
         page=self._stack.add_titled(self._wrap_page(MaintenancePage(self._show_toast)), 'about', '关于')
         page.set_icon_name('help-about-symbolic')
+        def navigate(widget, *_args):
+            pages = self._stack.get_pages()
+            index = widget.get_selected()
+            if index >= pages.get_n_items():
+                return
+            self._stack.set_visible_child(pages.get_item(index).get_child())
+            self._preview_toggle.set_active(index in (0, 1, 3, 4) and self.get_height() >= 720)
+        navigation.connect('notify::selected', navigate)
         self._stack.connect('notify::visible-child-name', self._on_agent_page_changed)
+        self._telemetry_busy = self._closing = False
+        self._cached_power = {}
+        self._cached_extensions = {}
+        self._refresh_id = 0
 
         self.bridge.settings.connect('changed', self._on_settings_changed)
         self._refresh_all_ui()
         self._refresh_telemetry()
 
-        self._telemetry_timer_id = GLib.timeout_add_seconds(3, self._on_telemetry_tick)
+        self._telemetry_timer_id = 0
+        self._on_agent_page_changed()
         self.connect('close-request', self._on_close_request)
 
     def _on_close_request(self, _win):
+        self._closing = True
+        if self._refresh_id:
+            GLib.source_remove(self._refresh_id)
+            self._refresh_id = 0
         if getattr(self, '_telemetry_timer_id', 0):
             GLib.source_remove(self._telemetry_timer_id)
             self._telemetry_timer_id = 0
         return False
 
     def _on_telemetry_tick(self):
-        if self.is_visible():
-            self._refresh_telemetry()
+        if self.is_visible() and self._stack.get_visible_child_name() in ('quickstart','power'):
+            self._refresh_telemetry(scan=False)
         return True
 
     def _on_agent_page_changed(self, *_args):
-        if self._stack.get_visible_child_name() == 'agents':
+        page = self._stack.get_visible_child_name()
+        if page in ('quickstart', 'power'):
+            if not self._telemetry_timer_id:
+                self._telemetry_timer_id = GLib.timeout_add_seconds(5, self._on_telemetry_tick)
+            self._refresh_telemetry()
+        elif self._telemetry_timer_id:
+            GLib.source_remove(self._telemetry_timer_id)
+            self._telemetry_timer_id = 0
+        if page == 'agents':
             self._agent_center.refresh()
 
     def _show_toast(self, message: str):
@@ -301,7 +329,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
 
         adj = Gtk.Adjustment(lower=vmin, upper=vmax, step_increment=step, page_increment=step * 5)
         scale = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=adj)
-        scale.set_size_request(180, -1)
+        scale.set_size_request(130, -1)
         scale.set_draw_value(False)
         scale.set_valign(Gtk.Align.CENTER)
         if default_val is not None:
@@ -705,7 +733,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         self._add_switch_row(g_notif2, 'island-notif-snooze', '卡片 15 分钟“稍后提醒”', '专注时点一下闹钟按钮先收起，15 分钟后再次提醒')
         self._add_switch_row(g_notif2, 'island-notif-history', '误关通知内存找回（不写盘）', '手滑关掉通知后可在快捷工具的“最近已关闭”里一键恢复')
         self._add_switch_row(g_notif2, 'island-notif-focus-auto', '全屏 / 会议自动静音普通弹窗', '检测到全屏看视频、游戏或飞书/腾讯会议窗口时仅放行置顶与关键词通知')
-        self._add_switch_row(g_notif2, 'island-notif-quick-reply', '支持内联快捷回复输入框', '对带回复能力的通知或 D-Bus 扩展活动可在卡片下方原地打字回复')
+        self._add_switch_row(g_notif2, 'island-notif-quick-reply', '支持内联快捷回复输入框', '对提供回复入口的 D-Bus 活动显示输入框')
 
         kw_row = Adw.ActionRow(
             title='强提醒破冰关键词（逗号分隔）',
@@ -815,7 +843,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         self._add_switch_row(g_wf, 'island-enable-lan-share', '中转站临时局域网快传（按需启动 HTTP）', '点击“快传”才启动单次本地文件下载链接，传完或超时自动关闭（无常驻服务）')
         self._add_switch_row(g_wf, 'island-enable-quick-tools', '展开底部微工具条（番茄钟 / 计算换算 / 便签 / 取色 / 防息屏 / 护眼）', '集成全能安全表达式计算器、单位换算、屏幕取色、轻量 Markdown 便签与防锁屏')
         self._add_switch_row(g_wf, 'island-enable-calendar', '系统日历会议倒计时提醒', '自动读取 GNOME 日历下场日程，会前 5 分钟通过单次定时器在胶囊浮现倒计时')
-        self._add_switch_row(g_wf, 'island-enable-weather', '按需天气与降雨预警（低频触发）', '仅切网或每 2 小时极低频异步拉取一次，展开微工具可看实时温度，降雨/降温预警轻弹卡')
+        self._add_switch_row(g_wf, 'island-enable-weather', '天气与降雨提醒', '按设置间隔刷新，失败自动重试。天气待机可单独使用')
 
         weather_model = Gtk.StringList.new([label for _, label in GLOBAL_WEATHER_CITIES])
         self._weather_city_combo = Adw.ComboRow(
@@ -1273,8 +1301,13 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             return
         if key in ('island-notif-pinned-apps', 'island-notif-muted-apps'):
             self._rebuild_island_app_rules_list()
+        if not self._refresh_id:
+            self._refresh_id = GLib.idle_add(self._flush_changes)
+
+    def _flush_changes(self):
+        self._refresh_id = 0
         self._refresh_all_ui()
-        self._refresh_telemetry()
+        return GLib.SOURCE_REMOVE
 
     def _rebuild_island_app_rules_list(self):
         if not hasattr(self, '_app_rules_list'):
@@ -1353,7 +1386,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
 
     def _refresh_all_ui(self):
         cfg = self.bridge.get_snapshot()
-        power_state = self.bridge.query_system_power()
+        power_state = self._cached_power
         self._preview.update_state(cfg, power_state)
 
         self._syncing_ui = True
@@ -1453,8 +1486,25 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             if self.bridge.settings.get_double('shimmer-intensity') <= 0.01:
                 self.bridge.set_value('shimmer-intensity', 0.55, mark_custom=True)
 
-    def _refresh_telemetry(self):
-        st = self.bridge.get_runtime_status()
+    def _refresh_telemetry(self, scan=True):
+        if self._telemetry_busy or self._closing:
+            return
+        self._telemetry_busy = True
+        def work():
+            try:
+                status = self.bridge.get_runtime_status()
+                extensions = self.bridge.get_extension_infos() if scan else self._cached_extensions
+            except Exception:
+                status, extensions = None, {}
+            GLib.idle_add(self._apply_telemetry, status, extensions)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _apply_telemetry(self, st, ext_infos):
+        self._telemetry_busy = False
+        if self._closing or st is None:
+            return GLib.SOURCE_REMOVE
+        self._cached_extensions = ext_infos
+        self._cached_power = st
         cfg = self.bridge.get_snapshot()
         self._preview.update_state(cfg, {
             'onBattery': st.get('onBattery', False),
@@ -1486,7 +1536,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         elif st.get('dbusConnected') and isl.get('active'):
             clk = '时钟已右移让位' if isl.get('clockRelocated') else '时钟原位'
             self._row_island_status.set_subtitle(
-                f"正在显示：{isl.get('currentTitle') or '实时活动'}（{isl.get('sourceLabel') or 'App'}）"
+                "正在显示实时活动"
                 f" · 活动队列 {isl.get('count', 1)} 个{unread_text} · {clk}"
             )
         elif st.get('dbusConnected'):
@@ -1507,7 +1557,6 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
                 '桌面扩展当前未在当前登录会话中激活（如刚安装或更新代码，注销重登后即可生效；上方预览画布可随时实时调试）'
             )
 
-        ext_infos = self.bridge.get_extension_infos()
         for uuid, row in self._ext_rows.items():
             info = ext_infos.get(uuid, {})
             row.set_subtitle(f"{info.get('state', '未知')}（{uuid}）")
