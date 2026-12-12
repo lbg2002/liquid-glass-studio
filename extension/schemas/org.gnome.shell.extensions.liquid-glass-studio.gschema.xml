@@ -445,6 +445,8 @@
     <key type="b" name="auto-day-night-preset"><default>false</default></key>
     <key type="b" name="reduce-motion"><default>false</default></key>
     <key type="b" name="island-enable-gsconnect"><default>true</default></key>
+    <key type="b" name="island-pinplan"><default>false</default></key>
+    <key type="s" name="island-overlay-monitor"><default>'primary'</default></key>
     <key type="b" name="island-enable-sysmon"><default>false</default></key>
     <key type="b" name="island-enable-automation"><default>true</default></key>
 

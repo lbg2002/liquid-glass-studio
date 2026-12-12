@@ -43,6 +43,7 @@ export class IslandView {
         this._position = null;
 
         // View state: 'closed' | 'toast' | 'expanded'
+        this._overlayTarget=null;
         this._mode = 'closed';
         this._toastIds = [];
         this._hoverOpened = false;
@@ -128,6 +129,11 @@ export class IslandView {
     }
 
     _connectShellLifecycle() {
+        this._monitorsId=Main.layoutManager.connect('monitors-changed',()=>{
+            this._overlayTarget=null;
+            if(this._mode!=='closed')this._positionOverlay();
+        });
+        this._fullscreenId=global.display.connect('in-fullscreen-changed',()=>this._syncIdleAnimation());
         if (Main.overview) {
             this._overviewSigId = Main.overview.connect('showing', () => {
                 this._stopIdleAnimation();
@@ -1896,7 +1902,14 @@ export class IslandView {
     _positionOverlay() {
         if (!this._overlay)
             return;
-        const monitor = Main.layoutManager.primaryMonitor ?? Main.layoutManager.currentMonitor;
+        const layout=Main.layoutManager;
+        if(!this._overlayTarget) {
+            const strategy=this._config?.islandOverlayMonitor;
+            const index=strategy==='focus'?global.display.focus_window?.get_monitor():null;
+            this._overlayTarget=(strategy==='pointer'?layout.currentMonitor:layout.monitors?.[index])
+                ?? layout.primaryMonitor ?? layout.currentMonitor;
+        }
+        const monitor=this._overlayTarget;
         if (!monitor)
             return;
         const panelH = Math.max(28, Math.round(Main.panel?.height || 32));
@@ -1919,7 +1932,7 @@ export class IslandView {
                 anchorX = bx + bw / 2;
             else
                 anchorX = monCenterX;
-        } else if (bw > 20) {
+        } else if (bw > 20 && monitor===layout.primaryMonitor) {
             anchorX = bx + bw / 2;
         }
 
@@ -1927,6 +1940,7 @@ export class IslandView {
             8,
             Math.min(monitor.width - overlayW - 8, anchorX - monitor.x - overlayW / 2),
         ));
+        this._overlay.set_pivot_point(Math.max(0,Math.min(1,(anchorX-monitor.x-localX)/overlayW)),0);
         this._overlay.set_position(monitor.x + localX, monitor.y + panelH);
     }
 
@@ -2167,7 +2181,7 @@ export class IslandView {
         const style = normalizeIdleStyle(this._config?.islandIdleStyle);
         const idle = !this._destroyed && this._config?.islandEnabled && !this._activity && this._mode === 'closed' &&
             this._button?.mapped && !Main.overview?.visible && !Main.sessionMode?.isLocked;
-        const moving = idle && !this._config?.reduceMotion && !['paused', 'eco-css'].includes(this._effectiveMode);
+        const moving = idle && !Main.layoutManager.primaryMonitor?.inFullscreen && !this._config?.reduceMotion && !['paused', 'eco-css'].includes(this._effectiveMode);
         const width = Math.round(this._pillViewport?.get_width() || 0);
         const height = Math.round(this._pillViewport?.get_height() || 0);
         if (!idle || width < 45 || height < 10 || !['whale', 'wave'].includes(style)) {
@@ -2417,6 +2431,7 @@ export class IslandView {
 
     collapse(immediate = false) {
         const prevMode = this._mode;
+        this._overlayTarget=null;
         this._mode = 'closed';
         this._hoverOpened = false;
         this._externalOpened = false;
@@ -2774,6 +2789,9 @@ export class IslandView {
         this._osdGlassEffect = null;
         this._tools?.destroy();
         this._tools = null;
+        if(this._monitorsId) Main.layoutManager.disconnect(this._monitorsId);
+        if(this._fullscreenId) global.display.disconnect(this._fullscreenId);
+        this._monitorsId=this._fullscreenId=0;
         if (this._overviewHiddenSigId && Main.overview) {
             Main.overview.disconnect(this._overviewHiddenSigId);
             this._overviewHiddenSigId = 0;

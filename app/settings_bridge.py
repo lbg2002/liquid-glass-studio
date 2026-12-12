@@ -292,6 +292,8 @@ class SettingsBridge:
             'island-notif-focus-auto': s.get_boolean('island-notif-focus-auto'),
             'island-notif-quick-reply': s.get_boolean('island-notif-quick-reply'),
             'island-enable-quick-tools': s.get_boolean('island-enable-quick-tools'),
+            'island-overlay-monitor': s.get_string('island-overlay-monitor'),
+            'island-pinplan': s.get_boolean('island-pinplan'),
             'island-enable-calendar': s.get_boolean('island-enable-calendar'),
             'island-enable-weather': s.get_boolean('island-enable-weather'),
             'island-weather-city': s.get_string('island-weather-city'),

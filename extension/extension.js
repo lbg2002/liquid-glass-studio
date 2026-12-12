@@ -263,6 +263,8 @@ export default class LiquidGlassStudioExtension extends Extension {
             islandNotifFocusAuto: s.get_boolean('island-notif-focus-auto'),
             islandNotifQuickReply: s.get_boolean('island-notif-quick-reply'),
             islandEnableQuickTools: s.get_boolean('island-enable-quick-tools'),
+            islandOverlayMonitor: s.get_string('island-overlay-monitor'),
+            islandPinplan: s.get_boolean('island-pinplan'),
             islandEnableCalendar: s.get_boolean('island-enable-calendar'),
             islandEnableWeather: s.get_boolean('island-enable-weather'),
             islandWeatherCity: s.settings_schema?.has_key?.('island-weather-city')

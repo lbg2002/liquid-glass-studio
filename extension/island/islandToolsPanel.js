@@ -12,13 +12,14 @@ import {daylightPercent,trendBars,rideWindow,forecastMode,weatherIcon,solarPhase
 const TOOL_SPECS = [
     {id: 'pomodoro', icon: 'alarm-symbolic', tip: '番茄专注', check: c => c.islandEnableQuickTools !== false},
     {id: 'calc', icon: 'accessories-calculator-symbolic', tip: '极速计算/换算', check: c => c.islandEnableQuickTools !== false},
-    {id: 'scratch', icon: 'document-edit-symbolic', tip: '悬浮便签', check: c => c.islandEnableQuickTools !== false},
+    {id: 'pinplan', icon: 'view-list-symbolic', tip: 'PinPlan 轻笺', check: c => c.islandEnableQuickTools !== false && c.islandPinplan && !c.islandPrivateNotifications},
+    {id: 'scratch', icon: 'document-edit-symbolic', tip: '本地草稿', check: c => c.islandEnableQuickTools !== false && !c.islandPinplan},
     {id: 'picker', icon: 'color-select-symbolic', tip: '屏幕取色', check: c => c.islandEnableQuickTools !== false, instant: 'pickColor'},
     {id: 'caffeine', icon: 'display-brightness-symbolic', tip: '防息屏', check: c => c.islandEnableQuickTools !== false, instant: 'toggleCaffeine'},
     {id: 'nightlight', icon: 'night-light-symbolic', tip: '夜间护眼色温', check: c => c.islandEnableQuickTools !== false, instant: 'toggleNightLight'},
+    {id: 'devices', icon: 'battery-good-symbolic', tip: '设备与连接', check: c => !c.islandPrivateNotifications && (c.islandEnableBluetooth || c.islandEnablePowerEvents || c.islandEnableNetwork)},
     {id: 'mixer', icon: 'audio-speakers-symbolic', tip: '混音与电源', check: c => c.islandEnableAudioMixer !== false || c.islandEnablePowerEvents !== false},
     {id: 'weather', icon: 'weather-few-clouds-symbolic', tip: '实时天气', check: c => Boolean(c.islandEnableWeather)||c.islandIdleStyle==='weather'},
-    {id: 'sysmon', icon: 'utilities-system-monitor-symbolic', tip: '按需性能监控', check: c => Boolean(c.islandEnableSysmon)},
     {id: 'tasks', icon: 'system-run-symbolic', tip: '智能体任务', check: c => Boolean(c.islandEnableDbusApi)},
     {id: 'history', icon: 'document-open-recent-symbolic', tip: '最近已关闭通知', check: c => !c.islandPrivateNotifications && c.islandNotifHistory !== false},
 ];
@@ -31,7 +32,7 @@ export class IslandToolsPanel {
         this._config = {};
         this._activeTool = null;
         this._renderedTool = null;
-        this._sysmonTimerId = 0;
+        this._reader = null;
         this._focusIdleId = 0;
         this._calcExpr = '';
         this._scratchDraft = null;
@@ -64,9 +65,9 @@ export class IslandToolsPanel {
     }
 
     stopTimers() {
-        if (this._sysmonTimerId) {
-            GLib.source_remove(this._sysmonTimerId);
-            this._sysmonTimerId = 0;
+        if(this._reader) {
+            this._reader.force_exit();
+            this._reader=null;
         }
         if (this._focusIdleId) {
             GLib.source_remove(this._focusIdleId);
@@ -93,7 +94,7 @@ export class IslandToolsPanel {
     }
 
     openTool(toolId) {
-        if (!toolId)
+        if (!toolId || (toolId==='pinplan' && (!this._config?.islandPinplan || this._config.islandPrivateNotifications)))
             return;
         if (this._activeTool === toolId && this._panel.visible) {
             this.closeTool();
@@ -150,7 +151,7 @@ export class IslandToolsPanel {
                 style_class: active
                     ? 'ls-island-tool-icon-btn ls-island-tool-icon-btn-active'
                     : 'ls-island-tool-icon-btn',
-                child: new St.Icon({icon_name: spec.icon, icon_size: 14}),
+                accessible_name: spec.tip, child: new St.Icon({icon_name: spec.icon, icon_size: 14}),
                 reactive: true,
                 can_focus: true,
             });
@@ -180,13 +181,15 @@ export class IslandToolsPanel {
         if (this._activeTool && visibleSpecs.some(s => s.id === this._activeTool)) {
             const detailKey = JSON.stringify(this._activeTool === 'weather'
                 ? [state.weather, this._config.islandWeatherCardMode, this._weatherMode]
+                : this._activeTool === 'devices' ? [this._handlers.getDevices?.(), this._handlers.getPowerState?.(),state.network,
+                    config.islandEnableNetwork,config.islandEnableBluetooth,config.islandEnablePowerEvents]
                 : this._activeTool === 'tasks' ? state.tasks : null);
             const unchanged = this._detailKey === detailKey;
             this._detailKey = detailKey;
             const keepMounted = this._panel.visible &&
                 this._renderedTool === this._activeTool &&
                 (this._activeTool === 'scratch' || this._activeTool === 'calc' ||
-                    this._activeTool === 'sysmon' || (unchanged && ['weather','tasks'].includes(this._activeTool))) &&
+                    this._activeTool === 'pinplan' || (unchanged && ['weather','tasks','devices'].includes(this._activeTool))) &&
                 this._panel.get_n_children() > 0;
             if (!keepMounted)
                 this.refresh();
@@ -212,12 +215,14 @@ export class IslandToolsPanel {
             this._renderCalc();
         else if (this._activeTool === 'scratch')
             this._renderScratch();
+        else if (this._activeTool === 'devices')
+            this._renderDevices();
         else if (this._activeTool === 'mixer')
             this._renderMixerAndPower();
         else if (this._activeTool === 'weather')
             this._renderWeather();
-        else if (this._activeTool === 'sysmon')
-            this._renderSysmon();
+        else if (this._activeTool === 'pinplan')
+            this._renderPinPlan();
         else if (this._activeTool === 'tasks')
             this._renderTasks();
         else if (this._activeTool === 'history')
@@ -263,6 +268,10 @@ export class IslandToolsPanel {
             : '空闲 · 一键开始专注';
         this._addHeader('番茄专注', new St.Label({text: status, style_class: 'ls-island-tool-sub'}));
         const row = new St.BoxLayout({style_class: 'ls-island-tool-row'});
+        if(!state)row.add_child(this._makePill('休息 5 分钟',false,()=>{
+            this._handlers.startPomodoro?.(5,true);
+            this.refresh();
+        }));
         for (const mins of [15, 25, 45]) {
             row.add_child(this._makePill(`${mins} 分钟`, false, () => {
                 this._handlers.startPomodoro?.(mins);
@@ -382,6 +391,30 @@ export class IslandToolsPanel {
         this._panel.add_child(row);
     }
 
+    _renderDevices() {
+        this._addHeader('设备与连接');
+        const line=text=>{
+            const label=new St.Label({text,style_class:'ls-island-tool-sub',x_expand:true});
+            label.clutter_text.ellipsize=Pango.EllipsizeMode.END;
+            this._panel.add_child(label);
+        };
+        if(this._config.islandEnablePowerEvents) {
+            const p=this._handlers.getPowerState?.()||{};
+            const t=p.onBattery?p.timeToEmptySec:p.timeToFullSec;
+            if(Number.isFinite(p.percentage))line('本机   '+Math.round(p.percentage)+'%   '+
+                (p.onBattery?'电池供电':'外接电源')+(t>0?' · 约 '+Math.ceil(t/60)+(p.onBattery?' 分钟可用':' 分钟充满'):''));
+        }
+        if(this._config.islandEnableNetwork) {
+            const n=this._handlers.getToolState?.()?.network;
+            if(n)line('网络   '+(n.online?'已连接':'未连接')+(n.vpnActive?' · VPN':'')+(n.metered?' · 按流量计费':''));
+        }
+        if(this._config.islandEnableBluetooth) {
+            const devices=this._handlers.getDevices?.()||[];
+            if(!devices.length)line('暂无已连接的蓝牙设备');
+            for(const d of devices)line(d.name+'   '+(d.battery>=0?d.battery+'%':'已连接'));
+        }
+    }
+
     _renderMixerAndPower() {
         const audio = this._handlers.getAudioState?.() || {};
         const power = this._handlers.getPowerState?.() || {};
@@ -457,50 +490,41 @@ export class IslandToolsPanel {
         }
     }
 
-    _renderSysmon() {
-        this._addHeader('按需性能监控（关闭即零采样）');
-        const grid = new St.BoxLayout({style_class: 'ls-island-sysmon-grid'});
-        const makeCell = title => {
-            const box = new St.BoxLayout({
-                orientation: Clutter.Orientation.VERTICAL,
-                style_class: 'ls-island-sysmon-cell',
-                x_expand: true,
-            });
-            const t = new St.Label({text: title, style_class: 'ls-island-tool-sub'});
-            const v = new St.Label({text: '--', style_class: 'ls-island-tool-title'});
-            box.add_child(t);
-            box.add_child(v);
-            grid.add_child(box);
-            return v;
-        };
-        const cpuLbl = makeCell('CPU / 温度');
-        const memLbl = makeCell('内存已用');
-        const netLbl = makeCell('网速 / 功耗');
-        this._panel.add_child(grid);
-
-        const update = () => {
-            const snap = this._handlers.readSysmon?.();
-            if (!snap)
-                return;
-            const cpu = snap.cpuPercent != null ? `${Math.round(snap.cpuPercent)}%` : '--';
-            const temp = snap.temperatureC != null ? `${Math.round(snap.temperatureC)}°C` : '';
-            cpuLbl.set_text([cpu, temp].filter(Boolean).join(' · '));
-            const memGiB = snap.memoryUsedKiB != null ? (snap.memoryUsedKiB / 1048576).toFixed(1) : '--';
-            const totGiB = snap.memoryTotalKiB != null ? Math.round(snap.memoryTotalKiB / 1048576) : '--';
-            memLbl.set_text(`${memGiB} / ${totGiB} GB`);
-            const netStr = snap.rxKBps != null ? `↓${Math.round(snap.rxKBps)} ↑${Math.round(snap.txKBps)} KB/s` : '空闲';
-            const wStr = snap.batteryPowerW != null ? `${snap.batteryPowerW.toFixed(1)}W` : '';
-            netLbl.set_text([netStr, wStr].filter(Boolean).join(' '));
-        };
-        update();
-        this._sysmonTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1200, () => {
-            if (this._activeTool !== 'sysmon' || !this._panel.visible) {
-                this._sysmonTimerId = 0;
-                return GLib.SOURCE_REMOVE;
-            }
-            update();
-            return GLib.SOURCE_CONTINUE;
+    _renderPinPlan() {
+        const open=this._makePill('打开轻笺', false, ()=>{
+            const app=Gio.DesktopAppInfo.new('com.github.paperhead.BetterNotes.desktop');
+            try {
+                if(app) app.launch([], global.create_app_launch_context(0,-1));
+                else Gio.Subprocess.new(['betternotes'],Gio.SubprocessFlags.NONE);
+            } catch (_) { status.text='未找到 PinPlan Notes'; }
         });
+        this._addHeader('PinPlan · 最近便签', open);
+        const status=new St.Label({text:'读取中…',style_class:'ls-island-tool-sub'});
+        this._panel.add_child(status);
+        this._panel.add_child(this._makePill('刷新',false,()=>this.refresh()));
+        const script=Gio.File.new_for_uri(import.meta.url).get_parent().get_child('pinplan.py').get_path();
+        const path=GLib.build_filenamev([GLib.get_user_data_dir(),'betternotes','notes.db']);
+        const unavailable='无法读取轻笺，请先打开 PinPlan Notes';
+        try {
+            const proc=Gio.Subprocess.new(['/usr/bin/python3','-IB',script,path],
+                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
+            this._reader=proc;
+            proc.communicate_utf8_async(null,null,(source,res)=>{
+                if(this._reader!==source)return;
+                this._reader=null;
+                try {
+                    const [,raw]=source.communicate_utf8_finish(res);
+                    const notes=JSON.parse(raw);
+                    status.text=notes.length?'只读预览 · 在轻笺中编辑':'暂无便签';
+                    for(const [title,body] of notes) {
+                        const line=new St.Label({text:title+'   '+body,style_class:'ls-island-tool-sub',x_expand:true});
+                        line.clutter_text.ellipsize=Pango.EllipsizeMode.END;
+                        this._panel.add_child(line);
+                    }
+                    this._onLayoutChanged?.();
+                } catch (_) {status.text=unavailable;}
+            });
+        } catch (_) {status.text=unavailable;}
     }
 
     _renderTasks() {

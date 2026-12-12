@@ -172,7 +172,11 @@ export class HardwareProvider {
                 if (device.connected && !devices.has(path))
                     this._card(scope, cardFor(path, {...device, connected: false}), 5000);
             }
+            const connected=[...devices.values()].filter(d=>d.connected).slice(0,5);
+            const changed=JSON.stringify(connected)!==JSON.stringify(scope.connected);
+            scope.connected=connected;
             previous = devices;
+            if(changed)this._changed();
         });
     }
 
@@ -558,6 +562,10 @@ export class HardwareProvider {
             scope.networkProxy = proxy;
             refreshSafely();
         }).catch(() => {});
+    }
+
+    getConnectedDevices() {
+        return this._features.get('bluetooth')?.connected ?? [];
     }
 
     getNetworkSummary() {

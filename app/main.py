@@ -155,7 +155,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
 
         self._stack = Adw.ViewStack()
         navigation = Gtk.DropDown.new_from_strings([
-            '快速开始', '灵动岛', '功能模块', '外观调节', '生效位置', '省电与维护', '智能体', '关于'])
+            '概览', '灵动岛', '通知管理', '功能组件', '中转站', '天气', '外观调节', '生效位置', '性能与维护', '智能体', '关于'])
         navigation.set_enable_search(True)
         header.set_title_widget(navigation)
 
@@ -256,7 +256,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
                 return
             sidebar.select_row(sidebar.get_row_at_index(index))
             self._stack.set_visible_child(pages.get_item(index).get_child())
-            self._preview_toggle.set_active(index in (0, 1, 3, 4) and self.get_height() >= 720)
+            self._preview_toggle.set_active(self._stack.get_visible_child_name() in ('quickstart','island','appearance','surfaces') and self.get_height() >= 720)
         navigation.connect('notify::selected', navigate)
         self._stack.connect('notify::visible-child-name', self._on_agent_page_changed)
         self._telemetry_busy = self._closing = False
@@ -651,6 +651,9 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
                 ('lock', '立即锁定屏幕'),
             ],
         )
+        self._add_combo_row(g_main, 'island-overlay-monitor', '展开卡片显示器',
+            '顶栏胶囊保持原位，卡片打开后固定到所选屏幕，关闭后重新判断',
+            [['primary','主显示器'],['pointer','鼠标所在屏幕'],['focus','当前窗口所在屏幕']])
         box.append(g_main)
 
         g_style = Adw.PreferencesGroup(
@@ -743,8 +746,9 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         )
         box.append(g_look)
 
+        notifications = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
         g_notif2 = Adw.PreferencesGroup(
-            title='通知中心 2.0 智能化增强',
+            title='显示、隐私与专注',
             description='自动弹窗、验证码识别、同应用聚合与专注防打扰（不包含任何剪贴板历史监控）',
         )
         self._add_switch_row(g_notif2, 'island-notif-otp-copy', '验证码 / 取件码一键复制', '自动识别 4–8 位验证码并在通知卡片生成高亮复制按钮')
@@ -772,7 +776,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         kw_box.append(kw_save_btn)
         kw_row.add_suffix(kw_box)
         g_notif2.add(kw_row)
-        box.append(g_notif2)
+        notifications.append(g_notif2)
 
         self._g_island_apps = Adw.PreferencesGroup(
             title='本地应用适配与通知规则',
@@ -806,18 +810,19 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             css_classes=['boxed-list'],
         )
         self._g_island_apps.add(self._app_rules_list)
-        box.append(self._g_island_apps)
+        notifications.append(self._g_island_apps)
         self._rebuild_island_app_rules_list()
 
         page = self._stack.add_titled(self._wrap_page(box), 'island', '灵动岛')
         page.set_icon_name('media-playback-start-symbolic')
+        self._stack.add_titled(self._wrap_page(notifications), 'notifications', '通知管理')
 
     # ---------------- Page 2.5: Modular Features Store ----------------
     def _build_modules_page(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
 
         g_hw = Adw.PreferencesGroup(
-            title='硬件与系统接管模块（纯事件驱动 · 关闭即 0 内存/0 电量）',
+            title='设备与系统事件',
             description='可自由决定哪些硬件事件接管到灵动岛；不用的模块不注册任何系统监听',
         )
         self._add_switch_row(g_hw, 'island-enable-osd', '音量 / 亮度 / 大小写锁定接管灵动岛 OSD', '替换原生底部黑方框，按音量、屏幕亮度、键盘背光或 CapsLock 时在胶囊下方平滑呈现')
@@ -830,7 +835,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         box.append(g_hw)
 
         g_hub = Adw.PreferencesGroup(
-            title='文件中转站（华为风格边缘吸附 · 跨应用拖入拖出）',
+            title='文件中转站',
             description='平时仅以隐形细条贴合屏幕边缘且完全点击穿透；拖入文件自动展开，支持多选批量拖往其他应用',
         )
         self._add_switch_row(
@@ -856,17 +861,19 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             '拖出文件到目标应用后自动移出中转站',
             '开启后文件一旦成功拖出使用即自动清理条目；关闭则保留条目以便反复多次拖出',
         )
-        box.append(g_hub)
+        hub_page = g_hub
 
         g_wf = Adw.PreferencesGroup(
-            title='文件工作流与顶栏快捷微工具（已彻底剔除剪贴板功能）',
+            title='快捷工具与日程',
             description='面向 Ubuntu 办公与日常高频场景：收起时全部休眠，不占后台 CPU',
         )
         self._add_switch_row(g_wf, 'island-enable-downloads', '浏览器 / 系统下载实时进度上岛', '基于内核 FileMonitor 监听下载目录（0 轮询），完成后可直接打开文件或目录')
         self._add_switch_row(g_wf, 'island-enable-screenshot-card', '截图即时预览与屏幕悬浮贴图（Pin）', '新截图自动弹卡，支持复制图片、打开目录或把参考图钉在屏幕最上方')
-        self._add_switch_row(g_wf, 'island-enable-lan-share', '中转站临时局域网快传（按需启动 HTTP）', '点击“快传”才启动单次本地文件下载链接，传完或超时自动关闭（无常驻服务）')
+        self._add_switch_row(g_hub, 'island-enable-lan-share', '中转站临时局域网快传（按需启动 HTTP）', '点击“快传”才启动单次本地文件下载链接，传完或超时自动关闭（无常驻服务）')
         self._add_switch_row(g_wf, 'island-enable-quick-tools', '展开底部微工具条（番茄钟 / 计算换算 / 便签 / 取色 / 防息屏 / 护眼）', '集成全能安全表达式计算器、单位换算、屏幕取色、轻量 Markdown 便签与防锁屏')
         self._add_switch_row(g_wf, 'island-enable-calendar', '系统日历会议倒计时提醒', '自动读取 GNOME 日历下场日程，会前 5 分钟通过单次定时器在胶囊浮现倒计时')
+        self._add_switch_row(g_wf, 'island-pinplan', '使用 PinPlan 轻笺替代草稿',
+            '手动打开时读取最近四条便签与未完成计划。关闭后可继续访问原草稿。')
         box.append(g_wf)
         g_wf = Adw.PreferencesGroup(title='天气与地点')
         self._add_switch_row(g_wf, 'island-enable-weather', '天气与降雨提醒', '按设置间隔刷新，失败自动重试。天气待机可单独使用')
@@ -944,14 +951,13 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             button.connect('clicked', change_places, remove)
             favorites.add_suffix(button)
         g_wf.add(favorites)
-        box.append(g_wf)
+        weather_page = g_wf
 
         g_dev = Adw.PreferencesGroup(
             title='开发者神器与多设备协同生态',
             description='打通手机、手表通知助手、终端长任务与场景自动化规则',
         )
         self._add_switch_row(g_dev, 'island-enable-gsconnect', 'GSConnect / 手机电量与消息联动', '已开启 GSConnect 时自动呈现手机电量卡片、通知与文件传输提示')
-        self._add_switch_row(g_dev, 'island-enable-sysmon', '按需唤醒的性能监控卡片（CPU / 温度 / 网速 / 功耗）', '默认收起时 0 采样 0 耗电；只有主动点开监控面板期间才按 1.2s 刷新')
         self._add_switch_row(g_dev, 'island-enable-automation', '场景自动化策略（全屏静音 · 高分屏宽胶囊）', '全屏看视频/游戏自动抑制普通弹窗与着色器；2K/4K 大屏自动放宽胶囊最大宽度')
 
         self._hook_row = Adw.SwitchRow(
@@ -974,6 +980,8 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
 
         page = self._stack.add_titled(self._wrap_page(box), 'modules', '功能模块')
         page.set_icon_name('application-x-addon-symbolic')
+        self._stack.add_titled(self._wrap_page(hub_page), 'hub', '中转站')
+        self._stack.add_titled(self._wrap_page(weather_page), 'weather', '天气')
 
     # ---------------- Page 3: Appearance ----------------
     def _build_appearance_page(self):

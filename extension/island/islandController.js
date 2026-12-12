@@ -139,7 +139,7 @@ export class IslandController {
             // Quick tools data & actions
             toolHandlers: {
                 getToolState: () => this._buildToolState(),
-                startPomodoro: mins => this._startPomodoro(mins),
+                startPomodoro: (mins,rest) => this._startPomodoro(mins,rest),
                 cancelPomodoro: () => this._cancelPomodoro(),
                 evalCalc: expr => evaluateQuickCalc(expr),
                 copyText: text => this._copyText(text),
@@ -156,7 +156,7 @@ export class IslandController {
                 getPowerState: () => this._hardware.getPowerState(),
                 setPowerProfile: p => this._hardware.setPowerProfile(p),
                 setChargeLimit80: en => this._hardware.setChargeLimit80(en),
-                readSysmon: () => this._workflow.readSysmonSnapshot(),
+                getDevices: () => this._hardware.getConnectedDevices(),
                 refreshWeather: () => this._workflow.refreshWeather(),
                 getRecentDismissed: () => this._notifications.getRecentDismissed(),
                 restoreDismissed: id => this._notifications.restoreDismissed(id),
@@ -239,7 +239,7 @@ export class IslandController {
                 calc:this._config.islandEnableQuickTools!==false,
                 scratch:this._config.islandEnableQuickTools!==false,
                 pomodoro:this._config.islandEnableQuickTools!==false,
-                sysmon:Boolean(this._config.islandEnableSysmon),
+                sysmon:false,
                 mixer:this._config.islandEnableAudioMixer!==false||this._config.islandEnablePowerEvents!==false,
             };
             if(enabled[argument]!==true)return {ok:false,error:{code:'DISABLED',message:'Tool unavailable or disabled'}};
@@ -346,7 +346,7 @@ export class IslandController {
             weatherCity: config.islandWeatherCity || '',
             weatherSource: config.islandWeatherSource || 'auto',
             weatherIntervalMin: config.islandWeatherIntervalMin || 15,
-            sysmon: Boolean(config.islandEnableSysmon),
+            sysmon: false,
         });
 
         this._view.setPrivacyState(
@@ -720,7 +720,7 @@ export class IslandController {
         };
     }
 
-    _startPomodoro(mins = 25) {
+    _startPomodoro(mins = 25, rest = false) {
         this._cancelPomodoro(false);
         const cleanMins = Math.max(1, Math.min(120, Math.round(Number(mins) || 25)));
         const durationMs = cleanMins * 60 * 1000;
@@ -736,7 +736,7 @@ export class IslandController {
                 kind: 'status',
                 sourceLabel: '番茄专注',
                 title: `${title} 已完成`,
-                subtitle: '起来喝口水、活动一下眼睛',
+                subtitle: rest ? '休息结束，可以继续专注' : '起来喝口水、活动一下眼睛',
                 iconName: 'alarm-symbolic',
                 accentHex: '#30D158',
                 isPinned: true,
@@ -746,7 +746,7 @@ export class IslandController {
             return GLib.SOURCE_REMOVE;
         });
         this._pomodoro = {
-            title: `${cleanMins} 分钟专注`,
+            title: `${cleanMins} 分钟${rest ? "休息" : "专注"}`,
             startedAtMs: now,
             durationMs,
             endMs: now + durationMs,
