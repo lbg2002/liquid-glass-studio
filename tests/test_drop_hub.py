@@ -431,5 +431,45 @@ class DropHubDndTests(unittest.TestCase):
             self.assertIsNone(source.emit('prepare', 0.0, 0.0))
 
 
+class HubGridTests(unittest.TestCase):
+    def test_tile_selection_and_menu(self):
+        import drop_hub
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td:
+            store = HubStore(Path(td) / 'temp')
+            app = Gtk.Application(flags=Gio.ApplicationFlags.NON_UNIQUE)
+            app.register(None)
+            with patch.object(drop_hub, 'HubStore', return_value=store), patch.object(drop_hub, '_load_settings', return_value=None):
+                window = drop_hub.DropHubWindow(app, 'top')
+            try:
+                self.assertFalse(window._controls.get_visible())
+                self.assertEqual(window._grid.get_max_children_per_line(), 5)
+                for name in ['爱在西元前.mp3', '论文修改稿.pdf']:
+                    path = Path(td) / name
+                    path.touch()
+                    window._on_drop_paths([str(path)])
+                item, child = window._rows[0]
+                tile = child.get_child()
+                button = tile.get_child()
+                with patch.object(window, '_open_path') as launch:
+                    button.emit('clicked')
+                    self.assertTrue(item.selected)
+                    self.assertTrue(tile.has_css_class('selected'))
+                    launch.assert_not_called()
+                    button.emit('clicked')
+                    self.assertFalse(item.selected)
+                    window._on_toggle_select_all()
+                    self.assertEqual(len(window._drag_items(item.id)), 2)
+                window._apply_edge_layout('right')
+                self.assertEqual(window._grid.get_max_children_per_line(), 4)
+                window._show_search(True)
+                window._search.set_text('西元前')
+                self.assertEqual(len(window._visible_ids()), 1)
+                self.assertFalse(window._batch_drag_pill.get_visible())
+            finally:
+                window.cleanup()
+                window.destroy()
+
+
 if __name__ == '__main__':
     unittest.main()
