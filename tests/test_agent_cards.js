@@ -49,3 +49,18 @@ assert(checklist.components[0].items.length===2,'checklist validation');
 let badChecklist=false;try{validateAgentPayload({title:'Bad',components:[{type:'checklist',items:[{label:'X',done:'yes'}]}]});}catch{badChecklist=true;}
 assert(badChecklist,'reject nonboolean checklist');
 print('AGENT_CHECKLIST_OK');
+
+const fieldsForTest = [{id:'code',label:'代码'},{id:'paper',label:'论文'}];
+for (const type of ['multi','form']) {
+    assert(create(type,{interaction:{type,options:fieldsForTest}}).ok,'create '+type);
+    const full='agent:'+type, generation=rendered.get(full).agentGeneration;
+    const submit=value=>reg.complete(full,'action',value,generation);
+    assert(!submit('code')&&!submit([])&&!submit({code:'a'}),'no implicit answer');
+    assert(!submit(['code','code'])&&!submit(['other']),'unknown or repeated');
+    assert(result(type).status==='pending','wait for explicit submit');
+    const value=type==='multi'?['code','paper']:{code:'alpha',paper:'beta'};
+    assert(submit(value)&&!submit(value),'one shot');
+    const r=result(type);
+    assert(r.status==='answered'&&JSON.stringify(r.selections||r.fields)===JSON.stringify(value),'native fields');
+}
+print('MULTI_FORM_OK');

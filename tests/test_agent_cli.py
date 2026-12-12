@@ -3,6 +3,14 @@ from pathlib import Path
 from unittest.mock import Mock,patch
 M=runpy.run_path(str(Path(__file__).resolve().parents[1]/'bin'/'liquid-ctl'))
 class AgentTests(unittest.TestCase):
+    def test_multiselect_and_form(self):
+        main=M['main']
+        for mode in ('multi','form'):
+            call=Mock(return_value={'ok':True,'id':'test:id'})
+            with patch.dict(main.__globals__,{'agent_call':call}),contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(main(['ask',mode,'--app','test','--title','Demo','--option','a:One','--option','b:Two','--no-wait']),0)
+            self.assertEqual(call.call_args.args[0]['payload']['interaction']['type'],mode)
+
     def test_managed_create_update(self):
         main=M['main'];call=Mock(return_value={'ok':True,'id':'xiaote:task'})
         with patch.dict(main.__globals__,{'agent_call':call}),contextlib.redirect_stdout(io.StringIO()) as out:

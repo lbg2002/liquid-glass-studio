@@ -349,3 +349,7 @@ assert(agentPillPresentation(wa,[wa,{...wb,kind:'status'}])===wa,'completed item
 assert(agentPillPresentation(wa,[wa,{...wb,agentInteraction:'confirm'}])===wa,'question excluded');
 assert(agentPillPresentation(merged[0],[wa,wb,merged[0]])===merged[0],'media primary not replaced');
 print('AGENT_PILL_GROUP_OK');
+
+assert(resolveAutomationOverrides({islandFocusApps:'Wps, Code'},{focusIds:['code']}).suppressNonCriticalToast,'focus case');
+assert(!resolveAutomationOverrides({islandFocusApps:'Code'},{focusIds:['codex']}).suppressNonCriticalToast,'exact application only');
+assert(!resolveAutomationOverrides({islandEnableAutomation:false,islandFocusApps:'Code'},{focusIds:['code']}).suppressNonCriticalToast,'automation disabled');

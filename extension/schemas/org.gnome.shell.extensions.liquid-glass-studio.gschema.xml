@@ -450,6 +450,8 @@
 
     <key type="as" name="weather-favorites"><default>[]</default></key>
     <key type="b" name="island-private-notifications"><default>false</default></key>
+    <key type="b" name="island-private-sharing"><default>false</default></key>
+    <key type="s" name="island-focus-apps"><default>''</default></key>
     <!-- Telemetry Snapshot -->
     <key type="s" name="runtime-status-json">
       <default>'{}'</default>

@@ -748,6 +748,10 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             description='自动弹窗、验证码识别、同应用聚合与专注防打扰（不包含任何剪贴板历史监控）',
         )
         self._add_switch_row(g_notif2, 'island-notif-otp-copy', '验证码 / 取件码一键复制', '自动识别 4–8 位验证码并在通知卡片生成高亮复制按钮')
+        self._add_switch_row(g_notif2, 'island-private-sharing', '共享屏幕时隐藏通知内容', '依赖系统隐私指示器，适用于灵动岛内的系统通知')
+        focus_apps = Adw.EntryRow(title='专注应用 ID 或窗口类名（英文逗号分隔）')
+        self.bridge.settings.bind('island-focus-apps', focus_apps, 'text', Gio.SettingsBindFlags.DEFAULT)
+        g_notif2.add(focus_apps)
         self._add_switch_row(g_notif2, 'island-private-notifications', '隐藏通知内容', '灵动岛保留来源，隐藏正文、标题、验证码和历史入口')
         self._add_switch_row(g_notif2, 'island-notif-group-by-app', '同应用通知自动折叠聚合', '群消息连续到达时合并为单张带角标卡片，保持界面整洁')
         self._add_switch_row(g_notif2, 'island-notif-snooze', '卡片 15 分钟“稍后提醒”', '专注时点一下闹钟按钮先收起，15 分钟后再次提醒')

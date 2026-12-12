@@ -210,7 +210,9 @@ export function resolveAutomationOverrides(config = {}, ctx = {}) {
     const fullscreen = enabled && Boolean(ctx.hasFullscreenWindow);
     const width = config.islandCompactMaxWidth || 280;
     return {
-        suppressNonCriticalToast: fullscreen,
+        suppressNonCriticalToast: fullscreen || (enabled && (ctx.focusIds || []).some(id =>
+            String(config.islandFocusApps || '').split(',').some(name =>
+                name.trim() && name.trim().toLowerCase() === id.toLowerCase()))),
         compactMaxWidth: enabled && ctx.monitorWidth >= 2560
             ? Math.min(480, Math.max(width, Math.round(width * 1.2)))
             : width,

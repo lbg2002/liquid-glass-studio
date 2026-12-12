@@ -151,6 +151,7 @@ class AgentSession:
             self._check()
             return {'profile':self.profile,'scopes':grant['scopes'],'expiresAt':grant['expiresAt'],
                 'apiVersion':api.get('api',{}).get('apiVersion'),'managedActivities':'managed-agent-activities' in api.get('api',{}).get('capabilities',[]),'ask':bool(api.get('ask')),'cards':bool(api.get('interactiveCards')),
+                'multiForm':'multi-form-v1' in api.get('api',{}).get('capabilities',[]),
                 'maxTTLSeconds':120,'maxHandles':8,'maxRetainedHandles':32,'configKeys':sorted(CONFIG_KEYS),'transport':'direct-gio' if isinstance(self.transport,DirectTransport) else 'cli-compatible'}
     @audited
     def weather(self,period='current'):
@@ -244,10 +245,10 @@ class AgentSession:
     def ask(self,title,mode='confirm',body='',options=None,placeholder='',ttl=120):
         with self._lock:
             self._mutation('interact');ttl=seconds(ttl);id=self._new()
-            if mode not in ('confirm','choice','input','approve'):raise IslandError('Invalid question mode')
+            if mode not in ('confirm','choice','multi','form','input','approve'):raise IslandError('Invalid question mode')
             args=['ask',mode,'--app',self.profile,'--id',id,'--title='+bounded_text(title,80),
                 '--body='+bounded_text(body,240,mode=='approve'),'--timeout',str(ttl),'--no-wait','--json']
-            if mode=='choice':
+            if mode in ('choice','multi','form'):
                 if not isinstance(options,list) or not 2<=len(options)<=3:raise IslandError('Expected 2–3 choices')
                 for option in options:
                     if not isinstance(option,dict) or set(option)!= {'id','label'}:raise IslandError('Expected id and label')
@@ -269,7 +270,7 @@ class AgentSession:
             self._check(row['scope'])
             if self.handles.get(handle,{}).get('id')!=row['id']:raise IslandError('Handle closed')
             # Only documented fields; never expose the internal ID/token.
-            out={k:r[k] for k in ('ok','status','type','action','text','reason','atMs','expiresAtMs') if k in r}
+            out={k:r[k] for k in ('ok','status','type','action','selections','fields','text','reason','atMs','expiresAtMs') if k in r}
             if r.get('ok') is True and r.get('status') in ('answered','denied','dismissed','timed_out','cancelled','unavailable'):
                 current=self.handles[handle]
                 current['activeUntil']=min(current['activeUntil'],self.clock())

@@ -29,7 +29,7 @@ export function validateInteraction(item){
         if(item.options!==undefined||item.placeholder!==undefined)throw Error('Confirmation options are fixed');
         return {type};
     }
-    if(type==='choice'&&item.placeholder===undefined&&Array.isArray(item.options)&&item.options.length>=2&&item.options.length<=3){
+    if(['choice','multi','form'].includes(type)&&item.placeholder===undefined&&Array.isArray(item.options)&&item.options.length>=2&&item.options.length<=3){
         const ids=new Set();
         const options=item.options.map(o=>{
             if(!keys(o,['id','label'])||typeof o.id!=='string'||!buttonId.test(o.id)||!plain(o.label,32)||ids.has(o.id))throw Error('Invalid choice');
@@ -43,11 +43,25 @@ export function actionSpec(p){
     const type=p.interaction?.type;
     if(type==='confirm')return [{id:'confirm',label:'确认'},{id:'cancel',label:'取消'}];
     if(type==='approve')return [{id:'approve',label:'同意请求'},{id:'deny',label:'拒绝'}];
-    if(type==='choice')return p.interaction.options;
+    if(['choice','multi','form'].includes(type))return p.interaction.options;
     return (p.components||[]).filter(x=>x.type==='button').map(({id,label})=>({id,label}));
 }
 export function isInteractive(p){return Boolean(p.interaction||actionSpec(p).length);}
 export function interactionEvent(p,type,value){
+    if (p.interaction?.type === 'multi') {
+        const options = p.interaction.options;
+        if (type !== 'action' || !Array.isArray(value) || !value.length ||
+            value.length > options.length || new Set(value).size !== value.length ||
+            value.some(id => !options.some(o => o.id === id))) return null;
+        return {status:'answered', type:'multi', selections:[...value]};
+    }
+    if (p.interaction?.type === 'form') {
+        const options = p.interaction.options;
+        if (type !== 'action' || !keys(value,options.map(o=>o.id)) ||
+            !options.every(o => Object.hasOwn(value,o.id) && plain(value[o.id],120))) return null;
+        return {status:'answered',type:'form',fields:Object.fromEntries(
+            options.map(o=>[o.id,value[o.id].trim()]))};
+    }
     if(type==='reply'){
         if(p.interaction?.type!=='input'||!plain(value,500))return null;
         return {status:'answered',type:'reply',text:value.trim()};

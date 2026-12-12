@@ -294,6 +294,8 @@ export default class LiquidGlassStudioExtension extends Extension {
             reduceMotion: s.get_boolean('reduce-motion'),
             islandEnableGsconnect: s.get_boolean('island-enable-gsconnect'),
             islandEnableSysmon: s.get_boolean('island-enable-sysmon'),
+            islandPrivateSharing: s.get_boolean('island-private-sharing'),
+            islandFocusApps: s.get_string('island-focus-apps'),
             islandPrivateNotifications: s.get_boolean('island-private-notifications'),
             islandEnableAutomation: s.get_boolean('island-enable-automation'),
         };
@@ -316,6 +318,7 @@ export default class LiquidGlassStudioExtension extends Extension {
             onBattery: Boolean(this._powerState?.onBattery),
             monitorWidth: Number(mon?.width || 1920),
             workHours: new Date().getHours() >= 9 && new Date().getHours() < 18,
+            focusIds: [focusWin?.get_wm_class?.(),focusWin?.get_gtk_application_id?.()].filter(Boolean),
             activeMeetingApp: activeWm,
         };
     }

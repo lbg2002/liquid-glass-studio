@@ -945,6 +945,11 @@ export class IslandView {
         });
         root.connect('button-press-event', (_actor, event) => {
             const target = rec.activity;
+            if (target && target.kind !== 'notification' &&
+                event.get_button() === Clutter.BUTTON_SECONDARY) {
+                this._callbacks.onPinActivity?.(target);
+                return Clutter.EVENT_STOP;
+            }
             if (!target || target.kind !== 'notification')
                 return Clutter.EVENT_PROPAGATE;
             if (event.get_button() === Clutter.BUTTON_SECONDARY) {
@@ -1135,7 +1140,7 @@ export class IslandView {
             const prompt=act.body||act.subtitle||'';
             const charsPerLine=Math.max(12,Math.floor(((Number(this._config?.islandCardWidth)||640)-160)/font));
             const promptLines=Math.max(1,Math.ceil(prompt.length/charsPerLine),prompt.split('\n').length);
-            const height=Math.min(620,Math.max(120,Math.ceil(68+promptLines*(font+6)+rows*(font+9)+((act.actions?.length||0)+(act.canDismiss?1:0))*42+(act.agentInteraction==='input'?42:0)+40)));
+            const height=Math.min(620,Math.max(120,Math.ceil(68+promptLines*(font+6)+rows*(font+9)+((act.actions?.length||0)+(act.canDismiss?1:0))*42+(['input','form','multi'].includes(act.agentInteraction)?52:0)+40)));
             rec.root.set_style('height: '+height+'px; min-height: '+height+'px; max-height: '+height+'px;');
         }else{
             if(rec.actionsBox!==rec.normalActionsBox){
@@ -1245,7 +1250,47 @@ export class IslandView {
             count++;
         }
 
-        for (const item of actions) {
+        const multi = act.agentInteraction === 'multi';
+        const form = act.agentInteraction === 'form';
+        if (multi || form) {
+            const selected = new Set();
+            const fields = new Map();
+            const submit = new St.Button({label:'提交', style_class:'ls-island-mini-action',
+                reactive:true, can_focus:true, x_expand:true});
+            for (const item of actions) {
+                if (form) {
+                    const entry = new St.Entry({hint_text:item.label, accessible_name:item.label,
+                        style_class:'ls-island-reply-entry',can_focus:true,x_expand:true});
+                    entry.clutter_text.set_max_length(120);
+                    fields.set(item.id,entry);
+                    rec.actionsBox.add_child(entry);
+                } else {
+                    const toggle = new St.Button({label:'○  '+item.label,reactive:true,
+                        can_focus:true,x_expand:true,style_class:'ls-island-mini-action ls-island-choice'});
+                    toggle.connect('clicked',()=>{
+                        if (!selected.delete(item.id)) selected.add(item.id);
+                        toggle.label=(selected.has(item.id)?'✓  ':'○  ')+item.label;
+                        submit.label='提交 · '+selected.size+' 项';
+                    });
+                    rec.actionsBox.add_child(toggle);
+                }
+            }
+            submit.connect('clicked',()=>{
+                const value = form ? Object.fromEntries([...fields].map(([id,entry])=>[id,entry.get_text().trim()])) : [...selected];
+                if (form && Object.values(value).some(x=>!x || x.length>120)) {
+                    submit.label='请填写全部字段，每项不超过 120 字符';
+                    return;
+                }
+                if (multi && !value.length) {
+                    submit.label='请至少选择一项';
+                    return;
+                }
+                this._callbacks.onInvokeDbusAction?.(rec.activity,value);
+            });
+            rec.actionsBox.add_child(submit);
+            count += actions.length+1;
+        }
+        for (const item of (multi || form) ? [] : actions) {
             const btn = new St.Button({
                 label: item.label,
                 style_class: act.agentInteraction === 'choice'
@@ -1792,7 +1837,9 @@ export class IslandView {
             return;
         const now = Date.now();
         const hard = this._toastHardDeadlineMs || (now + 8000);
-        if (this._replyTarget || this._draggingCard) {
+        if (this._replyTarget || this._draggingCard ||
+            [...this._cardMap.values()].some(r=>r.activity?.agentInteraction==='form' &&
+                r.actionsBox.get_children().some(child=>child instanceof St.Entry && child.clutter_text.has_key_focus()))) {
             this._toastHardDeadlineMs = now + 3000;
             this._toastDwellDeadlineMs = now + 1500;
             this._toastTimerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {

@@ -114,6 +114,10 @@ export class IslandController {
         }
 
         this._view = new IslandView({
+            onPinActivity: act => {
+                this._preferredId = this._preferredId === act.id ? null : act.id;
+                this._recompute(true);
+            },
             onTogglePlay: busName => this._togglePlay(busName),
             onNext: busName => this._nextTrack(busName),
             onPrevious: busName => this._prevTrack(busName),
@@ -329,7 +333,7 @@ export class IslandController {
             powerEvents: config.islandEnablePowerEvents !== false,
             usbMount: config.islandEnableUsbMount !== false,
             network: Boolean(config.islandEnableNetwork),
-            privacy: config.islandEnablePrivacy !== false,
+            privacy: config.islandEnablePrivacy !== false || config.islandPrivateSharing,
         });
 
         this._workflow.configure({
@@ -426,7 +430,9 @@ export class IslandController {
         const notifList = this._config.islandEnableNotifications !== false
             ? this._notifications.getActivities()
             : [];
-        if (this._config.islandPrivateNotifications) {
+        const privateMode = this._config.islandPrivateNotifications ||
+            (this._config.islandPrivateSharing && this._privacyState?.screenShareActive);
+        if (privateMode) {
             for (const n of notifList) {
                 n.title = '新通知';
                 n.body = n.otpCode = '';
@@ -463,10 +469,12 @@ export class IslandController {
             this._clock.sync(true);
 
         this._view.render({
-            config: this._config,
+            config: privateMode ? {...this._config, islandPrivateNotifications:true} : this._config,
             effectiveMode: this._effectiveMode,
             activity: current,
-            pillPresentation: agentPillPresentation(current, list, this._preferredId),
+            pillPresentation: this._preferredId && current
+                ? {...current,title:'◆ '+current.title}
+                : agentPillPresentation(current, list, this._preferredId),
             idleActivity: idle,
             activities: list,
             unreadNotifCount: this._notifications.getUnreadCount(),

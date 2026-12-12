@@ -50,6 +50,9 @@ class Tests(unittest.TestCase):
         choices=[{'id':'code','label':'编写代码'},{'id':'paper','label':'分析论文'},{'id':'cancel','label':'取消任务'}]
         response=self.req('tools/call',{'name':'ask','arguments':{'title':'接下来做什么？','mode':'choice','options':choices}})
         self.assertEqual(response['result']['structuredContent']['options'],choices)
+        for mode in ('multi','form'):
+            r=self.req('tools/call',{'name':'ask','arguments':{'title':'Demo','mode':mode,'options':choices}})
+            self.assertEqual(r['result']['structuredContent']['options'],choices)
         for invalid in ([{'label':'a','value':'b'},{'label':'b','value':'c'}],['a','b'],[{'id':'a','label':'a'}]):
             self.assertTrue(self.req('tools/call',{'name':'ask','arguments':{'title':'test','mode':'choice','options':invalid}})['result']['isError'])
     def test_framing(self):

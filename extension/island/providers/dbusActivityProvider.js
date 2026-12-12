@@ -367,7 +367,7 @@ export class DbusActivityProvider {
                 'checklist-component',
                 'agent-task-aggregation',
                 'quiet-renewal',
-                'one-shot-interaction',
+                'one-shot-interaction', 'multi-form-v1',
                 'token-scoped-wait',
                 'private-reply',
                 'partial-update',
