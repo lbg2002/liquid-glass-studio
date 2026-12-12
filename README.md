@@ -2,6 +2,8 @@
 
 面向 **Ubuntu 26.04+ / GNOME Shell 50（Wayland / X11）** 打造的低功耗 **iOS 27 清透液态玻璃（Liquid Glass）+ 灵动岛 2.0（Dynamic Island）+ 边缘吸附文件中转站（Drop Hub）** 桌面引擎与 GTK4/Libadwaita 可视化管理套件。
 
+> [3.0.1 工程与体验评审](docs/REVIEW-2026-12-12.md) · 问题定位、优化优先级与验收方法
+
 > **核心设计原则**
 > - **默认清透冰晶（Zero Shimmer）**：默认风格采用克制通透的 frosted 冰晶玻璃质感与通栏贴顶玻璃栏，**默认关闭高调彩虹流光**，长时间使用看字不刺眼。
 > - **触碰即渲 · 闲置零开销（Touch-to-Render）**：不做后台全局指针轮询、不跑常驻 GPU 动画；鼠标离开交互区并完成回弹（默认 `260 ms`）后自动从场景树卸载 `Clutter.Effect` 着色器。
