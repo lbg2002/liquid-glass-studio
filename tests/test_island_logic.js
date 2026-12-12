@@ -353,3 +353,16 @@ print('AGENT_PILL_GROUP_OK');
 assert(resolveAutomationOverrides({islandFocusApps:'Wps, Code'},{focusIds:['code']}).suppressNonCriticalToast,'focus case');
 assert(!resolveAutomationOverrides({islandFocusApps:'Code'},{focusIds:['codex']}).suppressNonCriticalToast,'exact application only');
 assert(!resolveAutomationOverrides({islandEnableAutomation:false,islandFocusApps:'Code'},{focusIds:['code']}).suppressNonCriticalToast,'automation disabled');
+
+import {overlayMotion} from '../extension/island/islandLogic.js';
+{
+    const cfg={islandAnimationStyle:'fluid',islandCardWidth:640};
+    const open=overlayMotion(cfg,true,240);
+    const close=overlayMotion(cfg,false,240);
+    if(open.scaleX!==0.38 || close.scaleX!==open.scaleX || close.duration>=open.duration ||
+       overlayMotion(cfg,true,2000).scaleX!==0.88 ||
+       overlayMotion({...cfg,reduceMotion:true},true,200).duration!==0 ||
+       overlayMotion(cfg,true,240,true).slide ||
+       !overlayMotion({},true,200).spring)
+        throw Error('overlay motion bounds');
+}

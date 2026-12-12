@@ -13,6 +13,7 @@ import { LiquidLensOverlayEffect } from '../effects/liquidLensEffect.js';
 import { parseRgbaColor, resolveShimmerColors } from '../shared/presets.js';
 import {
     computePillGlowCss,
+    overlayMotion,
     formatMs,
     normalizeIdleStyle,
     idleWeatherColor,
@@ -1739,6 +1740,9 @@ export class IslandView {
 
     _reconcileCards(cards) {
         const wantIds = new Set(cards.map(c => c.id));
+        const animateInsertion=this._overlay?.visible && this._overlay.opacity===255 &&
+            this._cardMap.size>0 && !this._draggingCard && !this._replyTarget;
+        let motion;
         if(this._replyTarget&&!cards.some(c=>c.id===this._replyTarget.id&&c.agentGeneration===this._replyTarget.agentGeneration)){
             this._replyTarget=null;this._replyEntry.set_text('');this._replyRow.visible=false;
         }
@@ -1761,6 +1765,15 @@ export class IslandView {
                 rec = this._createCardRecord(act);
                 this._cardMap.set(act.id, rec);
                 this._stackBox.insert_child_at_index(rec.root, i);
+                if (animateInsertion && i<3) {
+                    motion ??= this._animationSpec(true);
+                    if (motion.duration && motion.slide) {
+                        rec.root.opacity=0;
+                        rec.root.translation_y=-9;
+                        rec.root.ease({opacity:255, translation_y:0, duration:Math.min(190,motion.duration),
+                            mode:Clutter.AnimationMode.EASE_OUT_CUBIC});
+                    }
+                }
             } else if (this._stackBox.get_child_at_index(i) !== rec.root) {
                 this._stackBox.set_child_at_index(rec.root, i);
             }
@@ -1918,7 +1931,10 @@ export class IslandView {
         const overlayW = Math.min(rawCardW + 44, Math.max(300, monitor.width - 16));
         const footerReserve = this._footerRow?.visible ? 44 : 14;
         const maxScrollH = Math.max(160, Math.min(Math.round(cardH * 4 + 68), monitor.height - panelH - footerReserve - 24));
-        this._scrollView?.set_style(`max-height: ${maxScrollH}px;`);
+        if(this._scrollView && this._scrollHeightLimit!==maxScrollH) {
+            this._scrollHeightLimit=maxScrollH;
+            this._scrollView.set_style(`max-height: ${maxScrollH}px;`);
+        }
         if (Math.round(this._overlay.get_width()) !== Math.round(overlayW))
             this._overlay.set_width(overlayW);
 
@@ -1993,7 +2009,12 @@ export class IslandView {
 
             const type = event.type();
             if (type === Clutter.EventType.KEY_PRESS && event.get_key_symbol() === Clutter.KEY_Escape) {
-                this.collapse(false);
+                if(this._tools?.activeTool && !this._autoWeather) {
+                    this._tools.closeTool();
+                    this._tools.sync(this._config,'expanded');
+                    this._syncWeatherGlass();
+                    this._positionOverlay();
+                } else this.collapse(false);
                 return Clutter.EVENT_STOP;
             }
 
@@ -2147,16 +2168,11 @@ export class IslandView {
     }
 
     _animationSpec(opening) {
-        const style = this._config?.islandAnimationStyle || 'spring';
-        const disabled = this._config?.reduceMotion || style === 'none';
-        const duration = disabled ? 0 : Math.max(150, Math.min(600, Number(this._config?.islandAnimationDurationMs) || 300));
-        const mode = style === 'spring' && opening ? Clutter.AnimationMode.EASE_OUT_BACK :
+        const lowPower=this._config?.batteryAnimation || ['paused','eco-css'].includes(this._effectiveMode);
+        const spec=overlayMotion(this._config,opening,this._button?.get_width(),lowPower);
+        spec.mode=spec.spring ? Clutter.AnimationMode.EASE_OUT_BACK :
             opening ? Clutter.AnimationMode.EASE_OUT_CUBIC : Clutter.AnimationMode.EASE_IN_CUBIC;
-        const fade = style === 'fade' || disabled;
-        return {duration: opening ? duration : Math.round(duration * 0.75), mode,
-            scaleX: fade ? 1 : opening ? 0.90 : 0.94,
-            scaleY: fade ? 1 : opening ? 0.78 : 0.86,
-            offset: fade ? 0 : -10};
+        return spec;
     }
 
     _stopIdleAnimation() {

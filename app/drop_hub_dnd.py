@@ -259,7 +259,9 @@ class DropHubDndController:
         on_drop_text: Callable[[str], int],
         get_drag_items: Callable[[Optional[str]], list[HubItem]],
         on_drag_out_state: Callable[[bool, list[str], bool], None],
+        cached_thumb=None,
     ):
+        self._cached_thumb = cached_thumb
         self._is_dragging_out = is_dragging_out
         self._on_drag_hover = on_drag_hover
         self._drop_handlers = {
@@ -341,11 +343,20 @@ class DropHubDndController:
             nonlocal active
             active = True
             self._on_drag_out_state(True, ids.copy(), False)
-            if thumb_path:
+            if len(ids) > 1 and _drag is not None:
                 try:
-                    pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(thumb_path, 48, 48, True)
-                    source.set_icon(Gdk.Texture.new_for_pixbuf(pixbuf), 24, 24)
+                    badge = Gtk.Label(label=f'{len(ids)} 项')
+                    badge.add_css_class('hub-drag-count')
+                    Gtk.DragIcon.get_for_drag(_drag).set_child(badge)
                     return
+                except Exception as error:
+                    _debug(error)
+            if thumb_path and self._cached_thumb:
+                try:
+                    pixbuf = self._cached_thumb(thumb_path)
+                    if pixbuf is not None:
+                        source.set_icon(Gdk.Texture.new_for_pixbuf(pixbuf), 20, 20)
+                        return
                 except Exception as error:
                     _debug(error)
             display = widget.get_display()
@@ -372,6 +383,7 @@ class DropHubDndController:
         source.connect('prepare', prepare)
         source.connect('drag-begin', drag_begin)
         source.connect('drag-cancel', drag_cancel)
-        source.connect('drag-end', lambda _source, _drag, _delete_data: finish_drag(False))
+        source.connect('drag-end', lambda _source, drag, _delete_data:
+                       finish_drag(drag is not None and not drag.get_selected_action()))
         widget.add_controller(source)
         return source

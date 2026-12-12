@@ -520,11 +520,12 @@ class HubStore:
     def selected_count(self) -> int:
         return sum(1 for it in self.items if it.selected)
 
-    def get_drag_items(self, anchor_id: Optional[str] = None) -> list[HubItem]:
-        selected = [it for it in self.items if it.selected]
+    def get_drag_items(self, anchor_id: Optional[str] = None, visible=None) -> list[HubItem]:
+        items = [i for i in self.items if visible is None or i.id in visible]
+        selected = [it for it in items if it.selected]
         if anchor_id is None:
-            return selected if selected else list(self.items)
-        anchor = next((it for it in self.items if it.id == anchor_id), None)
+            return selected or items
+        anchor = next((it for it in items if it.id == anchor_id), None)
         if anchor is None:
             return []
         if anchor.selected and len(selected) > 1:
@@ -689,30 +690,6 @@ def safe_zip_items(items: Sequence[HubItem], out_dir: str | Path, skipped=None) 
         except OSError:
             pass
         return None
-
-def export_files(paths, folder, prefix=''):
-    """Create copies exclusively. Existing destinations are never overwritten."""
-    import shutil
-    if '/' in prefix or chr(0) in prefix:
-        raise ValueError('名称不能包含路径分隔符')
-    done = 0
-    for n, path in enumerate(paths, 1):
-        src = Path(path)
-        dst = Path(folder) / (f'{prefix}-{n:03d}{src.suffix}' if prefix else src.name)
-        try:
-            if not src.is_file() or src.is_symlink():
-                continue
-            with src.open('rb') as inp, dst.open('xb') as out:
-                try:
-                    shutil.copyfileobj(inp, out)
-                    out.flush()
-                except OSError:
-                    dst.unlink(missing_ok=True)
-                    raise
-            done += 1
-        except OSError:
-            continue
-    return done
 
 def duplicates(items):
     """Compare only regular files of equal size, never mutate the source."""

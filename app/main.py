@@ -636,7 +636,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         self._add_switch_row(g_main, 'island-signature-bold', '签名粗体', '仅签名模式生效')
         self._add_slider_row(g_main, 'island-whale-period-sec', '鲸游周期', '越长游动越慢，开启自动化后电池供电时降为 5 次/秒', 30, 90, 2, is_int=True, unit='秒', mark_custom=False)
         self._add_combo_row(g_main, 'island-expand-trigger', '通知展开方式', '悬浮展开不抢占桌面输入，点击模式保留原行为', [['hover','鼠标悬浮'],['click','鼠标点击']])
-        self._add_combo_row(g_main, 'island-animation-style', '过渡动画', '保留原有液态玻璃与磨砂渲染', [['spring','弹性展开'],['smooth','平滑伸缩'],['fade','柔和渐变'],['none','无动画']])
+        self._add_combo_row(g_main, 'island-animation-style', '过渡动画', '保留原有液态玻璃与磨砂渲染', [['spring','弹性展开'],['fluid','胶囊舒展'],['smooth','平滑伸缩'],['fade','柔和渐变'],['none','无动画']])
         self._add_slider_row(g_main, 'island-animation-duration-ms', '展开动画时长',
             '使用系统减少动态效果设置时自动关闭动画', 150, 600, 50, is_int=True, unit='ms', mark_custom=False)
         self._row_panel_dbl = self._add_combo_row(
@@ -861,8 +861,8 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             '拖出文件到目标应用后自动移出中转站',
             '开启后文件一旦成功拖出使用即自动清理条目；关闭则保留条目以便反复多次拖出',
         )
-        self._add_combo_row(g_hub, 'drop-hub-expiry', '临时副本保留时间',
-            '展开时清理过期的未固定文本和临时图片，保留外部文件与固定项',
+        self._add_combo_row(g_hub, 'drop-hub-expiry', '临时图片与文字保留时间',
+            '仅清理未固定的文字和无路径图片。拖入的文件只记录路径，原件留在原处。',
             [('off','关闭'),('hour','1 小时'),('day','1 天'),('week','7 天')])
         hub_page = g_hub
 

@@ -529,7 +529,7 @@ class SettingsBridge:
             'island-weather-card-mode': ('auto','weekly','hourly','current'),
             'island-idle-style': ('fish','whale','weather','hidden','wave','signature','minimal'),
             'island-expand-trigger': ('hover','click'),
-            'island-animation-style': ('spring','smooth','fade','none'),
+            'island-animation-style': ('spring','fluid','smooth','fade','none'),
         }
         validated = []
         for key, val in data.items():

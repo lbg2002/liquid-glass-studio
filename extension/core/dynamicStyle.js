@@ -388,9 +388,10 @@ export class DynamicStyle {
     font-weight: 600;
     background-color: ${chipBg};
     color: ${fgPrimary};
-    transition-duration: 140ms;
+    transition-duration: ${Math.min(140,durationMs)}ms;
 }
 
+.ls-island-mini-action:focus,
 .ls-island-mini-action:hover {
     background-color: ${chipHoverBg};
 }
@@ -555,13 +556,23 @@ export class DynamicStyle {
     border-radius: 999px;
     background-color: transparent;
     color: ${fgMuted};
-    transition-duration: 120ms;
+    transition-duration: ${Math.min(120,durationMs)}ms;
 }
 
+.ls-island-tool-icon-btn:focus,
 .ls-island-tool-icon-btn:hover,
 .ls-island-tool-icon-btn-active {
     background-color: ${chipHoverBg};
     color: ${fgPrimary};
+}
+
+.ls-island-tool-icon-btn-active {
+    color: #a3d9ff;
+    background-color: rgba(62, 145, 238, 0.23);
+}
+
+.ls-island-tool-icon-btn:active, .ls-island-mini-action:active {
+    background-color: rgba(70, 148, 238, 0.34);
 }
 
 .ls-island-tool-header {

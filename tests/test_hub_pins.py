@@ -2,7 +2,7 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app'))
-from drop_hub_logic import HubStore, export_files
+from drop_hub_logic import HubStore, build_drag_payloads
 
 with TemporaryDirectory() as directory:
     base = Path(directory)
@@ -18,11 +18,17 @@ with TemporaryDirectory() as directory:
     assert len(restored.items) == 1 and restored.items[0].pinned
     src = base / 'test.md'
     src.write_text('one')
-    assert export_files([src], base, 'paper') == 1
-    src.write_text('two')
-    assert export_files([src], base, 'paper') == 0
-    assert (base/'paper-001.md').read_text() == 'one'
-    assert src.read_text() == 'two'
+    restored.add_paths([src, src])
+    f = next(i for i in restored.items if i.path)
+    restored.set_selected(a.id, True)
+    assert restored.get_drag_items(None, {f.id}) == [f]
+    assert not restored.get_drag_items(a.id, {f.id})
+    assert not restored.get_drag_items(None, set())
+    src.write_text('latest')
+    assert build_drag_payloads([f])['uris'] == [src.as_uri()]
+    assert sorted(x.name for x in restored.temp_dir.iterdir()) == ['state.json']
+    restored.remove_ids([f.id])
+    assert src.read_text() == 'latest'
 print('HUB_PINS_OK')
 
 from drop_hub_logic import duplicates
