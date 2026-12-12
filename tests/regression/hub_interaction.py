@@ -13,7 +13,7 @@ fake_glib = Mock()
 fake_glib.get_monotonic_time.return_value = 1000000
 fake_glib.timeout_add.return_value = 1
 repo = SimpleNamespace(Gdk=Mock(), GdkPixbuf=Mock(), Gio=Mock(), GLib=fake_glib,
-                       Gtk=SimpleNamespace(ApplicationWindow=object, Application=object),
+                       Gtk=SimpleNamespace(ApplicationWindow=object, Application=object, Label=Mock(), Separator=Mock()),
                        Pango=Mock(), GLibUnix=Mock())
 with patch.dict(sys.modules, {'gi':Mock(), 'gi.repository':repo, 'cairo':Mock(),
                              'drop_hub_dnd':Mock(), 'drop_hub_reveal':Mock()}):
@@ -88,3 +88,18 @@ with TemporaryDirectory() as root:
     win._schedule_collapse(100)
     assert not win._collapse_timer_id
 print('HUB_TILE_ACTIONS_OK')
+
+# The drop surface must be active immediately, even while the child slides in.
+for dragging, animations, duration in [(False, True, 230), (True, True, 165), (True, False, 0)]:
+    win = Mock(_expanded=False, _drag_over=dragging, _hover_expand_id=0,
+               _settings=None, _pinned=False)
+    win.get_settings.return_value.get_property.return_value = animations
+    win.store.expire_copies.return_value = False
+    DropHubWindow.set_expanded(win, True)
+    win._reveal.set_transition_duration.assert_called_once_with(duration)
+    win._reveal.set_reveal_child.assert_called_once_with(True)
+    win._update_input_region.assert_called_once()
+    DropHubWindow.set_expanded(win, False)
+    win._reveal.set_transition_duration.assert_called_with(165 if animations else 0)
+    win._reveal.set_reveal_child.assert_called_with(False)
+print('HUB_REVEAL_TIMING_OK')

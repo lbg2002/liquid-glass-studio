@@ -1,8 +1,8 @@
 // Normalized travel is measured across the space left after fitting the drawer.
 export const EDGE_SIZES = {
-    right: {width: 440, height: 376},
-    left: {width: 440, height: 376},
-    top: {width: 560, height: 276},
+    right: {width: 108, height: 520},
+    left: {width: 108, height: 520},
+    top: {width: 560, height: 108},
 };
 
 export function dockPoint(mon, panel, edge, offset, size = EDGE_SIZES[edge]) {

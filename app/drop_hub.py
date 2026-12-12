@@ -58,302 +58,101 @@ window.hub-window {
     border: none;
 }
 
+@define-color dock_accent @theme_selected_bg_color;
+@define-color dock_ink @theme_fg_color;
+@define-color dock_base @theme_bg_color;
+
 .hub-handle {
-    background: linear-gradient(145deg, rgba(45, 55, 74, 0.97), rgba(13, 17, 26, 0.96));
-    transition: background-color 120ms ease-out, border-color 120ms ease-out;
-    border: 1px solid rgba(255, 255, 255, 0.34);
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.38);
-    padding: 0 10px;
-    color: #F4F8FF;
+    background: alpha(@dock_base, 0.84);
+    border: 1px solid alpha(@dock_ink, 0.21);
+    border-radius: 14px;
+    box-shadow: 0 2px 9px rgba(0,0,0,0.16);
+    color: @dock_ink;
 }
-.hub-handle.edge-right {
-    border-radius: 14px 0 0 14px;
-    border-right: none;
-    padding: 8px 0;
+.hub-handle.edge-left { border-radius: 0 14px 14px 0; }
+.hub-handle.edge-right { border-radius: 14px 0 0 14px; }
+.hub-handle.edge-top { border-radius: 0 0 14px 14px; }
+.hub-handle.idle-ghost { background: alpha(@dock_base, 0.50); }
+.hub-handle-grip { background: alpha(@dock_ink, 0.62); border-radius: 8px; }
+.hub-handle.has-items .hub-handle-grip { background: @dock_accent; }
+.hub-handle.armed, .hub-handle:hover {
+    background: alpha(@dock_accent, 0.82);
+    border-color: alpha(white,0.58);
+    box-shadow: 0 0 12px alpha(@dock_accent,0.44);
 }
-.hub-handle.edge-left {
-    border-radius: 0 14px 14px 0;
-    border-left: none;
-    padding: 8px 0;
+.hub-handle.armed .hub-handle-grip, .hub-handle:hover .hub-handle-grip { background: white; }
+.hub-drawer, .hub-grid, .hub-drawer scrolledwindow, .hub-drawer viewport {
+    background: transparent;
+    border: none;
+    box-shadow: none;
 }
-.hub-handle.edge-top {
-    border-radius: 0 0 15px 15px;
-    border-top: none;
+.hub-drawer { padding: 6px; }
+.hub-handle, .hub-cell, .hub-tools, .hub-drag-pill, .hub-empty-icon {
+    transition: background-color 150ms ease-out, border-color 150ms ease-out, box-shadow 150ms ease-out;
 }
-.hub-handle.has-items {
-    border-color: rgba(123, 224, 255, 0.78);
+.hub-tools, .hub-cell, .hub-drag-pill, .hub-empty-icon {
+    background: alpha(@dock_base, 0.84);
+    color: @dock_ink;
+    border: 1px solid alpha(@dock_ink,0.14);
+    border-radius: 21px;
+    box-shadow: 0 3px 8px rgba(0,0,0,0.16);
 }
-.hub-handle.dropping {
-    background: linear-gradient(180deg, rgba(44, 78, 108, 0.96), rgba(24, 48, 72, 0.98));
-    border-color: #7BE0FF;
+.hub-tools { padding: 3px; border-radius: 24px; }
+.hub-cell { margin: 4px; }
+.hub-drag-pill { padding: 5px; }
+.hub-empty-icon { padding: 12px; color: @dock_accent; }
+.hub-cell:hover, .hub-drag-pill:hover {
+    background: alpha(@dock_base,0.98);
+    border-color: alpha(@dock_accent,0.7);
 }
-.hub-handle.expanded {
-    background: linear-gradient(180deg, rgba(54, 66, 92, 0.94), rgba(32, 39, 56, 0.96));
-    border-color: rgba(123, 224, 255, 0.65);
+.hub-cell.selected, .hub-drawer.sending .hub-drag-pill {
+    background: alpha(mix(@dock_base,@dock_accent,0.22),0.95);
+    border-color: @dock_accent;
+    box-shadow: inset 0 0 0 1px @dock_accent;
 }
-.hub-handle.idle-ghost {
-    background: rgba(20, 25, 35, 0.48);
-    border: 1px solid rgba(255, 255, 255, 0.34);
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.16);
-    padding: 0;
-    min-height: 0;
+.hub-drawer.dropping .hub-cell, .hub-drawer.dropping .hub-empty-icon,
+.hub-drawer.dropping .hub-tools {
+    border-color: @dock_accent;
+    box-shadow: 0 0 9px alpha(@dock_accent,0.40);
+}
+.hub-tile, .hub-tile:hover, .hub-tile:checked, .hub-tile:active,
+.hub-more > button, .hub-tools button {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    color: @dock_ink;
+    border-radius: 18px;
     min-width: 0;
-}
-.hub-handle.edge-right.idle-ghost {
-    border-radius: 8px 0 0 8px;
-    border-right: none;
-}
-.hub-handle.edge-left.idle-ghost {
-    border-radius: 0 8px 8px 0;
-    border-left: none;
-}
-.hub-handle.edge-top.idle-ghost {
-    border-radius: 0 0 8px 8px;
-    border-top: none;
-}
-
-.hub-handle.idle-ghost.has-items {
-    background-color: rgba(43, 121, 184, 0.85);
-    border-color: rgba(167, 233, 255, 0.82);
-}
-.hub-handle.idle-ghost:hover {
-    background-color: rgba(58, 152, 222, 0.95);
-    border-color: #c1efff;
-}
-.hub-handle.has-items:hover {
-    box-shadow: 0 0 14px rgba(96, 192, 255, 0.48);
-}
-.hub-handle.armed, .hub-handle.idle-ghost.armed {
-    background: rgba(55, 162, 229, 0.96);
-    border-color: #c5f6ff;
-    box-shadow: 0 0 17px rgba(61, 179, 255, 0.75);
-}
-.hub-handle-grip {
-    background-color: rgba(255, 255, 255, 0.78);
-    border-radius: 99px;
-}
-.hub-handle.idle-ghost .hub-handle-grip {
-    background-color: rgba(255, 255, 255, 0.62);
-}
-.hub-handle.has-items .hub-handle-grip,
-.hub-handle.dropping .hub-handle-grip {
-    background-color: #7BE0FF;
-}
-.hub-handle-title {
-    font-size: 12px;
-    font-weight: 700;
-    color: rgba(244, 248, 255, 0.94);
-}
-.hub-handle-count {
-    font-size: 10.5px;
-    font-weight: 800;
-    color: #0D131D;
-    background-color: #7BE0FF;
-    border-radius: 99px;
-    padding: 1px 2px;
-    min-width: 14px;
-}
-
-.hub-drawer {
-    background: linear-gradient(160deg, #202531, #10131b);
-    border: 1px solid rgba(255, 255, 255, 0.24);
-    border-radius: 22px;
-    box-shadow: 0 10px 22px rgba(0, 0, 0, 0.36);
-    padding: 10px 12px;
-    color: #F6F9FF;
-}
-.hub-drawer.edge-top {
-    border-radius: 0 0 22px 22px;
-    border-top: none;
-}
-.hub-drawer.edge-left {
-    border-radius: 0 22px 22px 0;
-    border-left: none;
-}
-.hub-drawer.edge-right {
-    border-radius: 22px 0 0 22px;
-    border-right: none;
-}
-.hub-drawer.dropping {
-    border-color: #7BE0FF;
-    box-shadow: inset 0 0 0 1px rgba(123,224,255,0.58);
-    background: linear-gradient(160deg, rgba(34, 54, 78, 0.95), rgba(22, 34, 52, 0.97));
-}
-.hub-drawer.dropping.edge-top {
-    border-top: none;
-}
-.hub-drawer.dropping.edge-left {
-    border-left: none;
-}
-.hub-drawer.dropping.edge-right {
-    border-right: none;
-}
-
-.hub-title {
-    font-size: 15px;
-    font-weight: 700;
-    color: #F7FAFF;
-}
-.hub-badge {
-    background-color: rgba(123, 224, 255, 0.22);
-    border: 1px solid rgba(123, 224, 255, 0.36);
-    color: #93E8FF;
-    border-radius: 99px;
-    padding: 2px 8px;
-    font-size: 11.5px;
-    font-weight: 700;
-}
-.hub-status {
-    font-size: 12px;
-    font-weight: 600;
-    color: #A6ECFF;
-    background: rgba(123, 224, 255, 0.12);
-    border: 1px solid rgba(123, 224, 255, 0.24);
-    border-radius: 10px;
-    padding: 4px 10px;
-}
-
-.hub-icon-btn.pinned,
-.hub-icon-btn.active {
-    background: rgba(123, 224, 255, 0.28);
-    border-color: rgba(123, 224, 255, 0.65);
-    color: #A6ECFF;
-}
-
-.hub-empty-box {
-    border: none;
-    border-radius: 16px;
-    padding: 8px;
-    background: transparent;
-}
-.hub-drawer.dropping .hub-empty-box {
-    border-color: #7BE0FF;
-    background: rgba(123, 224, 255, 0.12);
-}
-.hub-empty-title {
-    font-size: 14px;
-    font-weight: 600;
-    color: rgba(246, 250, 255, 0.96);
-}
-.hub-empty-sub {
-    font-size: 12px;
-    color: rgba(218, 228, 244, 0.76);
-}
-
-.hub-grid, .hub-grid > flowboxchild {
-    background: transparent;
+    min-height: 0;
     padding: 0;
-    border: none;
-    box-shadow: none;
 }
-.hub-cell {
-    padding: 0;
-    border-radius: 16px;
-    border: 1px solid transparent;
-    background: transparent;
-    box-shadow: none;
+.hub-tile, .hub-tile:hover, .hub-tile:checked, .hub-tile:active { padding: 9px; }
+.hub-tools button { min-width: 30px; min-height: 30px; }
+.hub-tools button:hover, .hub-tools button.pinned, .hub-tools button:checked {
+    background: alpha(@dock_accent,0.20);
 }
-.hub-cell:hover { background: rgba(255,255,255,0.075); }
-.hub-cell.selected {
-    background: rgba(75, 150, 255, 0.19);
-    border-color: rgba(112, 177, 255, 0.75);
-}
-.hub-tile, .hub-tile:hover, .hub-tile:checked, .hub-tile:active {
-    background: transparent;
-    border: none;
-    box-shadow: none;
-    text-shadow: none;
-    padding: 12px 3px 8px;
-    color: #f1f4fa;
-    font-size: 12px;
-    font-weight: 500;
-    border-radius: 15px;
-}
-.hub-tile:focus-visible { outline: 2px solid #92c4ff; outline-offset: -2px; }
 .hub-more > button {
-    padding: 1px;
-    min-width: 20px;
-    min-height: 20px;
-    background: transparent;
-    color: #b8c5d9;
-    border: none;
-    box-shadow: none;
+    background: alpha(@dock_base,0.92);
+    min-width: 18px;
+    min-height: 18px;
     border-radius: 9px;
 }
-.hub-more > button:hover { background: rgba(255,255,255,0.16); color: white; }
-.hub-check { background: #3886f6; color: white; padding: 2px; border-radius: 12px; }
-.hub-star { color: #ffce70; }
-.hub-popover > contents {
-    background: #202632;
-    padding: 5px;
-    border: 1px solid rgba(255,255,255,0.15);
-    border-radius: 16px;
-    color: #f3f6fd;
+.hub-more > button:hover, .hub-check {
+    color: @theme_selected_fg_color;
+    background: @dock_accent;
 }
-.hub-popover button {
-    background: transparent;
-    color: #f3f6fd;
-    padding: 6px 12px;
-    box-shadow: none;
-    border: none;
-    border-radius: 9px;
-}
-.hub-popover button:hover { background: rgba(130,177,244,0.20); }
-.hub-popover button.remove { color: #ff999b; }
-.hub-drawer searchentry, .hub-drawer dropdown > button {
-    background: #282e39;
-    color: #eef3ff;
-    border: 1px solid rgba(255,255,255,0.12);
-    border-radius: 12px;
-    box-shadow: none;
-}
-.hub-drawer searchentry text { color: #eef3ff; }
-.hub-drawer searchentry placeholder { color: #acb8cb; }
-.hub-icon-btn, .hub-head-menu > button {
-    min-height: 28px;
-    min-width: 28px;
+.hub-check { padding: 2px; border-radius: 12px; }
+.hub-star { color: #eaa52b; }
+.hub-stack-tile, .hub-drag-count {
+    background: @dock_base;
+    color: @dock_ink;
     padding: 2px;
-    background: transparent;
-    color: #d8e2f1;
-    border: none;
-    box-shadow: none;
-    border-radius: 10px;
+    border-radius: 7px;
+    border: 1px solid alpha(@dock_ink,0.2);
 }
-.hub-icon-btn:hover, .hub-head-menu > button:hover { background: rgba(255,255,255,0.10); }
-.hub-head-title { color: #f5f8ff; font-size: 16px; font-weight: 700; }
-.hub-empty-icon { color: #87bcff; }
-.hub-drag-pill {
-    background: linear-gradient(135deg, rgba(123, 224, 255, 0.30), rgba(80, 165, 255, 0.26));
-    border: 1px solid rgba(123, 224, 255, 0.60);
-    border-radius: 16px;
-    padding: 4px 12px;
-    font-size: 13px;
-    font-weight: 700;
-    color: #E8FAFF;
-}
-.hub-stack-tile {
-    color: #d6f2ff;
-    background-color: #26394e;
-    border: 1px solid rgba(180, 224, 255, 0.78);
-    padding: 2px;
-    border-radius: 6px;
-    box-shadow: 1px 1px 3px rgba(0, 0, 0, 0.32);
-}
-.hub-drag-count {
-    color: white;
-    font-weight: 700;
-    padding: 8px 16px;
-    border-radius: 20px;
-    background-color: rgba(24, 83, 146, 0.95);
-    border: 1px solid rgba(172, 220, 255, 0.65);
-}
-.hub-drawer.sending .hub-drag-pill {
-    background: rgba(65, 196, 161, 0.26);
-    border-color: rgba(130, 243, 203, 0.75);
-}
-.hub-drag-pill:hover {
-    background: linear-gradient(135deg, rgba(123, 224, 255, 0.44), rgba(80, 165, 255, 0.38));
-}
+.hub-popover > contents { padding: 6px; border-radius: 16px; }
+.hub-popover button { padding: 5px 10px; border-radius: 9px; }
+.hub-popover button.remove { color: @error_color; }
 """
 
 
@@ -486,30 +285,12 @@ class DropHubWindow(Gtk.ApplicationWindow):
                 self._stop_lan_share()
             self._rebuild_list()
 
-    def _sync_drawer_margins(self) -> None:
-        if self._edge == 'top':
-            self._drawer.set_margin_top(0)
-            self._drawer.set_margin_start(10)
-            self._drawer.set_margin_end(10)
-            self._drawer.set_margin_bottom(14)
-        elif self._edge == 'left':
-            self._drawer.set_margin_top(10)
-            self._drawer.set_margin_start(0)
-            self._drawer.set_margin_end(14)
-            self._drawer.set_margin_bottom(10)
-        else:
-            self._drawer.set_margin_top(10)
-            self._drawer.set_margin_start(14)
-            self._drawer.set_margin_end(0)
-            self._drawer.set_margin_bottom(10)
-
     def _apply_edge_layout(self, edge: str) -> None:
         self._edge = edge
         self._win_w, self._win_h, self._handle_rect = compute_window_geometry(edge)
         self.set_default_size(self._win_w, self._win_h)
         self.set_size_request(self._win_w, self._win_h)
         self._overlay.set_size_request(self._win_w, self._win_h)
-        self._sync_drawer_margins()
         self._sync_transition()
 
         for cls in ('edge-right', 'edge-left', 'edge-top'):
@@ -522,14 +303,12 @@ class DropHubWindow(Gtk.ApplicationWindow):
             self._handle.set_halign(Gtk.Align.END if edge == 'right' else Gtk.Align.START)
             self._handle.set_valign(Gtk.Align.CENTER)
             self._handle_grip.set_size_request(4, 42)
-            self._handle_title.set_visible(False)
             self._handle_ico.set_visible(True)
         else:
             self._handle_inner.set_orientation(Gtk.Orientation.HORIZONTAL)
             self._handle.set_halign(Gtk.Align.CENTER)
             self._handle.set_valign(Gtk.Align.START)
             self._handle_grip.set_size_request(36, 4)
-            self._handle_title.set_visible(True)
             self._handle_ico.set_visible(True)
 
         self._collapse_btn.set_icon_name(
@@ -552,13 +331,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._drawer.add_css_class(f'edge-{self._edge}')
         self._drawer.set_hexpand(True)
         self._drawer.set_vexpand(True)
-        self._sync_drawer_margins()
 
-        self._status_lbl = Gtk.Label(label='', xalign=0)
-        self._status_lbl.add_css_class('hub-status')
-        self._status_lbl.set_ellipsize(Pango.EllipsizeMode.END)
-        self._status_lbl.set_visible(False)
-        self._drawer.append(self._status_lbl)
         self._rows = []
         self._search = Gtk.SearchEntry(placeholder_text='搜索文件、文字或来源')
         self._search.connect('changed', lambda *_: self._filter_rows())
@@ -570,25 +343,23 @@ class DropHubWindow(Gtk.ApplicationWindow):
         controls.append(self._search)
         self._controls = controls
         controls.set_visible(False)
-        self._drawer.append(controls)
+        controls.set_size_request(270, -1)
 
         self._scroll = Gtk.ScrolledWindow()
-        self._scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self._scroll.set_hexpand(True)
         self._scroll.set_vexpand(True)
-        self._list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self._list_box = Gtk.Box()
         self._scroll.set_child(self._list_box)
-        self._grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE,
-                                 homogeneous=True, column_spacing=4, row_spacing=5,
-                                 valign=Gtk.Align.START, hexpand=True)
-        self._grid.add_css_class('hub-grid')
-        self._grid.set_activate_on_single_click(False)
+        self._grid = Gtk.Box(spacing=1, css_classes=['hub-grid'])
+        wheel = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.BOTH_AXES)
+        wheel.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        wheel.connect('scroll', self._scroll_files)
+        self._scroll.add_controller(wheel)
         self._drawer.append(self._scroll)
 
         # Only show the group drag handle when more than one tile is visible.
-        self._batch_drag_lbl = Gtk.Label(label='按住拖出全部 (0)')
-        self._batch_drag_pill = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        self._batch_drag_pill.add_css_class('hub-drag-pill')
-        self._batch_drag_pill.set_halign(Gtk.Align.FILL)
+        self._batch_drag_pill = Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER,
+                                       css_classes=['hub-drag-pill'])
         self._batch_drag_pill.set_cursor_from_name('grab')
         self._stack = Gtk.Overlay(halign=Gtk.Align.END, hexpand=True, can_target=False)
         self._stack.set_child(Gtk.Box())
@@ -601,33 +372,34 @@ class DropHubWindow(Gtk.ApplicationWindow):
             self._stack.add_overlay(icon)
             self._stack_icons.insert(0, icon)
         self._stack_paths = {}
-        self._batch_drag_lbl.set_hexpand(True)
-        self._batch_drag_lbl.set_halign(Gtk.Align.START)
         self._batch_drag_pill.append(self._stack)
-        self._batch_drag_pill.append(self._batch_drag_lbl)
-        self._batch_drag_pill.set_tooltip_text('按住拖向任意应用（文件管理器 / 聊天软件 / 浏览器）')
+        self._label(self._batch_drag_pill, '拖出文件组')
         self._dnd.attach_drag_source(self._batch_drag_pill, anchor_id=None)
 
-        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        self._heading = Gtk.Label(label='中转站', xalign=0, css_classes=['hub-head-title'])
-        self._count_badge = Gtk.Label(label='0', valign=Gtk.Align.CENTER, css_classes=['hub-badge'])
-        header.append(self._heading)
-        header.append(self._count_badge)
-        header.append(Gtk.Box(hexpand=True))
+        header = Gtk.Box(spacing=1, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER,
+                         css_classes=['hub-tools'])
+        self._tools = header
 
         def tool(icon, hint, callback):
-            button = Gtk.Button(icon_name=icon, tooltip_text=hint, css_classes=['hub-icon-btn'])
+            button = Gtk.Button(icon_name=icon, css_classes=['hub-icon-btn'])
+            self._label(button, hint)
             button.connect('clicked', callback)
             header.append(button)
             return button
 
         tool('list-add-symbolic', '添加文件', self._on_pick_files)
-        tool('system-search-symbolic', '搜索与筛选  Ctrl+F',
-             lambda *_: self._show_search(not controls.get_visible()))
         self._pin_btn = tool('view-pin-symbolic', '连续收集 · 保持展开', self._on_toggle_pin)
-        actions = Gtk.MenuButton(icon_name='view-more-symbolic', tooltip_text='批量操作',
+        actions = Gtk.MenuButton(icon_name='view-more-symbolic',
                                  css_classes=['hub-head-menu'])
+        self._actions = actions
+        self._label(actions, '搜索与批量操作')
         pop, box = self._make_menu(actions)
+        self._actions_pop = pop
+        pop.connect('show', lambda *_: controls.set_visible(True))
+        pop.connect('closed', lambda *_: controls.set_visible(False))
+        box.append(controls)
+        self._status_lbl = Gtk.Label(wrap=True, max_width_chars=28, selectable=True, visible=False)
+        box.append(self._status_lbl)
         self._select_all_btn = self._action(pop, box, '全选当前列表', self._on_toggle_select_all)
         self._action(pop, box, '打包为 ZIP', self._on_zip_clicked)
         self._share_btn = self._action(pop, box, '局域网快传', self._on_lan_share_clicked)
@@ -644,7 +416,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         drawer_motion.connect('leave', self._on_drawer_leave)
         self._reveal = Gtk.Revealer(hexpand=True, vexpand=True)
         self._reveal.set_child(self._drawer)
-        self._reveal.add_controller(drawer_motion)
+        overlay.add_controller(drawer_motion)
         overlay.set_child(self._reveal)
         self._sync_transition()
         keys = Gtk.EventControllerKey()
@@ -680,10 +452,6 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._handle_ico = Gtk.Image.new_from_icon_name('folder-download-symbolic')
         self._handle_ico.set_pixel_size(18)
 
-        self._handle_title = Gtk.Label(label='中转站')
-        self._handle_title.add_css_class('hub-handle-title')
-        self._handle_title.set_visible(self._edge == 'top')
-
         grip = Gtk.Box()
         grip.add_css_class('hub-handle-grip')
         grip.set_halign(Gtk.Align.CENTER)
@@ -694,19 +462,11 @@ class DropHubWindow(Gtk.ApplicationWindow):
         else:
             grip.set_size_request(36, 4)
 
-        self._handle_count = Gtk.Label(label='')
-        self._handle_count.add_css_class('hub-handle-count')
-        self._handle_count.set_halign(Gtk.Align.CENTER)
-        self._handle_count.set_valign(Gtk.Align.CENTER)
-        self._handle_count.set_visible(False)
-
         inner.append(self._handle_ico)
-        inner.append(self._handle_title)
         inner.append(grip)
-        inner.append(self._handle_count)
         self._handle.append(inner)
 
-        self._handle.set_tooltip_text('点击展开 · 拖动调整吸附位置')
+        self._label(self._handle, '中转站')
         self._handle.set_cursor_from_name('grab')
 
         handle_drag = Gtk.GestureDrag()
@@ -754,18 +514,38 @@ class DropHubWindow(Gtk.ApplicationWindow):
         box.append(button)
         return button
 
+    @staticmethod
+    def _label(widget, text):
+        widget.update_property([Gtk.AccessibleProperty.LABEL], [text])
+
     def _show_search(self, enabled):
-        self._controls.set_visible(enabled)
         if enabled:
+            self._actions.popup()
             self._search.grab_focus()
         else:
+            self._actions.popdown()
             self._reset_filter()
 
+    def _scroll_files(self, _controller, dx, dy):
+        if self._edge != 'top' or abs(dx) >= abs(dy):
+            return False
+        adj = self._scroll.get_hadjustment()
+        adj.set_value(adj.get_value() + dy * 46)
+        return True
+
     def _sync_transition(self):
-        columns = 5 if self._edge == 'top' else 4
-        self._grid.set_min_children_per_line(1)
-        self._grid.set_max_children_per_line(columns)
-        self._grid.set_min_children_per_line(columns)
+        top = self._edge == 'top'
+        axis = Gtk.Orientation.HORIZONTAL if top else Gtk.Orientation.VERTICAL
+        for widget in (self._drawer, self._tools, self._grid, self._list_box):
+            widget.set_orientation(axis)
+        self._grid.set_halign(Gtk.Align.START if top else Gtk.Align.CENTER)
+        self._grid.set_valign(Gtk.Align.CENTER if top else Gtk.Align.START)
+        auto, never = Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER
+        self._scroll.set_policy(auto if top else never, never if top else auto)
+        self._drawer.set_size_request(self._win_w, self._win_h)
+        self._reveal.set_halign(Gtk.Align.FILL if top else
+                                Gtk.Align.START if self._edge == 'left' else Gtk.Align.END)
+        self._reveal.set_valign(Gtk.Align.START if top else Gtk.Align.FILL)
         direction = {'left': Gtk.RevealerTransitionType.SLIDE_RIGHT,
                      'right': Gtk.RevealerTransitionType.SLIDE_LEFT,
                      'top': Gtk.RevealerTransitionType.SLIDE_DOWN}
@@ -777,7 +557,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         if key == Gdk.KEY_Escape:
             if self._menu_open:
                 return False
-            if self._controls.get_visible() or self._search.get_text() or self._kind.get_selected():
+            if self._search.get_text() or self._kind.get_selected():
                 self._show_search(False)
             else:
                 self.set_expanded(False)
@@ -801,8 +581,6 @@ class DropHubWindow(Gtk.ApplicationWindow):
             self._handle.add_css_class('idle-ghost')
             self._handle_inner.set_visible(True)
             self._handle_ico.set_visible(False)
-            self._handle_title.set_visible(False)
-            self._handle_count.set_visible(False)
             if self._edge == 'top':
                 self._handle_grip.set_size_request(40, 2)
                 self._handle.set_size_request(IDLE_STRIP_LEN_TOP, IDLE_STRIP_THICK)
@@ -813,8 +591,6 @@ class DropHubWindow(Gtk.ApplicationWindow):
             self._handle.remove_css_class('idle-ghost')
             self._handle_inner.set_visible(True)
             self._handle_ico.set_visible(True)
-            self._handle_title.set_visible(self._edge == 'top')
-            self._handle_count.set_visible(len(self.store.items) > 0)
             if self._edge == 'top':
                 self._handle_grip.set_size_request(36, 4)
             else:
@@ -880,7 +656,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
             self._sync_handle_visibility_mode()
             self._drawer.add_css_class('dropping')
             self._handle.add_css_class('dropping')
-            self._set_status('松开暂存 · 文件保留在原位置', 0)
+            self._set_status('')
         else:
             self._drag_over = False
             self._drawer.remove_css_class('dropping')
@@ -957,7 +733,6 @@ class DropHubWindow(Gtk.ApplicationWindow):
             self._cancel_collapse_timer()
             self._set_zone(False)
             self._drawer.add_css_class('sending')
-            self._batch_drag_lbl.set_text(f'正在拖出  ·  {len(ids)} 项')
             return
         self._drawer.remove_css_class('sending')
         self._sync_selection()
@@ -1085,12 +860,10 @@ class DropHubWindow(Gtk.ApplicationWindow):
             self._collection.clear()
             self._reset_filter()
             self._pin_btn.add_css_class('pinned')
-            self._pin_btn.set_tooltip_text('退出连续收集')
             self._set_status('连续收集已开启 · 可从不同窗口依次拖入')
             self._cancel_collapse_timer()
         else:
             self._pin_btn.remove_css_class('pinned')
-            self._pin_btn.set_tooltip_text('连续收集 · 仅显示本轮拖入内容，保持展开直到手动收起')
             self._set_status('')
         self._sync_handle_visibility_mode()
 
@@ -1127,17 +900,12 @@ class DropHubWindow(Gtk.ApplicationWindow):
         selected = sum(i.selected for i in self.store.items if i.id in visible)
         self._sync_stack()
         self._batch_drag_pill.set_visible(n > 1)
-        self._heading.set_text('本次收集' if self._kind.get_selected() == 7 else '中转站')
         self._select_all_btn.set_label('取消全选' if n and n == selected else '全选当前列表')
-        group = '本次收集' if self._kind.get_selected() == 7 else '当前列表'
-        self._batch_drag_lbl.set_text(f'拖出已选  ·  {selected} 项' if selected else f'拖出{group}  ·  {n} 项')
         self._select_all_btn.set_sensitive(n > 0)
         if n and n == selected:
             self._select_all_btn.add_css_class('active')
         else:
             self._select_all_btn.remove_css_class('active')
-        self._count_badge.set_visible(bool(self.store.items))
-        self._count_badge.set_text(f'已选 {selected}' if selected else str(n))
 
     def _on_toggle_select_all(self, *_args) -> None:
         visible = self._visible_ids()
@@ -1147,7 +915,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         for item, row in self._rows:
             if item.id in visible:
                 item.selected = value
-                row.get_child().get_child().set_active(value)
+                row.get_child().set_active(value)
         self.store.save_state()
         self._sync_selection()
 
@@ -1164,8 +932,9 @@ class DropHubWindow(Gtk.ApplicationWindow):
                 self._on_toggle_pin()
         self._expanded = expanded
         # Keep the drop target stationary during native Wayland drag negotiation.
-        animate = self.get_settings().get_property('gtk-enable-animations') and not self._drag_over
-        self._reveal.set_transition_duration((175 if expanded else 135) if animate else 0)
+        animate = self.get_settings().get_property('gtk-enable-animations')
+        duration = (165 if self._drag_over else 230) if expanded else 165
+        self._reveal.set_transition_duration(duration if animate else 0)
         self._reveal.set_reveal_child(expanded)
         if expanded:
             ttl = self._settings.get_string('drop-hub-expiry') if self._settings else ''
@@ -1224,11 +993,8 @@ class DropHubWindow(Gtk.ApplicationWindow):
 
         rects: list[cairo.RectangleInt] = []
         if self._expanded:
-            dr = widget_rect(self._reveal)
-            if dr is not None:
-                rects.append(cairo.RectangleInt(*dr))
-            else:
-                rects.append(cairo.RectangleInt(0, 0, sw, sh))
+            # The input surface stays put while the child slides into view.
+            rects.append(cairo.RectangleInt(0, 0, sw, sh))
         else:
             hr = drag_zone(self._edge, sw, sh) if self._zone_active else widget_rect(self._handle)
             if hr is not None:
@@ -1247,10 +1013,10 @@ class DropHubWindow(Gtk.ApplicationWindow):
         if self._status_timer_id:
             GLib.source_remove(self._status_timer_id)
             self._status_timer_id = 0
-        if not text:
+        if not text and not self._lan_url:
             self._status_lbl.set_visible(False)
             return
-        self._status_lbl.set_text(text)
+        self._status_lbl.set_text(self._lan_url or text)
         self._status_lbl.set_visible(True)
         if duration_ms > 0:
             self._status_timer_id = GLib.timeout_add(duration_ms, self._clear_status)
@@ -1291,7 +1057,9 @@ class DropHubWindow(Gtk.ApplicationWindow):
             row.set_visible(match and query in (item.title+' '+item.source_dir+' '+item.text).casefold())
 
         if self._rows:
-            self._no_match.set_visible(not self._visible_ids())
+            matches = bool(self._visible_ids())
+            self._grid.set_visible(matches)
+            self._no_match.set_visible(not matches)
         self._sync_selection()
 
     def _rebuild_list(self) -> None:
@@ -1306,14 +1074,10 @@ class DropHubWindow(Gtk.ApplicationWindow):
 
         items = self.store.items
         count = len(items)
-        self._count_badge.set_text(str(count))
         if count > 0:
             self._handle.add_css_class('has-items')
-            self._handle_count.set_text(str(count))
-            self._handle_count.set_visible(True)
         else:
             self._handle.remove_css_class('has-items')
-            self._handle_count.set_visible(False)
 
         if not count:
             self._sync_selection()
@@ -1324,21 +1088,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
             self._queue_input_region()
 
         if count == 0:
-            empty = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-            empty.add_css_class('hub-empty-box')
-            empty.set_valign(Gtk.Align.CENTER)
-            empty.set_vexpand(True)
-            ico = Gtk.Image.new_from_icon_name('folder-download-symbolic')
-            ico.set_pixel_size(44)
-            ico.add_css_class('hub-empty-icon')
-            t1 = Gtk.Label(label='拖到这里暂存')
-            t1.add_css_class('hub-empty-title')
-            t2 = Gtk.Label(label='文件、图片或文字')
-            t2.add_css_class('hub-empty-sub')
-            empty.append(ico)
-            empty.append(t1)
-            empty.append(t2)
-            self._list_box.append(empty)
+            self._list_box.append(self._blank_icon('folder-download-symbolic'))
             return
 
         self._list_box.append(self._grid)
@@ -1346,28 +1096,28 @@ class DropHubWindow(Gtk.ApplicationWindow):
             row = self._make_item_tile(item)
             self._rows.append((item,row))
             self._grid.append(row)
-        self._no_match = Gtk.Label(label='没有匹配项 · 按 Esc 重置筛选', vexpand=True)
-        self._no_match.add_css_class('hub-empty-sub')
+        self._no_match = self._blank_icon('system-search-symbolic')
         self._list_box.append(self._no_match)
         self._filter_rows()
 
+    @staticmethod
+    def _blank_icon(name):
+        icon = Gtk.Image.new_from_icon_name(name)
+        icon.set_pixel_size(32)
+        icon.set_hexpand(True)
+        icon.set_vexpand(True)
+        icon.set_halign(Gtk.Align.CENTER)
+        icon.set_valign(Gtk.Align.CENTER)
+        icon.add_css_class('hub-empty-icon')
+        return icon
+
     def _make_item_tile(self, item: HubItem) -> Gtk.Widget:
-        row = Gtk.FlowBoxChild(focusable=False)
-        tile = Gtk.Overlay()
-        row.set_child(tile)
+        tile = Gtk.Overlay(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
         tile.add_css_class('hub-cell')
         button = Gtk.ToggleButton(active=item.selected)
         button.add_css_class('hub-tile')
-        details = format_size(item.size_bytes, item.is_dir, item.kind)
-        if item.source_dir:
-            details += ' · ' + item.source_dir
-        button.set_tooltip_text(item.title + '\n' + details)
-        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
-        content.append(self._make_item_thumb(item))
-        name = Gtk.Label(label=item.title, ellipsize=Pango.EllipsizeMode.MIDDLE,
-                         max_width_chars=10, width_chars=1, single_line_mode=True)
-        content.append(name)
-        button.set_child(content)
+        self._label(button, item.title)
+        button.set_child(self._make_item_thumb(item))
         tile.set_child(button)
         check = Gtk.Image.new_from_icon_name('object-select-symbolic')
         check.set_pixel_size(12)
@@ -1399,8 +1149,9 @@ class DropHubWindow(Gtk.ApplicationWindow):
             star.set_can_target(False)
             tile.add_overlay(star)
 
-        more = Gtk.MenuButton(icon_name='view-more-symbolic', tooltip_text='文件操作',
+        more = Gtk.MenuButton(icon_name='view-more-symbolic',
                               halign=Gtk.Align.END, valign=Gtk.Align.START)
+        self._label(more, '文件操作')
         more.add_css_class('hub-more')
         tile.add_overlay(more)
         more.set_create_popup_func(lambda menu, *_: self._item_menu(menu, item))
@@ -1409,10 +1160,13 @@ class DropHubWindow(Gtk.ApplicationWindow):
         button.add_controller(right)
         source = self._dnd.attach_drag_source(button, anchor_id=item.id)
         source.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        return row
+        return tile
 
     def _item_menu(self, more, item):
         pop, box = self._make_menu(more)
+        box.append(Gtk.Label(label=item.title, max_width_chars=26, ellipsize=Pango.EllipsizeMode.MIDDLE))
+        box.append(Gtk.Label(label=format_size(item.size_bytes, item.is_dir, item.kind), css_classes=['dim-label']))
+        box.append(Gtk.Separator())
         if item.kind in ('image', 'text') or item.path.lower().endswith(('.txt', '.md', '.log')):
             self._action(pop, box, '预览', lambda: self._preview_item(item))
         if item.path:
@@ -1635,7 +1389,9 @@ class DropHubWindow(Gtk.ApplicationWindow):
     def _on_lan_url(self, proc: subprocess.Popen, url: str) -> bool:
         if not self._closed and self._lan_proc is proc:
             self._lan_url = url
-            self._set_status(f'快传链接：{url}', 0)
+            self._set_status(url, 0)
+            if self._expanded:
+                self._actions.popup()
         return GLib.SOURCE_REMOVE
 
     def _on_lan_finished(self, proc: subprocess.Popen) -> bool:

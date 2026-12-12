@@ -350,7 +350,8 @@ class DropHubDndController:
             self._on_drag_out_state(True, ids.copy(), False)
             if len(ids) > 1 and _drag is not None:
                 try:
-                    badge = Gtk.Label(label=f'{len(ids)} 项')
+                    badge = Gtk.Image.new_from_icon_name('folder-documents-symbolic')
+                    badge.set_pixel_size(32)
                     badge.add_css_class('hub-drag-count')
                     Gtk.DragIcon.get_for_drag(_drag).set_child(badge)
                     return

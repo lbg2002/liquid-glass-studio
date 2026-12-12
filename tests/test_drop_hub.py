@@ -156,9 +156,9 @@ class DropHubLogicTests(unittest.TestCase):
             self.assertFalse(any(n.startswith('root-link/') for n in names))
 
     def test_window_geometry_edges(self):
-        self.assertEqual(compute_window_geometry('right'), (440, 376, (414, 134, 26, 108)))
-        self.assertEqual(compute_window_geometry('left'), (440, 376, (0, 134, 26, 108)))
-        self.assertEqual(compute_window_geometry('top'), (560, 276, (198, 0, 164, 24)))
+        self.assertEqual(compute_window_geometry('right'), (108, 520, (82, 206, 26, 108)))
+        self.assertEqual(compute_window_geometry('left'), (108, 520, (0, 206, 26, 108)))
+        self.assertEqual(compute_window_geometry('top'), (560, 108, (198, 0, 164, 24)))
         self.assertEqual(compute_window_geometry('unknown'), compute_window_geometry('right'))
 
     def test_parse_uri_list_and_gnome_copied_files(self):
@@ -443,13 +443,12 @@ class HubGridTests(unittest.TestCase):
                 window = drop_hub.DropHubWindow(app, 'top')
             try:
                 self.assertFalse(window._controls.get_visible())
-                self.assertEqual(window._grid.get_max_children_per_line(), 5)
+                self.assertEqual(window._grid.get_orientation(), Gtk.Orientation.HORIZONTAL)
                 for name in ['爱在西元前.mp3', '论文修改稿.pdf']:
                     path = Path(td) / name
                     path.touch()
                     window._on_drop_paths([str(path)])
-                item, child = window._rows[0]
-                tile = child.get_child()
+                item, tile = window._rows[0]
                 button = tile.get_child()
                 with patch.object(window, '_open_path') as launch:
                     button.emit('clicked')
@@ -461,7 +460,7 @@ class HubGridTests(unittest.TestCase):
                     window._on_toggle_select_all()
                     self.assertEqual(len(window._drag_items(item.id)), 2)
                 window._apply_edge_layout('right')
-                self.assertEqual(window._grid.get_max_children_per_line(), 4)
+                self.assertEqual(window._grid.get_orientation(), Gtk.Orientation.VERTICAL)
                 window._show_search(True)
                 window._search.set_text('西元前')
                 self.assertEqual(len(window._visible_ids()), 1)

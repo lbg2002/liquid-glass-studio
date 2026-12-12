@@ -232,10 +232,10 @@ def compute_window_geometry(edge: str) -> tuple[int, int, tuple[int, int, int, i
     """Return (win_w, win_h, (hx, hy, hw, hh)) for the collapsed handle inside transparent window."""
     norm = edge if edge in VALID_EDGES else 'right'
     if norm == 'left':
-        return 440, 376, (0, 134, 26, 108)
+        return 108, 520, (0, 206, 26, 108)
     if norm == 'top':
-        return 560, 276, (198, 0, 164, 24)
-    return 440, 376, (414, 134, 26, 108)
+        return 560, 108, (198, 0, 164, 24)
+    return 108, 520, (82, 206, 26, 108)
 
 
 class HubStore:
