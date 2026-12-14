@@ -11,10 +11,11 @@ import {
     normalizeAppRuleKey,
     selectPrimaryActivity,
     agentPillPresentation,
-    idlePillActivity, shouldRelocateClock, isPinPlanDirectExpand,
+    idlePillActivity, shouldRelocateClock,
 } from './islandLogic.js';
 import {IslandView} from './islandView.js';
-import {PinPlanActivation} from './pinPlanActivation.js';
+import {AppActivation} from './appActivation.js';
+import {directActionId} from './activationLogic.js';
 import {DbusActivityProvider} from './providers/dbusActivityProvider.js';
 import {HardwareProvider} from './providers/hardwareProvider.js';
 import {MprisProvider} from './providers/mprisProvider.js';
@@ -77,7 +78,7 @@ export class IslandController {
 
         this._clock = new ClockRelocator();
         this._catalog = new AppCatalog();
-        this._pinPlanActivation = new PinPlanActivation();
+        this._appActivation = new AppActivation();
         this._pendingBanners = new Set();
         this._frameId = 0;
         this._mpris = new MprisProvider(() => this._scheduleRender());
@@ -89,6 +90,7 @@ export class IslandController {
             onChanged: () => this._scheduleRender(),
             onIncomingNotification: notifId => this._scheduleRender(notifId),
             onActivateWindow: desktopEntry => this._activateByDesktopEntry(desktopEntry),
+            onBeforeActivate: (desktopId, origin) => this._appActivation.observe(desktopId,origin),
         });
         this._osd = new SystemOsdProvider({
             onOsdEvent: ev => this._view?.showOsd(ev),
@@ -123,11 +125,11 @@ export class IslandController {
             onTogglePlay: busName => this._togglePlay(busName),
             onNext: busName => this._nextTrack(busName),
             onPrevious: busName => this._prevTrack(busName),
-            onRaiseApp: act => this._raiseApp(act),
+            onRaiseApp: (act,origin) => this._raiseApp(act,origin),
             onSeek: (targetMs, busName) => this._seekTo(targetMs, busName),
             onExpandRefresh: () => this._refreshAllMediaPositions(),
-            onActivateNotification: notifId => this._notifications.activate(notifId),
-            onInvokeNotifAction: (notifId, idx) => this._notifications.invokeAction(notifId, idx),
+            onActivateNotification: (notifId,origin) => this._notifications.activate(notifId,origin),
+            onInvokeNotifAction: (notifId, idx, origin) => this._notifications.invokeAction(notifId,idx,origin),
             onInvokeDbusAction: (act, actionId, origin) => this._invokeActivityAction(act, actionId, origin),
             onDismissActivity: act => this._dismissActivity(act),
             onClearAllNotifications: () => this._notifications.clearAll(),
@@ -260,12 +262,13 @@ export class IslandController {
     update(config, effectiveMode) {
         this._config = config;
         this._effectiveMode = effectiveMode || 'touch-only';
+        this._appActivation.configure(config,this._effectiveMode);
 
         if (!config?.islandEnabled) {
             this._cancelRender();
             this._mpris.destroy();
-            this._pinPlanActivation.destroy();
-        this._dbus.destroy();
+            this._appActivation.destroy();
+            this._dbus.destroy();
             this._notifications.destroy();
             this._osd.destroy();
             this._hardware.destroy();
@@ -566,12 +569,12 @@ export class IslandController {
             return;
         }
         const actionAppId = act.dbusAppId || act.appId;
-        if (isPinPlanDirectExpand(act, actionId)) {
+        if (directActionId(act)===actionId) {
             const req = this._dbus.getDirectActivation(actionAppId, actionId);
             if (req) {
-                this._pinPlanActivation.begin(req, origin, global.get_current_time());
+                this._appActivation.begin(req, origin, global.get_current_time());
                 if (this._dbus.emitDirectActivation(actionAppId, actionId)) return true;
-                this._pinPlanActivation.cancel();
+                this._appActivation.cancel();
             }
         }
         return this._dbus.emitAction(actionAppId, actionId, act.agentGeneration);
@@ -1041,23 +1044,27 @@ export class IslandController {
         return null;
     }
 
-    _raiseApp(act = null) {
+    _raiseApp(act = null, origin = null) {
         const target = act || this._current;
         if (!target)
             return;
         if (target.kind === 'notification') {
-            this._notifications.activate(target.notifId || target.id);
+            this._notifications.activate(target.notifId || target.id,origin);
             return;
         }
-        if (isPinPlanDirectExpand(target)) {
-            this._invokeActivityAction(target, 'expand');
+        if (directActionId(target)) {
+            this._invokeActivityAction(target,directActionId(target),origin);
             return;
         }
         const win = this._findMatchingWindow(target);
         if (win) {
+            const entry=this._catalog.resolve(target);
+            this._appActivation.observe(entry?.desktopId,origin);
             Main.activateWindow(win);
             return;
         }
+        const entry=this._catalog.resolve(target);
+        this._appActivation.observe(entry?.desktopId,origin);
         if (this._catalog.launchOrActivate(target))
             return;
         if (target.busName)
@@ -1075,6 +1082,7 @@ export class IslandController {
         this._cancelPomodoro(false);
         this._releaseCaffeine();
         this._mpris.destroy();
+        this._appActivation.destroy();
         this._dbus.destroy();
         this._notifications.destroy();
         this._osd.destroy();

@@ -2,6 +2,7 @@ import Adw from 'gi://Adw';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
+import {addActivationPage} from './island/activationPrefs.js';
 import {addNmcLocationRows} from './island/nmcLocationPrefs.js';
 import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
@@ -205,5 +206,6 @@ export default class LiquidShellPreferences extends ExtensionPreferences {
         }
         page.add(quickGroup);
         window.add(page);
+        addActivationPage(window,settings);
     }
 }

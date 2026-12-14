@@ -17,10 +17,11 @@ const MAX_HISTORY = 15;
 const DEFAULT_KEYWORDS = ['紧急', '取件码', '验证码', '@所有人'];
 
 export class NotificationProvider {
-    constructor({onChanged, onIncomingNotification, onActivateWindow} = {}) {
+    constructor({onChanged, onIncomingNotification, onActivateWindow, onBeforeActivate} = {}) {
         this._onChanged = onChanged;
         this._onIncomingNotification = onIncomingNotification;
         this._onActivateWindow = onActivateWindow;
+        this._onBeforeActivate = onBeforeActivate;
         this._running = false;
         this._suppressBanner = true;
         this._pinnedApps = [];
@@ -476,40 +477,38 @@ export class NotificationProvider {
         return groupNotificationsByApp(out, this._features.groupByApp);
     }
 
-    activate(notifId) {
-        const rec = this._items.get(notifId);
-        if (!rec)
-            return;
-        const app = rec.source?.app;
-        const desktopEntry = rec.desktopEntry;
-        try {
-            rec.notification?.activate();
-        } catch (_e) {
-            // ignore activation failure on already-closing notification
-        }
-        if (app) {
-            const wins = app.get_windows?.() ?? [];
-            if (wins.length > 0) {
-                Main.activateWindow(wins[0]);
-                return;
-            }
-        }
-        if (desktopEntry)
-            this._onActivateWindow?.(desktopEntry);
+    _activationDesktopId(rec) {
+        // Source application comes from GNOME's notification service. Policy
+        // IDs/display names alone may not identify a real desktop application.
+        const id=rec.source?.app?.get_id?.();
+        return typeof id==='string' && id.endsWith('.desktop') ? id : '';
     }
 
-    invokeAction(notifId, actionIdx) {
-        const rec = this._items.get(notifId);
-        if (!rec)
-            return;
-        const entry = rec.actions?.[Number(actionIdx)];
-        if (entry?.action && (!rec.notification?.actions || rec.notification.actions.includes(entry.action))) {
-            try {
-                entry.action.activate();
-            } catch (_e) {
-                // ignore
+    activate(notifId,origin=null) {
+        const rec=this._items.get(notifId);
+        if(!rec)return false;
+        this._onBeforeActivate?.(this._activationDesktopId(rec),origin);
+        try {
+            if(typeof rec.notification?.activate==='function') {
+                rec.notification.activate();
+                return true; // retain the notification's own deep link; never launch again
             }
+        } catch(_e) {
+            // A failed action is not a license to launch a different window.
+            return false;
         }
+        return false;
+    }
+
+    invokeAction(notifId,actionIdx,origin=null) {
+        const rec=this._items.get(notifId);
+        if(!rec)return false;
+        const entry=rec.actions?.[Number(actionIdx)];
+        if(entry?.action&&(!rec.notification?.actions||rec.notification.actions.includes(entry.action))) {
+            this._onBeforeActivate?.(this._activationDesktopId(rec),origin);
+            try {entry.action.activate();return true;} catch(_e) {}
+        }
+        return false;
     }
 
     dismiss(notifId) {

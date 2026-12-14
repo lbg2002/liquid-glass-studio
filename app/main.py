@@ -812,6 +812,8 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         self._g_island_apps.add(self._app_rules_list)
         notifications.append(self._g_island_apps)
         self._rebuild_island_app_rules_list()
+        from activation_settings import build_activation_group
+        notifications.append(build_activation_group(self.bridge.settings))
 
         page = self._stack.add_titled(self._wrap_page(box), 'island', '灵动岛')
         page.set_icon_name('media-playback-start-symbolic')

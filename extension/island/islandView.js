@@ -21,8 +21,8 @@ import {
     pushToastId,
     resolveIslandCardStyle,
     selectToastActivities,
-    isPinPlanDirectExpand,
 } from './islandLogic.js';
+import {directActionId} from './activationLogic.js';
 import { IslandToolsPanel } from './islandToolsPanel.js';
 import {solarPhase, solarPalette, weatherEdge, weatherIcon} from './weatherModel.js';
 
@@ -269,7 +269,7 @@ export class IslandView {
                 return;
             }
             if (clickedBtn === Clutter.BUTTON_SECONDARY) {
-                this._callbacks.onRaiseApp?.(this._activity);
+                this._callbacks.onRaiseApp?.(this._activity,this._activationOrigin());
                 return;
             }
             this.toggleExpanded();
@@ -939,18 +939,18 @@ export class IslandView {
             if (!target)
                 return;
             if (target.kind === 'notification')
-                this._callbacks.onActivateNotification?.(target.notifId || target.id);
-            else if (isPinPlanDirectExpand(target))
-                this._callbacks.onInvokeDbusAction?.(target, 'expand', this._activationOrigin());
+                this._callbacks.onActivateNotification?.(target.notifId || target.id,this._activationOrigin());
+            else if (directActionId(target))
+                this._callbacks.onInvokeDbusAction?.(target,directActionId(target),this._activationOrigin());
             else
-                this._callbacks.onRaiseApp?.(target);
+                this._callbacks.onRaiseApp?.(target,this._activationOrigin());
             this._toastIds = this._toastIds.filter(tid => tid !== target.id);
             this.collapse(false);
         };
 
         iconBtn.connect('clicked', activateCard);
         bodyBtn.connect('clicked', () => {
-            if (rec.activity?.kind === 'notification' || isPinPlanDirectExpand(rec.activity))
+            if (rec.activity?.kind === 'notification' || directActionId(rec.activity))
                 activateCard();
         });
         root.connect('button-press-event', (_actor, event) => {
@@ -1314,11 +1314,11 @@ export class IslandView {
                 if (!target)
                     return;
                 if (target.kind === 'notification') {
-                    this._callbacks.onInvokeNotifAction?.(target.notifId || target.id, item.id);
+                    this._callbacks.onInvokeNotifAction?.(target.notifId || target.id, item.id,this._activationOrigin());
                     this._toastIds = this._toastIds.filter(tid => tid !== target.id);
                     this.collapse(false);
                 } else {
-                    const direct = isPinPlanDirectExpand(target, item.id);
+                    const direct = directActionId(target)===item.id;
                     const handled = this._callbacks.onInvokeDbusAction?.(target, item.id,
                         direct ? this._activationOrigin() : null);
                     if (direct && handled) {
@@ -2083,7 +2083,7 @@ export class IslandView {
                         return Clutter.EVENT_STOP;
                     }
                     if (btn === Clutter.BUTTON_SECONDARY) {
-                        this._callbacks.onRaiseApp?.(this._activity);
+                        this._callbacks.onRaiseApp?.(this._activity,this._activationOrigin());
                         this.collapse(false);
                         return Clutter.EVENT_STOP;
                     }

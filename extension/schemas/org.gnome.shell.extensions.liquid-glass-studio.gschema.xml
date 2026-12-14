@@ -289,6 +289,11 @@
     </key>
 
     <!-- Dynamic Island -->
+    <key type="b" name="island-activation-enabled"><default>true</default></key>
+    <key type="s" name="island-activation-mode"><choices><choice value="island"/><choice value="system"/><choice value="none"/></choices><default>'island'</default></key>
+    <key type="s" name="island-activation-style"><choices><choice value="scale"/><choice value="liquid"/><choice value="slide"/><choice value="fade"/></choices><default>'scale'</default></key>
+    <key type="i" name="island-activation-duration-ms"><range min="100" max="400"/><default>220</default></key>
+    <key type="as" name="island-activation-app-rules"><default>[]</default><summary>Exact desktop ID=mode overrides</summary></key>
     <key type="b" name="island-enabled">
       <default>true</default>
       <summary>Enable iOS-style Liquid Glass Dynamic Island in top panel</summary>

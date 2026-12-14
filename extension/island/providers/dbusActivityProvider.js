@@ -2,6 +2,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 import {shouldToastDbusActivity} from '../islandLogic.js';
+import {sanitizeActivation} from '../activationLogic.js';
 import {AgentActivityRegistry,agentError} from '../agentProtocol.js';
 
 const ISLAND_BUS_NAME = 'io.github.lbg2002.LiquidShell';
@@ -174,10 +175,9 @@ export class DbusActivityProvider {
 
     getDirectActivation(appId, actionId) {
         const rec = this._activities.get(appId);
-        if (!rec?.directActivation || !rec.sender || actionId !== 'expand' ||
-            !rec.actions.some(a => a.id === actionId))
-            return null;
-        return {sender: rec.sender, appId};
+        if (!rec?.activation || !rec.sender || actionId !== rec.activation.actionId ||
+            !rec.actions.some(a => a.id === actionId)) return null;
+        return {...rec.activation, sender:rec.sender, appId};
     }
 
     emitDirectActivation(appId, actionId) {
@@ -291,6 +291,10 @@ export class DbusActivityProvider {
         if (!appId || typeof appId !== 'string' || !payload || typeof payload !== 'object')
             return false;
 
+        const activation=sanitizeActivation(payload,appId,sender);
+        const existing=this._activities.get(appId);
+        // No caller can replace a protected activity registered by another sender.
+        if(existing && existing.sender!==sender && (existing.activation||activation)) return false;
         const ttlMs = Number(payload.ttlMs) || 0;
         const hasTtl = ttlMs > 0 && ttlMs <= 600000;
         const rawKind = typeof payload.kind === 'string' ? payload.kind.trim().toLowerCase() : '';
@@ -326,9 +330,8 @@ export class DbusActivityProvider {
             replyPlaceholder: typeof payload.replyPlaceholder === 'string' ? payload.replyPlaceholder.trim() : '',
             category: typeof payload.category === 'string' ? payload.category.trim() : '',
             windowHint: typeof payload.windowHint === 'string' ? payload.windowHint.trim() : '',
-            directActivation: payload.directActivation === true &&
-                /^pinplan:note:[0-9a-f-]{36}$/i.test(appId) &&
-                payload.desktopEntry === 'com.github.paperhead.BetterNotes',
+            activation,
+            directActivation: activation?.version===0,
             actions: this._sanitizeActions(payload.actions),
             agentGeneration: appId.startsWith('agent:') ? payload.agentGeneration : undefined,
             agentProfile: appId.startsWith('agent:') ? payload.agentProfile : undefined,
@@ -373,7 +376,7 @@ export class DbusActivityProvider {
 
     GetApiInfoAsync(_params, invocation) {
         const info = JSON.stringify({
-            apiVersion: '1.2',
+            apiVersion: '1.3',
             name: 'Liquid Shell Island',
             busName: ISLAND_BUS_NAME,
             objectPath: ISLAND_DBUS_PATH,
@@ -383,7 +386,7 @@ export class DbusActivityProvider {
                 'notifications',
                 'alert-signal',
                 'progress',
-                'actions', 'pinplan-direct-activation-v1',
+                'actions', 'pinplan-direct-activation-v1', 'island-activation-v1',
                 'ttl',
                 'multi-activity',
                 'countdown',
@@ -423,7 +426,9 @@ export class DbusActivityProvider {
 
     ClearActivityAsync(params, invocation) {
         const [appId] = params;
-        const ok = typeof appId==='string'&&!appId.startsWith('agent:')&&this.dismissActivity(appId, 'cleared');
+        const rec=this._activities.get(appId);
+        const ok = typeof appId==='string'&&!appId.startsWith('agent:')&&
+            (!rec?.activation||rec.sender===invocation.get_sender())&&this.dismissActivity(appId, 'cleared');
         invocation.return_value(new GLib.Variant('(b)', [ok]));
     }
 

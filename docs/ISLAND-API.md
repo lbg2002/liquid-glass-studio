@@ -108,3 +108,20 @@ bus.call_sync(
 
 ## Agent API 1.1 / 2.3
 New managed AgentActivity method and AgentRuntime status method; tests validate token ownership, update throttling, expiry cleanup simulation, bounded input, configuration dry run and batch validation. Run a GNOME 50 local session integration test: create/update/finish/clear, expired activity, legacy push, locked/overview control, UI settings and native weather, no modal grab, disable/re-enable and idle resource usage. Cloud bridge and v2.4 interaction not implemented. Candidate only.
+
+## Island Activation API 1.3 (capability `island-activation-v1`)
+
+Opt-in GTK Wayland clients register their own exact window and one user-facing action via the existing UpsertActivity method. Example payload:
+
+```json
+{
+  "kind": "status", "title": "Restore editor",
+  "desktopEntry": "org.example.Editor",
+  "actions": [{"id":"restore","label":"展开"}],
+  "activation": {"version":1,"actionId":"restore","windowPath":"/org/example/Editor/window/1"}
+}
+```
+
+Use the actual GTK application's window object path, typically app.get_dbus_object_path() + "/window/" + str(window.get_id()), from the same D-Bus connection that registered the activity. On the user click, subscribe to `DirectActivate(appId:s, actionId:s)` from the Liquid Shell well-known name; show the retained window or open the requested content without issuing duplicate background focus requests. The Shell checks the real GTK app ID, unique bus name and exact window path before activating. The legacy PinPlan UUID/action-state protocol remains supported. There is no public remote focus or arbitrary geometry method. An activity with a protected activation descriptor cannot be overwritten/cleared by another connection. The descriptor is a hint, not authentication by itself; actual window identity is verified in Shell. Clients without the capability use ActionInvoked as before.
+
+Ordinary notification clicks call the original GNOME notification/action once (no second launch or generic window raise). A short passive listener observes only exact source-app focus/map changes and may add a non-reactive clone transition from the island; it never forces a notification to focus a different window. Missing source identity, ambiguous/no focus change, timeout, reduced motion or low-power mode safely skip the transition. System/none modes do not add an island animation; native Shell and application animations remain under system control. No global animation hooks or permanent polling. Configuration: Manager → 通知管理 → 应用唤起与动画, or extension preferences → 应用唤起与动画.

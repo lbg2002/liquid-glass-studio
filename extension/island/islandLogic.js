@@ -429,7 +429,7 @@ export function mergeActivities(mprisActivities = [], dbusActivities = [], notif
     for (const dbusItem of dbusActivities) {
         if (!dbusItem || (!dbusItem.title && !dbusItem.lyric && !dbusItem.body))
             continue;
-        const matched = dbusItem.appId?.startsWith('agent:') ? null : matchMprisTarget(dbusItem, mprisList);
+        const matched = dbusItem.appId?.startsWith('agent:') || dbusItem.activation ? null : matchMprisTarget(dbusItem, mprisList);
         if (matched) {
             if (dbusItem.title)
                 matched.title = dbusItem.title;
@@ -501,6 +501,7 @@ export function mergeActivities(mprisActivities = [], dbusActivities = [], notif
                 category: typeof dbusItem.category === 'string' ? dbusItem.category : '',
                 windowHint: typeof dbusItem.windowHint === 'string' ? dbusItem.windowHint : '',
                 directActivation: dbusItem.directActivation === true,
+                activation: dbusItem.activation || null,
                 supportsReply: Boolean(dbusItem.replyPlaceholder),
                 canControl: false,
                 canSeek: false,
