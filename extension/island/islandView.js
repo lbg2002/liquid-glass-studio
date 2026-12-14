@@ -21,6 +21,7 @@ import {
     pushToastId,
     resolveIslandCardStyle,
     selectToastActivities,
+    isPinPlanDirectExpand,
 } from './islandLogic.js';
 import { IslandToolsPanel } from './islandToolsPanel.js';
 import {solarPhase, solarPalette, weatherEdge, weatherIcon} from './weatherModel.js';
@@ -939,6 +940,8 @@ export class IslandView {
                 return;
             if (target.kind === 'notification')
                 this._callbacks.onActivateNotification?.(target.notifId || target.id);
+            else if (isPinPlanDirectExpand(target))
+                this._callbacks.onInvokeDbusAction?.(target, 'expand', this._activationOrigin());
             else
                 this._callbacks.onRaiseApp?.(target);
             this._toastIds = this._toastIds.filter(tid => tid !== target.id);
@@ -947,7 +950,7 @@ export class IslandView {
 
         iconBtn.connect('clicked', activateCard);
         bodyBtn.connect('clicked', () => {
-            if (rec.activity?.kind === 'notification')
+            if (rec.activity?.kind === 'notification' || isPinPlanDirectExpand(rec.activity))
                 activateCard();
         });
         root.connect('button-press-event', (_actor, event) => {
@@ -1315,7 +1318,13 @@ export class IslandView {
                     this._toastIds = this._toastIds.filter(tid => tid !== target.id);
                     this.collapse(false);
                 } else {
-                    this._callbacks.onInvokeDbusAction?.(target, item.id);
+                    const direct = isPinPlanDirectExpand(target, item.id);
+                    const handled = this._callbacks.onInvokeDbusAction?.(target, item.id,
+                        direct ? this._activationOrigin() : null);
+                    if (direct && handled) {
+                        this._toastIds = this._toastIds.filter(tid => tid !== target.id);
+                        this.collapse(false);
+                    }
                 }
             });
             rec.actionsBox.add_child(btn);
@@ -1788,6 +1797,13 @@ export class IslandView {
         this._syncWeatherGlass();
 
         this._syncCardEffects();
+    }
+
+    _activationOrigin() {
+        if (!this._button?.mapped) return null;
+        const [x, y] = this._button.get_transformed_position();
+        const [width, height] = this._button.get_transformed_size();
+        return width > 0 && height > 0 ? {x, y, width, height} : null;
     }
 
     _cardsForCurrentMode() {

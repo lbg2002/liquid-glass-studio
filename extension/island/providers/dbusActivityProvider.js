@@ -40,6 +40,10 @@ const ISLAND_IFACE_XML = `
       <arg type="s" name="appId"/>
       <arg type="s" name="actionId"/>
     </signal>
+    <signal name="DirectActivate">
+      <arg type="s" name="appId"/>
+      <arg type="s" name="actionId"/>
+    </signal>
     <signal name="ActivityDismissed">
       <arg type="s" name="appId"/>
       <arg type="s" name="reason"/>
@@ -166,6 +170,26 @@ export class DbusActivityProvider {
         } catch (_e) {
             // ignore when unexported
         }
+    }
+
+    getDirectActivation(appId, actionId) {
+        const rec = this._activities.get(appId);
+        if (!rec?.directActivation || !rec.sender || actionId !== 'expand' ||
+            !rec.actions.some(a => a.id === actionId))
+            return null;
+        return {sender: rec.sender, appId};
+    }
+
+    emitDirectActivation(appId, actionId) {
+        const request = this.getDirectActivation(appId, actionId);
+        if (!request || !this._dbusImpl)
+            return false;
+        try {
+            Gio.DBus.session.emit_signal(request.sender, ISLAND_DBUS_PATH,
+                'io.github.lbg2002.LiquidShell.Island', 'DirectActivate',
+                new GLib.Variant('(ss)', [appId, actionId]));
+            return true;
+        } catch (_e) { return false; }
     }
 
     emitAction(appId, actionId, generation) {
@@ -302,6 +326,9 @@ export class DbusActivityProvider {
             replyPlaceholder: typeof payload.replyPlaceholder === 'string' ? payload.replyPlaceholder.trim() : '',
             category: typeof payload.category === 'string' ? payload.category.trim() : '',
             windowHint: typeof payload.windowHint === 'string' ? payload.windowHint.trim() : '',
+            directActivation: payload.directActivation === true &&
+                /^pinplan:note:[0-9a-f-]{36}$/i.test(appId) &&
+                payload.desktopEntry === 'com.github.paperhead.BetterNotes',
             actions: this._sanitizeActions(payload.actions),
             agentGeneration: appId.startsWith('agent:') ? payload.agentGeneration : undefined,
             agentProfile: appId.startsWith('agent:') ? payload.agentProfile : undefined,
@@ -356,7 +383,7 @@ export class DbusActivityProvider {
                 'notifications',
                 'alert-signal',
                 'progress',
-                'actions',
+                'actions', 'pinplan-direct-activation-v1',
                 'ttl',
                 'multi-activity',
                 'countdown',

@@ -24,6 +24,7 @@ import {
     selectToastActivities,
     shouldRelocateClock,
     shouldToastDbusActivity,
+    isPinPlanDirectExpand,
 } from '../extension/island/islandLogic.js';
 
 function assert(cond, msg) {
@@ -393,3 +394,9 @@ import {dockPoint, snapTarget, EDGE_SIZES} from '../extension/core/dropHubGeomet
     }
     print('DOCK_GEOMETRY_OK');
 }
+
+const directNote = {appId:'pinplan:note:12345678-1234-1234-1234-123456789abc', desktopEntry:'com.github.paperhead.BetterNotes', directActivation:true,actions:[{id:'expand'}]};
+assert(isPinPlanDirectExpand(directNote), 'registered PinPlan expand uses exact activation');
+assert(!isPinPlanDirectExpand(directNote,'complete_next'), 'other actions unaffected');
+assert(!isPinPlanDirectExpand({...directNote,directActivation:false}), 'old client uses legacy action');
+assert(!isPinPlanDirectExpand({...directNote,desktopEntry:'other.app'}), 'other apps cannot request PinPlan activation');

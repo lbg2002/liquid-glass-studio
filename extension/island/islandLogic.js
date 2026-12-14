@@ -500,6 +500,7 @@ export function mergeActivities(mprisActivities = [], dbusActivities = [], notif
                 replyPlaceholder: typeof dbusItem.replyPlaceholder === 'string' ? dbusItem.replyPlaceholder : '',
                 category: typeof dbusItem.category === 'string' ? dbusItem.category : '',
                 windowHint: typeof dbusItem.windowHint === 'string' ? dbusItem.windowHint : '',
+                directActivation: dbusItem.directActivation === true,
                 supportsReply: Boolean(dbusItem.replyPlaceholder),
                 canControl: false,
                 canSeek: false,
@@ -716,6 +717,13 @@ export function isMeetingContext(activeMeetingApp = '') {
     if (activeMeetingApp === true)
         return true;
     return typeof activeMeetingApp === 'string' && STRICT_MEETING_RE.test(activeMeetingApp);
+}
+
+export function isPinPlanDirectExpand(activity, actionId = 'expand') {
+    return actionId === 'expand' && activity?.directActivation === true &&
+        /^pinplan:note:[0-9a-f-]{36}$/i.test(activity.dbusAppId || activity.appId || '') &&
+        activity.desktopEntry === 'com.github.paperhead.BetterNotes' &&
+        Array.isArray(activity.actions) && activity.actions.some(a => a.id === 'expand');
 }
 
 export function shouldToastDbusActivity(prevRec, nextRec, payload = {}) {

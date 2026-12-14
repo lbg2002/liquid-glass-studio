@@ -11,9 +11,10 @@ import {
     normalizeAppRuleKey,
     selectPrimaryActivity,
     agentPillPresentation,
-    idlePillActivity, shouldRelocateClock,
+    idlePillActivity, shouldRelocateClock, isPinPlanDirectExpand,
 } from './islandLogic.js';
 import {IslandView} from './islandView.js';
+import {PinPlanActivation} from './pinPlanActivation.js';
 import {DbusActivityProvider} from './providers/dbusActivityProvider.js';
 import {HardwareProvider} from './providers/hardwareProvider.js';
 import {MprisProvider} from './providers/mprisProvider.js';
@@ -76,6 +77,7 @@ export class IslandController {
 
         this._clock = new ClockRelocator();
         this._catalog = new AppCatalog();
+        this._pinPlanActivation = new PinPlanActivation();
         this._pendingBanners = new Set();
         this._frameId = 0;
         this._mpris = new MprisProvider(() => this._scheduleRender());
@@ -126,7 +128,7 @@ export class IslandController {
             onExpandRefresh: () => this._refreshAllMediaPositions(),
             onActivateNotification: notifId => this._notifications.activate(notifId),
             onInvokeNotifAction: (notifId, idx) => this._notifications.invokeAction(notifId, idx),
-            onInvokeDbusAction: (act, actionId) => this._invokeActivityAction(act, actionId),
+            onInvokeDbusAction: (act, actionId, origin) => this._invokeActivityAction(act, actionId, origin),
             onDismissActivity: act => this._dismissActivity(act),
             onClearAllNotifications: () => this._notifications.clearAll(),
             onCopyOtp: code => this._copyText(code),
@@ -262,7 +264,8 @@ export class IslandController {
         if (!config?.islandEnabled) {
             this._cancelRender();
             this._mpris.destroy();
-            this._dbus.destroy();
+            this._pinPlanActivation.destroy();
+        this._dbus.destroy();
             this._notifications.destroy();
             this._osd.destroy();
             this._hardware.destroy();
@@ -517,7 +520,7 @@ export class IslandController {
         }
     }
 
-    _invokeActivityAction(act, actionId) {
+    _invokeActivityAction(act, actionId, origin = null) {
         if (!act || !actionId)
             return;
         if (act.id?.startsWith('usb:')) {
@@ -563,6 +566,14 @@ export class IslandController {
             return;
         }
         const actionAppId = act.dbusAppId || act.appId;
+        if (isPinPlanDirectExpand(act, actionId)) {
+            const req = this._dbus.getDirectActivation(actionAppId, actionId);
+            if (req) {
+                this._pinPlanActivation.begin(req, origin, global.get_current_time());
+                if (this._dbus.emitDirectActivation(actionAppId, actionId)) return true;
+                this._pinPlanActivation.cancel();
+            }
+        }
         return this._dbus.emitAction(actionAppId, actionId, act.agentGeneration);
     }
 
@@ -1036,6 +1047,10 @@ export class IslandController {
             return;
         if (target.kind === 'notification') {
             this._notifications.activate(target.notifId || target.id);
+            return;
+        }
+        if (isPinPlanDirectExpand(target)) {
+            this._invokeActivityAction(target, 'expand');
             return;
         }
         const win = this._findMatchingWindow(target);
