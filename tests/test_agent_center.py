@@ -56,31 +56,38 @@ class CenterTest(unittest.TestCase):
             page.refresh_state()
             self.assertFalse(page.apply_button.get_sensitive())
             self.assertTrue(page.rollback_button.get_sensitive())
-    def test_folder_row_and_path(self):
-        self.assertEqual(containing_directory('/tmp/中文 空格.md'),'/tmp')
-        self.assertEqual(containing_directory('/foo'),'/')
+    def test_folder_menu_and_path(self):
+        self.assertEqual(containing_directory('/tmp/中文 空格.md'), '/tmp')
+        self.assertEqual(containing_directory('/foo'), '/')
         self.assertIsNone(containing_directory('relative'))
         self.assertIsNone(containing_directory('/tmp/a\0b'))
-        calls=[]
-        dummy=SimpleNamespace(_make_item_thumb=lambda _:Gtk.Image(),
-            _on_item_toggled=lambda *_:None,_open_path=lambda p:calls.append(('open',p)),
-            _reveal_path=lambda p:calls.append(('folder',p)),_on_remove_item=lambda p:calls.append(('remove',p)),
-            _dnd=SimpleNamespace(attach_drag_source=lambda *_,**__:None))
-        item=HubItem('id','file','README.md','/tmp/README.md')
-        row=DropHubWindow._make_item_row(dummy,item)
-        children=[];child=row.get_first_child()
-        while child is not None:
-            if isinstance(child,Gtk.Button):children.append(child)
-            child=child.get_next_sibling()
-        self.assertEqual([b.get_tooltip_text() for b in children],['打开','打开所在文件夹','移出中转站'])
-        children[1].emit('clicked')
-        self.assertEqual(calls,[('folder','/tmp/README.md')])
-        text=DropHubWindow._make_item_row(dummy,HubItem('text','text','Note',text='hi'))
-        child=text.get_first_child();buttons=[]
-        while child is not None:
-            if isinstance(child,Gtk.Button):buttons.append(child.get_tooltip_text())
-            child=child.get_next_sibling()
-        self.assertEqual(buttons,['移出中转站'])
+        revealed = []
+
+        def make_menu(item):
+            popover = Gtk.Popover()
+            box = Gtk.Box()
+            popover.set_child(box)
+            window = SimpleNamespace(
+                _make_menu=lambda _: (popover, box),
+                _action=DropHubWindow._action,
+                _reveal_path=revealed.append,
+            )
+            DropHubWindow._item_menu(window, Gtk.MenuButton(), item)
+            buttons = {}
+            child = box.get_first_child()
+            while child is not None:
+                if isinstance(child, Gtk.Button):
+                    buttons[child.get_label()] = child
+                child = child.get_next_sibling()
+            return popover, buttons
+
+        popover, buttons = make_menu(HubItem('id', 'file', 'README.md', '/tmp/README.md'))
+        self.assertEqual(list(buttons), ['预览', '打开', '打开所在文件夹', '复制路径', '固定', '移出中转站'])
+        buttons['打开所在文件夹'].emit('clicked')
+        self.assertEqual(revealed, ['/tmp/README.md'])
+
+        popover, buttons = make_menu(HubItem('text', 'text', 'Note', text='hi'))
+        self.assertEqual(list(buttons), ['预览', '固定', '移出中转站'])
     def test_reveal_fallback(self):
         errors=[];reveal_file('relative',errors.append)
         self.assertEqual(errors,['无效的文件路径'])
