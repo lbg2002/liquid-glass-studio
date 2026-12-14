@@ -32,7 +32,8 @@ if str(APP_DIR) not in sys.path:
 
 from drop_hub_dnd import DropHubDndController
 from drop_hub_reveal import reveal_file
-from drop_hub_logic import drag_zone, stack_items, duplicates, HubItem, HubStore, compute_window_geometry, format_size, safe_zip_items
+from drop_hub_logic import (drag_zone, duplicates, HubItem, HubStore, compute_window_geometry,
+                            format_size, safe_zip_items, safe_display_text, short_hub_title)
 
 SCHEMA_ID = 'org.gnome.shell.extensions.liquid-glass-studio'
 SCHEMA_DIR = ROOT_DIR / 'extension' / 'schemas'
@@ -81,75 +82,58 @@ window.hub-window {
     box-shadow: 0 0 12px alpha(@dock_accent,0.44);
 }
 .hub-handle.armed .hub-handle-grip, .hub-handle:hover .hub-handle-grip { background: white; }
-.hub-drawer, .hub-grid, .hub-drawer scrolledwindow, .hub-drawer viewport {
+.hub-drawer {
+    background-color: alpha(mix(@dock_base,@dock_accent,0.11),0.84);
+    color: @dock_ink;
+    border: 1px solid alpha(@dock_ink,0.25);
+    border-radius: 20px;
+    box-shadow: inset 0 0 0 1px alpha(@dock_base,0.28);
+    padding: 5px;
+}
+.hub-drawer.pinned { border-color: alpha(@dock_accent,0.65); }
+.hub-drawer.dropping {
+    background-color: alpha(mix(@dock_base,@dock_accent,0.22),0.91);
+    border-color: @dock_accent;
+}
+.hub-grid, .hub-drawer scrolledwindow, .hub-drawer viewport {
     background: transparent;
     border: none;
     box-shadow: none;
 }
-.hub-drawer { padding: 6px; }
-.hub-handle, .hub-cell, .hub-tools, .hub-drag-pill, .hub-empty-icon {
-    transition: background-color 150ms ease-out, border-color 150ms ease-out, box-shadow 150ms ease-out;
+.hub-handle, .hub-drawer, .hub-cell {
+    transition: background-color 150ms ease-out, border-color 150ms ease-out;
 }
-.hub-tools, .hub-cell, .hub-drag-pill, .hub-empty-icon {
-    background: alpha(@dock_base, 0.84);
+.hub-cell {
+    background: transparent;
     color: @dock_ink;
-    border: 1px solid alpha(@dock_ink,0.14);
-    border-radius: 21px;
-    box-shadow: 0 3px 8px rgba(0,0,0,0.16);
+    border: 1px solid transparent;
+    border-radius: 13px;
+    margin: 2px;
 }
-.hub-tools { padding: 3px; border-radius: 24px; }
-.hub-cell { margin: 4px; }
-.hub-drag-pill { padding: 5px; }
-.hub-empty-icon { padding: 12px; color: @dock_accent; }
-.hub-cell:hover, .hub-drag-pill:hover {
-    background: alpha(@dock_base,0.98);
-    border-color: alpha(@dock_accent,0.7);
+.hub-cell:hover {
+    background-color: alpha(@dock_base,0.50);
+    border-color: alpha(@dock_ink,0.13);
 }
-.hub-cell.selected, .hub-drawer.sending .hub-drag-pill {
-    background: alpha(mix(@dock_base,@dock_accent,0.22),0.95);
+.hub-cell.selected {
+    background-color: alpha(mix(@dock_base,@dock_accent,0.25),0.85);
     border-color: @dock_accent;
-    box-shadow: inset 0 0 0 1px @dock_accent;
 }
-.hub-drawer.dropping .hub-cell, .hub-drawer.dropping .hub-empty-icon,
-.hub-drawer.dropping .hub-tools {
-    border-color: @dock_accent;
-    box-shadow: 0 0 9px alpha(@dock_accent,0.40);
-}
-.hub-tile, .hub-tile:hover, .hub-tile:checked, .hub-tile:active,
-.hub-more > button, .hub-tools button {
+.hub-tile, .hub-tile:hover, .hub-tile:checked, .hub-tile:active {
     background: transparent;
     border: none;
     box-shadow: none;
     color: @dock_ink;
-    border-radius: 18px;
+    border-radius: 12px;
     min-width: 0;
     min-height: 0;
-    padding: 0;
+    padding: 5px;
 }
-.hub-tile, .hub-tile:hover, .hub-tile:checked, .hub-tile:active { padding: 9px; }
-.hub-tools button { min-width: 30px; min-height: 30px; }
-.hub-tools button:hover, .hub-tools button.pinned, .hub-tools button:checked {
-    background: alpha(@dock_accent,0.20);
-}
-.hub-more > button {
-    background: alpha(@dock_base,0.92);
-    min-width: 18px;
-    min-height: 18px;
-    border-radius: 9px;
-}
-.hub-more > button:hover, .hub-check {
-    color: @theme_selected_fg_color;
-    background: @dock_accent;
-}
-.hub-check { padding: 2px; border-radius: 12px; }
-.hub-star { color: #eaa52b; }
-.hub-stack-tile, .hub-drag-count {
-    background: @dock_base;
+.hub-file-name {
+    font-size: 11px;
+    font-weight: 500;
     color: @dock_ink;
-    padding: 2px;
-    border-radius: 7px;
-    border: 1px solid alpha(@dock_ink,0.2);
 }
+.hub-empty-icon { padding: 12px; color: @dock_accent; }
 .hub-popover > contents { padding: 6px; border-radius: 16px; }
 .hub-popover button { padding: 5px 10px; border-radius: 9px; }
 .hub-popover button.remove { color: @error_color; }
@@ -200,6 +184,8 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._pinned = False
         self._collection = set()
         self._menu_open = False
+        self._open_menus = set()
+        self._item_popovers = {}
         self._dialog_open = False
         self._drag_over = False
         self._drag_out_active = False
@@ -311,9 +297,6 @@ class DropHubWindow(Gtk.ApplicationWindow):
             self._handle_grip.set_size_request(36, 4)
             self._handle_ico.set_visible(True)
 
-        self._collapse_btn.set_icon_name(
-            'go-next-symbolic' if edge == 'right' else ('go-previous-symbolic' if edge == 'left' else 'go-up-symbolic')
-        )
         self._sync_handle_visibility_mode()
         self._update_input_region()
         self._queue_input_region()
@@ -357,59 +340,27 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._scroll.add_controller(wheel)
         self._drawer.append(self._scroll)
 
-        # Only show the group drag handle when more than one tile is visible.
-        self._batch_drag_pill = Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER,
-                                       css_classes=['hub-drag-pill'])
-        self._batch_drag_pill.set_cursor_from_name('grab')
-        self._stack = Gtk.Overlay(halign=Gtk.Align.END, hexpand=True, can_target=False)
-        self._stack.set_child(Gtk.Box())
-        self._stack.set_size_request(54, 28)
-        self._stack_icons = []
-        for index in (2, 1, 0):
-            icon = Gtk.Image(pixel_size=18, halign=Gtk.Align.START, valign=Gtk.Align.CENTER)
-            icon.set_margin_start(index * 13)
-            icon.add_css_class('hub-stack-tile')
-            self._stack.add_overlay(icon)
-            self._stack_icons.insert(0, icon)
-        self._stack_paths = {}
-        self._batch_drag_pill.append(self._stack)
-        self._label(self._batch_drag_pill, '拖出文件组')
-        self._dnd.attach_drag_source(self._batch_drag_pill, anchor_id=None)
-
-        header = Gtk.Box(spacing=1, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER,
-                         css_classes=['hub-tools'])
-        self._tools = header
-
-        def tool(icon, hint, callback):
-            button = Gtk.Button(icon_name=icon, css_classes=['hub-icon-btn'])
-            self._label(button, hint)
-            button.connect('clicked', callback)
-            header.append(button)
-            return button
-
-        tool('list-add-symbolic', '添加文件', self._on_pick_files)
-        self._pin_btn = tool('view-pin-symbolic', '连续收集 · 保持展开', self._on_toggle_pin)
-        actions = Gtk.MenuButton(icon_name='view-more-symbolic',
-                                 css_classes=['hub-head-menu'])
-        self._actions = actions
-        self._label(actions, '搜索与批量操作')
-        pop, box = self._make_menu(actions)
+        # Keep every global command available, but never allocate a visible
+        # toolbar. Right click blank space or use the item's context menu.
+        pop, box = self._make_menu(self._drawer)
+        self._actions = pop
         self._actions_pop = pop
         pop.connect('show', lambda *_: controls.set_visible(True))
         pop.connect('closed', lambda *_: controls.set_visible(False))
         box.append(controls)
         self._status_lbl = Gtk.Label(wrap=True, max_width_chars=28, selectable=True, visible=False)
         box.append(self._status_lbl)
+        self._action(pop, box, '添加文件', self._on_pick_files)
+        self._pin_btn = self._action(pop, box, '保持展开 · 连续收集', self._on_toggle_pin)
         self._select_all_btn = self._action(pop, box, '全选当前列表', self._on_toggle_select_all)
         self._action(pop, box, '打包为 ZIP', self._on_zip_clicked)
         self._share_btn = self._action(pop, box, '局域网快传', self._on_lan_share_clicked)
         self._action(pop, box, '移除未固定项', self._on_clear_clicked, True)
-        header.append(actions)
-        self._collapse_btn = tool({'right':'go-next-symbolic', 'left':'go-previous-symbolic',
-                                  'top':'go-up-symbolic'}[self._edge], '收起到屏幕边缘',
-                                  lambda *_: self.set_expanded(False))
-        self._drawer.prepend(header)
-        self._drawer.append(self._batch_drag_pill)
+        self._action(pop, box, '收起中转站', lambda *_: self.set_expanded(False))
+
+        menu_click = Gtk.GestureClick(button=3)
+        menu_click.connect('pressed', self._on_drawer_menu)
+        self._drawer.add_controller(menu_click)
 
         drawer_motion = Gtk.EventControllerMotion()
         drawer_motion.connect('enter', self._on_drawer_enter)
@@ -490,13 +441,18 @@ class DropHubWindow(Gtk.ApplicationWindow):
         pop.add_css_class('hub-popover')
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
         pop.set_child(box)
-        button.set_popover(pop)
+        if isinstance(button, Gtk.MenuButton):
+            button.set_popover(pop)
+        else:
+            pop.set_parent(button)
         def opened(*_):
+            self._open_menus.add(pop)
             self._menu_open = True
             self._cancel_collapse_timer()
         def closed(*_):
-            self._menu_open = False
-            if not self._closed and self._expanded and not self._pointer_in_drawer:
+            self._open_menus.discard(pop)
+            self._menu_open = bool(self._open_menus)
+            if not self._menu_open and not self._closed and self._expanded and not self._pointer_in_drawer:
                 self._schedule_collapse(500)
         pop.connect('show', opened)
         pop.connect('closed', closed)
@@ -518,10 +474,31 @@ class DropHubWindow(Gtk.ApplicationWindow):
     def _label(widget, text):
         widget.update_property([Gtk.AccessibleProperty.LABEL], [text])
 
+    def _menu_position(self, pop):
+        pop.set_position({'left': Gtk.PositionType.RIGHT, 'right': Gtk.PositionType.LEFT,
+                          'top': Gtk.PositionType.BOTTOM}[self._edge])
+
+    def _show_actions_menu(self, x=None, y=None):
+        self._menu_position(self._actions)
+        rect = Gdk.Rectangle()
+        rect.x = int(x if x is not None else self._drawer.get_width() / 2)
+        rect.y = int(y if y is not None else self._drawer.get_height() / 2)
+        rect.width = rect.height = 1
+        self._actions.set_pointing_to(rect)
+        if self._drawer.get_mapped():
+            self._actions.popup()
+
+    def _on_drawer_menu(self, gesture, _n, x, y):
+        # Tile right-click owns its own menu and claims the sequence first.
+        if self._expanded and not self._menu_open:
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            self._show_actions_menu(x, y)
+
     def _show_search(self, enabled):
         if enabled:
-            self._actions.popup()
-            self._search.grab_focus()
+            self._show_actions_menu()
+            if self._drawer.get_mapped():
+                self._search.grab_focus()
         else:
             self._actions.popdown()
             self._reset_filter()
@@ -536,7 +513,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
     def _sync_transition(self):
         top = self._edge == 'top'
         axis = Gtk.Orientation.HORIZONTAL if top else Gtk.Orientation.VERTICAL
-        for widget in (self._drawer, self._tools, self._grid, self._list_box):
+        for widget in (self._drawer, self._grid, self._list_box):
             widget.set_orientation(axis)
         self._grid.set_halign(Gtk.Align.START if top else Gtk.Align.CENTER)
         self._grid.set_valign(Gtk.Align.CENTER if top else Gtk.Align.START)
@@ -859,11 +836,13 @@ class DropHubWindow(Gtk.ApplicationWindow):
         if self._pinned:
             self._collection.clear()
             self._reset_filter()
-            self._pin_btn.add_css_class('pinned')
+            self._pin_btn.set_label('结束连续收集')
+            self._drawer.add_css_class('pinned')
             self._set_status('连续收集已开启 · 可从不同窗口依次拖入')
             self._cancel_collapse_timer()
         else:
-            self._pin_btn.remove_css_class('pinned')
+            self._pin_btn.set_label('保持展开 · 连续收集')
+            self._drawer.remove_css_class('pinned')
             self._set_status('')
         self._sync_handle_visibility_mode()
 
@@ -877,29 +856,10 @@ class DropHubWindow(Gtk.ApplicationWindow):
     def _drag_items(self, anchor_id):
         return self.store.get_drag_items(anchor_id, self._visible_ids())
 
-    def _sync_stack(self):
-        self._stack_paths.clear()
-        recent = stack_items(self._drag_items(None))
-        for index, icon in enumerate(self._stack_icons):
-            icon.set_visible(index < len(recent))
-            if index >= len(recent):
-                icon.clear()
-                continue
-            item = recent[index]
-            icon.set_from_icon_name({'folder':'folder-symbolic', 'image':'image-x-generic-symbolic',
-                                     'text':'insert-text-symbolic'}.get(item.kind, 'text-x-generic-symbolic'))
-            if item.kind == 'image':
-                self._stack_paths[item.path] = icon
-                thumb = next((v for k,v in reversed(self._thumb_cache.items()) if k[0] == item.path), None)
-                if thumb is not None:
-                    icon.set_from_paintable(Gdk.Texture.new_for_pixbuf(thumb))
-
     def _sync_selection(self):
         visible = self._visible_ids()
         n = len(visible)
         selected = sum(i.selected for i in self.store.items if i.id in visible)
-        self._sync_stack()
-        self._batch_drag_pill.set_visible(n > 1)
         self._select_all_btn.set_label('取消全选' if n and n == selected else '全选当前列表')
         self._select_all_btn.set_sensitive(n > 0)
         if n and n == selected:
@@ -1067,6 +1027,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._rows = []
         self._thumb_epoch += 1
         self._thumb_queue.clear()
+        self._clear_item_popovers()
         while (child := self._grid.get_first_child()) is not None:
             self._grid.remove(child)
         while (child := self._list_box.get_first_child()) is not None:
@@ -1111,25 +1072,41 @@ class DropHubWindow(Gtk.ApplicationWindow):
         icon.add_css_class('hub-empty-icon')
         return icon
 
+    def _clear_item_popovers(self):
+        for pop in self._item_popovers.values():
+            pop.popdown()
+            self._open_menus.discard(pop)
+            if pop.get_parent() is not None:
+                pop.unparent()
+        self._item_popovers.clear()
+        self._menu_open = bool(self._open_menus)
+
     def _make_item_tile(self, item: HubItem) -> Gtk.Widget:
         tile = Gtk.Overlay(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
         tile.add_css_class('hub-cell')
         button = Gtk.ToggleButton(active=item.selected)
         button.add_css_class('hub-tile')
-        self._label(button, item.title)
-        button.set_child(self._make_item_thumb(item))
+        button.set_size_request(80, 78)
+        title = safe_display_text(item.title)
+        self._label(button, title)
+        # Native GTK tooltip: plain text, no extra timers or file I/O.
+        button.set_tooltip_text(title)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        content.set_halign(Gtk.Align.CENTER)
+        content.set_valign(Gtk.Align.CENTER)
+        icon = self._make_item_thumb(item)
+        icon.set_tooltip_text(title)
+        content.append(icon)
+        name = Gtk.Label(label=short_hub_title(title), single_line_mode=True,
+                         ellipsize=Pango.EllipsizeMode.END,
+                         width_chars=6, max_width_chars=8, xalign=0.5)
+        name.add_css_class('hub-file-name')
+        name.set_tooltip_text(title)
+        content.append(name)
+        button.set_child(content)
         tile.set_child(button)
-        check = Gtk.Image.new_from_icon_name('object-select-symbolic')
-        check.set_pixel_size(12)
-        check.add_css_class('hub-check')
-        check.set_halign(Gtk.Align.START)
-        check.set_valign(Gtk.Align.START)
-        check.set_margin_top(4)
-        check.set_margin_start(4)
-        check.set_can_target(False)
-        tile.add_overlay(check)
+
         def paint():
-            check.set_visible(button.get_active())
             if button.get_active():
                 tile.add_css_class('selected')
             else:
@@ -1140,23 +1117,17 @@ class DropHubWindow(Gtk.ApplicationWindow):
                 self._on_item_toggled(item.id, button.get_active())
         paint()
         button.connect('toggled', toggle)
-        if item.pinned:
-            star = Gtk.Image.new_from_icon_name('starred-symbolic')
-            star.set_pixel_size(13)
-            star.add_css_class('hub-star')
-            star.set_halign(Gtk.Align.END)
-            star.set_valign(Gtk.Align.CENTER)
-            star.set_can_target(False)
-            tile.add_overlay(star)
 
-        more = Gtk.MenuButton(icon_name='view-more-symbolic',
-                              halign=Gtk.Align.END, valign=Gtk.Align.START)
-        self._label(more, '文件操作')
-        more.add_css_class('hub-more')
-        tile.add_overlay(more)
-        more.set_create_popup_func(lambda menu, *_: self._item_menu(menu, item))
+        def context(gesture, _n, _x, _y):
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            pop = self._item_popovers.get(item.id)
+            if pop is None:
+                pop = self._item_menu(button, item)
+                self._item_popovers[item.id] = pop
+            self._menu_position(pop)
+            pop.popup()
         right = Gtk.GestureClick(button=3)
-        right.connect('pressed', lambda *_: more.popup())
+        right.connect('pressed', context)
         button.add_controller(right)
         source = self._dnd.attach_drag_source(button, anchor_id=item.id)
         source.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
@@ -1175,6 +1146,10 @@ class DropHubWindow(Gtk.ApplicationWindow):
             self._action(pop, box, '复制路径', lambda: self._copy_path(item.path))
         self._action(pop, box, '取消固定' if item.pinned else '固定', lambda: self._toggle_item_pin(item.id))
         self._action(pop, box, '移出中转站', lambda: self._on_remove_item(item.id), True)
+        if hasattr(self, '_show_actions_menu'):
+            box.append(Gtk.Separator())
+            self._action(pop, box, '中转站操作…', self._show_actions_menu)
+        return pop
 
     def _make_item_thumb(self, item: HubItem) -> Gtk.Widget:
         if item.is_dir:
@@ -1184,8 +1159,8 @@ class DropHubWindow(Gtk.ApplicationWindow):
         else:
             mime, _ = Gio.content_type_guess(item.title, None)
             img = Gtk.Image.new_from_gicon(Gio.content_type_get_icon(mime))
-        img.set_pixel_size(48)
-        img.set_size_request(48, 48)
+        img.set_pixel_size(42)
+        img.set_size_request(42, 42)
         img.set_halign(Gtk.Align.CENTER)
         if item.kind == 'image' and item.path:
             self._thumb_queue.append((self._thumb_epoch, item.path, img))
@@ -1208,8 +1183,6 @@ class DropHubWindow(Gtk.ApplicationWindow):
                 self._thumb_cache[key] = pixbuf
                 texture = Gdk.Texture.new_for_pixbuf(pixbuf)
                 img.set_from_paintable(texture)
-                if path in self._stack_paths:
-                    self._stack_paths[path].set_from_paintable(texture)
                 if self.store.items and max(self.store.items, key=lambda i:i.added_at).path == path:
                     self._sync_handle_preview()
             self._next_thumb()
@@ -1391,7 +1364,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
             self._lan_url = url
             self._set_status(url, 0)
             if self._expanded:
-                self._actions.popup()
+                self._show_actions_menu()
         return GLib.SOURCE_REMOVE
 
     def _on_lan_finished(self, proc: subprocess.Popen) -> bool:
@@ -1412,7 +1385,15 @@ class DropHubWindow(Gtk.ApplicationWindow):
             self._lan_proc = None
 
     def cleanup(self) -> None:
+        if self._closed:
+            return
         self._closed = True
+        self._clear_item_popovers()
+        self._actions.popdown()
+        self._open_menus.clear()
+        self._menu_open = False
+        if self._actions.get_parent() is not None:
+            self._actions.unparent()
         for source in (self._zone_watch, self._zone_timeout):
             if source:
                 GLib.source_remove(source)

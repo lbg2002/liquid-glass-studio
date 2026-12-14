@@ -8,6 +8,7 @@ import os
 import stat
 import time
 import uuid
+import unicodedata
 import zipfile
 from dataclasses import replace, asdict, dataclass, field
 from pathlib import Path
@@ -34,6 +35,33 @@ TEXT_MAX_BYTES = 1024 * 1024
 def safe_display_text(raw: str) -> str:
     """Convert any string (possibly containing surrogate escapes) to valid UTF-8 for GTK labels."""
     return (raw or '').encode('utf-8', errors='replace').decode('utf-8')
+
+
+def short_hub_title(raw: str, limit: int = 10) -> str:
+    """Compact single-line title, counting common Unicode character clusters.
+
+    Never change the stored name or path. Keep combining marks, variation
+    selectors, emoji modifiers, regional-indicator pairs and ZWJ sequences
+    together, and leave final pixel clipping to GTK/Pango.
+    """
+    title = ' '.join(safe_display_text(raw).splitlines())
+    clusters = []
+    for ch in title:
+        cp = ord(ch)
+        regional = 0x1F1E6 <= cp <= 0x1F1FF
+        pair = (regional and clusters and len(clusters[-1]) == 1
+                and 0x1F1E6 <= ord(clusters[-1]) <= 0x1F1FF)
+        joined = (clusters and (unicodedata.category(ch).startswith('M')
+                  or ch == '\u200d' or clusters[-1].endswith('\u200d')
+                  or 0x1F3FB <= cp <= 0x1F3FF or pair))
+        if joined:
+            clusters[-1] += ch
+        else:
+            clusters.append(ch)
+    limit = max(1, limit)
+    if len(clusters) <= limit:
+        return title
+    return ''.join(clusters[:limit - 1]) + '…'
 
 
 def detect_image_ext(data: bytes) -> str:

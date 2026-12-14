@@ -20,6 +20,7 @@ from drop_hub_logic import (
     format_size,
     parse_uri_list,
     safe_zip_items,
+    short_hub_title,
 )
 
 
@@ -28,6 +29,16 @@ VALID_JPEG = b'\xff\xd8\xff\xe0jpeg bytes'
 
 
 class DropHubLogicTests(unittest.TestCase):
+    def test_compact_title_preserves_unicode_and_original_name(self):
+        full = '硕士学位论文最终修改版本.docx'
+        self.assertEqual(short_hub_title(full), '硕士学位论文最终修…')
+        self.assertEqual(short_hub_title('report.pdf'), 'report.pdf')
+        self.assertEqual(short_hub_title('e\u0301' * 12, 3), 'e\u0301e\u0301…')
+        self.assertEqual(short_hub_title('👩\u200d💻' * 4, 2), '👩\u200d💻…')
+        self.assertEqual(short_hub_title('🇨🇳' * 4, 2), '🇨🇳…')
+        self.assertEqual(short_hub_title('a\nb'), 'a b')
+        self.assertEqual(short_hub_title('a\udcffb'), 'a?b')
+
     def test_store_add_dedup_select_and_cleanup(self):
         with tempfile.TemporaryDirectory() as td:
             td_path = Path(td)
@@ -443,13 +454,44 @@ class HubGridTests(unittest.TestCase):
                 window = drop_hub.DropHubWindow(app, 'top')
             try:
                 self.assertFalse(window._controls.get_visible())
+                self.assertFalse(hasattr(window, '_tools'))
+                self.assertFalse(hasattr(window, '_batch_drag_pill'))
+                self.assertIs(window._drawer.get_first_child(), window._scroll)
+                self.assertTrue(window._drawer.has_css_class('hub-drawer'))
+                provider = Gtk.CssProvider()
+                errors = []
+                provider.connect('parsing-error', lambda _p, _s, error: errors.append(error.message))
+                provider.load_from_string(drop_hub.HUB_CSS)
+                self.assertEqual(errors, [])
                 self.assertEqual(window._grid.get_orientation(), Gtk.Orientation.HORIZONTAL)
-                for name in ['爱在西元前.mp3', '论文修改稿.pdf']:
+                for name in ['爱在西元前.mp3', '硕士学位论文最终修改版本.docx']:
                     path = Path(td) / name
                     path.touch()
                     window._on_drop_paths([str(path)])
                 item, tile = window._rows[0]
                 button = tile.get_child()
+                content = button.get_child()
+                icon, label = content.get_first_child(), content.get_last_child()
+                self.assertEqual(label.get_label(), short_hub_title(item.title))
+                self.assertEqual(button.get_tooltip_text(), item.title)
+                self.assertEqual(icon.get_tooltip_text(), item.title)
+                self.assertEqual(label.get_tooltip_text(), item.title)
+                self.assertIs(icon.get_next_sibling(), label)
+                self.assertIsNone(label.get_next_sibling())
+                self.assertIsNone(button.get_next_sibling())
+                pop = window._item_menu(button, item)
+                window._item_popovers[item.id] = pop
+                self.assertIs(pop.get_parent(), button)
+                global_labels = []
+                child = window._actions.get_child().get_first_child()
+                while child is not None:
+                    if isinstance(child, Gtk.Button):
+                        global_labels.append(child.get_label())
+                    child = child.get_next_sibling()
+                self.assertIn('添加文件', global_labels)
+                self.assertIn('保持展开 · 连续收集', global_labels)
+                self.assertIn('全选当前列表', global_labels)
+                self.assertIn('收起中转站', global_labels)
                 with patch.object(window, '_open_path') as launch:
                     button.emit('clicked')
                     self.assertTrue(item.selected)
@@ -464,7 +506,11 @@ class HubGridTests(unittest.TestCase):
                 window._show_search(True)
                 window._search.set_text('西元前')
                 self.assertEqual(len(window._visible_ids()), 1)
-                self.assertFalse(window._batch_drag_pill.get_visible())
+                self.assertFalse(hasattr(window, '_batch_drag_pill'))
+                window._apply_edge_layout('left')
+                self.assertEqual(window._grid.get_orientation(), Gtk.Orientation.VERTICAL)
+                window._rebuild_list()
+                self.assertEqual(window._item_popovers, {})
             finally:
                 window.cleanup()
                 window.destroy()
