@@ -51,6 +51,16 @@ def build_activation_group(settings):
     reset=Gtk.Button(icon_name='edit-undo-symbolic',valign=Gtk.Align.CENTER,tooltip_text='清空应用独立规则')
     reset.connect('clicked',lambda *_:settings.reset(KEY))
     row.add_suffix(reset);group.add(row)
+    add_row=Adw.ActionRow(title='手动添加 desktop ID',subtitle='用于尚未出现在本机应用目录中的程序')
+    entry=Gtk.Entry(placeholder_text='org.example.App.desktop',valign=Gtk.Align.CENTER)
+    add=Gtk.Button(label='添加',valign=Gtk.Align.CENTER)
+    def add_rule(*_):
+        key=key_of(entry.get_text())
+        if not key:return
+        rules=read_rules(settings);rules[key]='island'
+        settings.set_strv(KEY,[f'{k}={m}' for k,m in rules.items()]);entry.set_text('')
+    add.connect('clicked',add_rule);entry.connect('activate',add_rule)
+    add_row.add_suffix(entry);add_row.add_suffix(add);group.add(add_row)
     listing=Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,css_classes=['boxed-list'])
     group.add(listing)
     catalog={}

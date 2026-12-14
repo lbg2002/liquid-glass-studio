@@ -18,7 +18,7 @@ try:
         for _ in range(20):
             start=time.perf_counter()
             result=transport.call(['capabilities'])
-            assert result['api']['apiVersion']=='1.2'
+            assert result['api']['apiVersion']=='1.3'
             times.append((time.perf_counter()-start)*1000)
         out[name]={'medianMs':round(statistics.median(times),3),'p95Ms':round(sorted(times)[18],3),'samples':len(times)}
     print('LOCAL_TRANSPORT_BENCH '+json.dumps(out))

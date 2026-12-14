@@ -89,7 +89,6 @@ export class IslandController {
         this._notifications = new NotificationProvider({
             onChanged: () => this._scheduleRender(),
             onIncomingNotification: notifId => this._scheduleRender(notifId),
-            onActivateWindow: desktopEntry => this._activateByDesktopEntry(desktopEntry),
             onBeforeActivate: (desktopId, origin) => this._appActivation.observe(desktopId,origin),
         });
         this._osd = new SystemOsdProvider({

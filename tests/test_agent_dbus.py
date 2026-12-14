@@ -16,7 +16,8 @@ try:
         if r.returncode==0:break
         time.sleep(.1)
     else:raise RuntimeError('D-Bus service did not start: '+r.stderr)
-    assert json.loads(r.stdout)['api']['apiVersion']=='1.2'
+    api=json.loads(r.stdout)['api']
+    assert api['apiVersion']=='1.3' and 'island-activation-v1' in api['capabilities']
     a=call('activity','create','qa:live','--title','hello','--ttl','10','--progress','0.2')
     env=dict(os.environ,LIQUID_ACTIVITY_TOKEN=a['token'])
     assert len(a['token'])==64

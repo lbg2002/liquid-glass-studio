@@ -1,4 +1,5 @@
 import GLib from 'gi://GLib';
+import Shell from 'gi://Shell';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
@@ -480,8 +481,15 @@ export class NotificationProvider {
     _activationDesktopId(rec) {
         // Source application comes from GNOME's notification service. Policy
         // IDs/display names alone may not identify a real desktop application.
-        const id=rec.source?.app?.get_id?.();
-        return typeof id==='string' && id.endsWith('.desktop') ? id : '';
+        const id=rec.source?.app?.get_id?.() || rec.source?._app?.get_id?.();
+        if(typeof id==='string' && id.endsWith('.desktop'))return id;
+        // GNOME's source policy may be the only exposed ID for a normal
+        // Freedesktop notification. Require an exact installed Shell app ID;
+        // this is passive animation only, never a request to raise it.
+        const policy=rec.source?.policy?.id;
+        if(typeof policy!=='string'||!/^[A-Za-z0-9_.-]{1,255}$/.test(policy))return '';
+        const candidate=policy.endsWith('.desktop')?policy:policy+'.desktop';
+        try {return Shell.AppSystem.get_default().lookup_app(candidate)?.get_id()===candidate?candidate:'';}catch{return '';}
     }
 
     activate(notifId,origin=null) {

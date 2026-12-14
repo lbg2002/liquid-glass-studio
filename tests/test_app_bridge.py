@@ -61,6 +61,11 @@ try:
 
     island_updates = {
         'island-enabled': False,
+        'island-activation-enabled': False,
+        'island-activation-mode': 'system',
+        'island-activation-style': 'liquid',
+        'island-activation-duration-ms': 280,
+        'island-activation-app-rules': ['org.example.app=none'],
         'island-clock-mode': 'always',
         'island-position': 'center-left',
         'island-enable-mpris': False,

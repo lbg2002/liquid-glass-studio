@@ -33,6 +33,11 @@ export function addActivationPage(window,settings) {
     searchRow.add_suffix(search);
     const reset=new Gtk.Button({icon_name:'edit-undo-symbolic',valign:Gtk.Align.CENTER,tooltip_text:'清空应用规则'});
     reset.connect('clicked',()=>settings.reset(KEY));searchRow.add_suffix(reset);apps.add(searchRow);
+    const addRow=new Adw.ActionRow({title:'手动添加 desktop ID'});
+    const input=new Gtk.Entry({placeholder_text:'org.example.App.desktop',valign:Gtk.Align.CENTER});
+    const add=new Gtk.Button({label:'添加',valign:Gtk.Align.CENTER});
+    const addRule=()=>{const key=desktopKey(input.text);if(!key)return;const rules=parseActivationRules(settings.get_strv(KEY));rules.set(key,'island');settings.set_strv(KEY,[...rules].map(([k,v])=>k+'='+v));input.text='';};
+    add.connect('clicked',addRule);input.connect('activate',addRule);addRow.add_suffix(input);addRow.add_suffix(add);apps.add(addRow);
     const catalog=new Map();
     for(const info of Gio.AppInfo.get_all()) {
         const raw=info.get_id(),key=desktopKey(raw);
