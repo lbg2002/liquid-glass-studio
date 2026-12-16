@@ -59,6 +59,13 @@ class PairingTests(unittest.TestCase):
         self.assertEqual(self.p.authorize("browser.chrome",ORIGIN,b)["profileRef"],gb["profileRef"])
         self.now=gb["expiresAt"]+1
         with self.assertRaises(PolicyError):self.p.authorize("browser.chrome",ORIGIN,b)
+    def test_adapter_revoke_independent_of_manifest(self):
+        a=self.redeem(self.begin())
+        b=self.redeem(self.begin("browser.chromium"),"browser.chromium")
+        self.begin()
+        self.assertEqual(self.p.revoke_adapter_local("browser.chrome",confirmed=True),2)
+        with self.assertRaises(PolicyError):self.p.authorize("browser.chrome",ORIGIN,a)
+        self.assertEqual(self.p.authorize("browser.chromium",ORIGIN,b)["adapterId"],"browser.chromium")
     def test_symlink_and_corruption(self):
         token=self.redeem(self.begin())
         path=next((self.root/"pairs").glob("binding-*.json"))

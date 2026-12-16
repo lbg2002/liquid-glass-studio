@@ -68,6 +68,7 @@ class IntegrationCenter(Gtk.Box):
         self._online="未检测"
         self._apps={}
         self._installed={}
+        self._setups={}
         schema=settings.props.settings_schema
         self._supported=all(schema.has_key(k) for k in KEYS)
         group=Adw.PreferencesGroup(title="应用联动")
@@ -95,8 +96,12 @@ class IntegrationCenter(Gtk.Box):
             toggle=Gtk.Switch(valign=Gtk.Align.CENTER)
             toggle.connect("notify::active",lambda w,_p,k=key:self._select(k,w.get_active()))
             row.add_suffix(toggle)
-            detail=Adw.ActionRow(title="真实下载进度",subtitle="组件配对与来源仲裁尚未开放")
+            detail=Adw.ActionRow(title="真实下载进度",subtitle="实验影子通道 · 不替换原下载卡片")
             row.add_row(detail)
+            from browser_setup import BrowserSetup
+            setup=BrowserSetup(self,key,name)
+            self._setups[key]=setup
+            row.add_row(setup.row)
             cap=Adw.ComboRow(title="应用更新策略",model=Gtk.StringList.new(LABELS))
             cap.connect("notify::selected",lambda w,_p,k=key:self._app_power(k,w.get_selected()))
             row.add_row(cap)
@@ -141,8 +146,9 @@ class IntegrationCenter(Gtk.Box):
                 elif not valid:label="配置无效 · 已阻断"
                 elif not enabled or key not in ids:label="已关闭"
                 elif not self._installed.get(key):label="未发现原生桌面入口"
-                else:label="待配对 · 尚未开放"
+                else:label="已选用 · 在本地组件中管理配对"
                 row.set_subtitle(label)
+                self._setups[key].sync()
             if not self._supported:
                 summary="需更新组件"
             elif not valid:
@@ -198,6 +204,7 @@ class IntegrationCenter(Gtk.Box):
         self._active=active
         if not active:
             self._cancel_probe()
+            for setup in self._setups.values():setup.close()
             if self._watch:Gio.bus_unwatch_name(self._watch);self._watch=0
             if self._change:self.settings.disconnect(self._change);self._change=0
             self._owner=self._connection=self._status=None

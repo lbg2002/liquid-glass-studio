@@ -10,6 +10,7 @@ from gi.repository import Adw,Gtk
 from settings_bridge import SettingsBridge
 from integration_center import IntegrationCenter,decode_status,read_prefs,KEYS,find_desktop_app
 from main import PAGE_NAMES,PAGE_LABELS
+from browser_setup import browser_origin
 
 class CenterTests(unittest.TestCase):
     def test_parsers(self):
@@ -19,6 +20,8 @@ class CenterTests(unittest.TestCase):
         self.assertEqual(decode_status('{"protocol":1,"enabled":false,"sessions":0,"challenges":0,"active":0,"secret":"x"}')["active"],0)
         self.assertIsNone(read_prefs('{"v":1,"apps":{"browser.chrome":{"secret":"x"}}}'))
         self.assertEqual(read_prefs("{}"),{"v":1,"apps":{}})
+        self.assertEqual(browser_origin("a"*32),"chrome-extension://"+"a"*32+"/")
+        with self.assertRaises(ValueError):browser_origin("https://example.invalid")
     def test_page(self):
         self.assertEqual(len(PAGE_NAMES),len(PAGE_LABELS))
         self.assertEqual(PAGE_NAMES[-3:],("integrations","agents","about"))
@@ -26,6 +29,7 @@ class CenterTests(unittest.TestCase):
         for key in KEYS:settings.reset(key)
         center=IntegrationCenter(settings)
         self.assertFalse(center.master.get_active())
+        self.assertFalse(center._setups["browser.chrome"].menu.get_sensitive())
         center.master.set_active(True)
         self.assertTrue(settings.get_boolean(KEYS[0]))
         row,toggle,cap,*_=center._apps["browser.chrome"]
@@ -39,7 +43,9 @@ class CenterTests(unittest.TestCase):
         self.assertFalse(row.get_visible())
         center.set_active(True)
         self.assertTrue(center._watch)
+        self.assertTrue(center._setups["browser.chrome"].menu.get_sensitive())
         center.set_active(False)
+        self.assertFalse(center._setups["browser.chrome"].menu.get_sensitive())
         self.assertEqual(center._watch,0)
         self.assertEqual(center._change,0)
         self.assertIsNone(center._cancel)

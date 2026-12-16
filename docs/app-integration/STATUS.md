@@ -25,7 +25,7 @@
 | LB-03 | 内嵌注册表与生命周期 | implemented (core skeleton) / CI pass / desktop blocked | A02 | [证据](evidence/LB-03-2026-12-16.md) |
 | LB-04 | 身份、协议与定向通道 | partial (production opt-in shadow channel wired; CI pending; GNOME blocked) | A03、A10 | [证据](evidence/LB-04-2026-12-16.md) |
 | LB-05 | 供电调度、任务状态和视图 | partial (scheduler/store/projection / CI pass) / desktop blocked | A02、A05、A12 | [证据](evidence/LB-05-2026-12-16.md) |
-| LB-06 | 联动中心基础页面 | partial (lazy preferences and aggregate status) / core CI pass | A11 | [证据](evidence/LB-06-2026-12-16.md) |
+| LB-06 | 联动中心基础页面 | partial (lazy preferences CI pass; explicit component and pairing UI pending CI) | A11 | [证据](evidence/LB-06-2026-12-16.md) |
 | LB-07 | 精确激活与动画保护 | planned | A04 | — |
 | LB-08 | 临时 Host 与组件配对 | partial (paired process and native installer CI pass; real browser blocked) | A03、A06、A12 | [证据](evidence/LB-08-2026-12-16.md) |
 | LB-09 | Chrome 与 Chromium 只读下载 | partial (MV3 paired token flow CI pass); real browser blocked | A05、A06 | [证据](evidence/LB-09-2026-12-16.md) |

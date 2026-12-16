@@ -1,0 +1,154 @@
+"""Explicit local browser setup, no persistent probe or automatic grant."""
+import re
+import sys
+import threading
+from pathlib import Path
+from gi.repository import Adw, GLib, Gtk
+
+ROOT=Path(__file__).resolve().parents[1]
+ORIGIN_ID=re.compile(r"[a-p]{32}\Z")
+
+
+def browser_origin(value):
+    if not isinstance(value,str) or not ORIGIN_ID.fullmatch(value.strip()):
+        raise ValueError("Invalid extension ID")
+    return "chrome-extension://"+value.strip()+"/"
+
+
+class BrowserSetup:
+    def __init__(self,center,adapter,name):
+        self.center=center
+        self.adapter=adapter
+        self.name=name
+        self.busy=False
+        self.dialog=None
+        self.row=Adw.ActionRow(title="本地组件",subtitle="仅原生安装 · 实验接入")
+        box=Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL,spacing=6,valign=Gtk.Align.CENTER)
+        self.buttons={}
+        for key,label in (("install","安装"),("pair","配对"),("check","检查"),("revoke","撤权"),("remove","卸载")):
+            # Keep the narrow settings layout compact: actions in a popover.
+            self.buttons[key]=Gtk.Button(label=label,hexpand=True)
+        menu=Gtk.MenuButton(icon_name="view-more-symbolic",valign=Gtk.Align.CENTER,tooltip_text="组件操作")
+        pop=Gtk.Popover()
+        actions=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=6)
+        for key,button in self.buttons.items():
+            actions.append(button)
+            button.connect("clicked",lambda _w,k=key:(pop.popdown(),self._click(k)))
+        for attr in ("top","bottom","start","end"):getattr(actions,"set_margin_"+attr)(8)
+        pop.set_child(actions);menu.set_popover(pop);box.append(menu);self.row.add_suffix(box)
+        self.menu=menu
+        self.sync()
+
+    def sync(self):
+        self.menu.set_sensitive(self.center._active and not self.busy)
+
+    def close(self):
+        if self.dialog is not None:
+            d=self.dialog;self.dialog=None;d.close()
+
+    def _run(self,action,argument=None):
+        if not self.center._active or self.busy:return
+        self.busy=True;self.sync();self.row.set_subtitle("正在处理")
+        def work():
+            try:
+                sdk=str(ROOT/"sdk")
+                if sdk not in sys.path:sys.path.insert(0,sdk)
+                from liquid_island.browser_components import BrowserComponents
+                from liquid_island.browser_pairing import BrowserPairing
+                if action=="revoke":
+                    # Do not depend on an intact native manifest for revocation.
+                    result=BrowserPairing().revoke_adapter_local(self.adapter,confirmed=True)
+                else:
+                    c=BrowserComponents(root=ROOT)
+                    if action=="install":
+                        result=c.install(self.adapter,argument,confirmed=True,native_verified=True)
+                    elif action=="pair":
+                        result=c.begin_pairing(self.adapter,confirmed=True)
+                    elif action=="check":
+                        result=c.verify(self.adapter)
+                    elif action=="remove":
+                        result=c.remove(self.adapter,confirmed=True)
+                    else:raise ValueError()
+                ok=True
+            except Exception:
+                # Never show raw credential-containing exceptions or file paths.
+                ok=False;result=None
+            GLib.idle_add(self._done,action,ok,result)
+        threading.Thread(target=work,daemon=True).start()
+
+    def _done(self,action,ok,result):
+        self.busy=False;self.sync()
+        if not ok:
+            self.row.set_subtitle("操作受阻 · 检查原生组件或现有文件")
+        elif action=="revoke":
+            self.row.set_subtitle("本地撤权已保存 · 运行端待确认")
+        elif action=="remove":
+            self.row.set_subtitle("组件已移除 · 本地授权已撤销")
+        elif action=="install":
+            self.row.set_subtitle("组件已安装 · 尚未配对")
+        elif action=="check":
+            self.row.set_subtitle("组件校验通过 · 不代表浏览器已连接")
+        elif action=="pair":
+            self.row.set_subtitle("配对码已生成 · 等待浏览器")
+            if self.center._active:self._show_code(result["code"])
+        if self.center._active:self.center.refresh()
+        return GLib.SOURCE_REMOVE
+
+    def _new_dialog(self,title,body):
+        root=self.center.get_root()
+        if not isinstance(root,Gtk.Window):return None
+        # Adw.MessageDialog is supported on Ubuntu 24.04 and newer.
+        dialog=Adw.MessageDialog(transient_for=root,modal=True,heading=title,body=body)
+        self.dialog=dialog
+        dialog.add_response("cancel","取消")
+        dialog.set_close_response("cancel")
+        dialog.set_default_response("cancel")
+        return dialog
+
+    def _click(self,action):
+        if self.busy or not self.center._active:return
+        if action=="check":
+            self._run(action);return
+        if action=="install":
+            d=self._new_dialog("安装 "+self.name+" 本地组件",
+                "先在该浏览器扩展管理页加载本项目 integrations/browser，核对扩展 ID 和原生安装渠道。不会安装浏览器、自动授权或覆盖已有文件。")
+            if d is None:return
+            content=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=8)
+            entry=Gtk.Entry(placeholder_text="32 位扩展 ID",max_length=32)
+            check=Gtk.CheckButton(label="已核对扩展来源及原生安装（非 Snap/Flatpak）")
+            check.set_wrap(True) if hasattr(check,"set_wrap") else None
+            content.append(entry);content.append(check);d.set_extra_child(content)
+            d.add_response("confirm","确认安装");d.set_response_enabled("confirm",False)
+            def validate(*_):
+                d.set_response_enabled("confirm",check.get_active() and bool(ORIGIN_ID.fullmatch(entry.get_text().strip())))
+            entry.connect("changed",validate);check.connect("toggled",validate)
+            def response(_d,choice):
+                self.dialog=None
+                if choice=="confirm" and check.get_active():
+                    try:origin=browser_origin(entry.get_text())
+                    except ValueError:return
+                    self._run("install",origin)
+            d.connect("response",response);d.present();return
+        text={
+            "pair":("生成一次性配对码","核对已安装组件的浏览器及扩展来源。代码两分钟有效，仅授权读取下载状态；授权默认八小时。"),
+            "revoke":("撤销 "+self.name+" 的联动授权？","撤销该浏览器所有配置的配对与待用配对码。不删除下载文件或浏览器扩展。"),
+            "remove":("移除 "+self.name+" 本地组件？","撤销授权并移除本项目拥有的清单和 Host。保留其他应用文件；被修改的组件不会强制删除。"),
+        }
+        title,body=text[action]
+        d=self._new_dialog(title,body)
+        if d is None:return
+        d.add_response("confirm","确认")
+        if action!="pair":d.set_response_appearance("confirm",Adw.ResponseAppearance.DESTRUCTIVE)
+        def response(_d,choice):
+            self.dialog=None
+            if choice=="confirm":self._run(action)
+        d.connect("response",response);d.present()
+
+    def _show_code(self,code):
+        d=self._new_dialog("一次性配对码","在对应浏览器的 Liquid Bridge 扩展设置页输入此码。两分钟内有效，不要分享给其他应用。")
+        if d is None:return
+        entry=Gtk.Entry(text=code,editable=False,visibility=True)
+        d.set_extra_child(entry)
+        def clear(*_):
+            entry.set_text("");self.dialog=None
+        d.connect("response",clear);d.present()

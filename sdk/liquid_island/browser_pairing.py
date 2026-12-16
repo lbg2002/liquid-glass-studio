@@ -166,11 +166,15 @@ class BrowserPairing:
         return True
 
 
-    def revoke_adapter_local(self, adapter, origin, *, confirmed=False):
+    def revoke_adapter_local(self, adapter, origin=None, *, confirmed=False):
         """Remove pending codes and bindings for one verified component."""
         if confirmed is not True:
             raise PolicyError("Explicit local confirmation required")
-        _identity(adapter, origin)
+        if origin is None:
+            if adapter not in ADAPTERS:
+                raise PolicyError("Invalid browser adapter")
+        else:
+            _identity(adapter, origin)
         try:
             self.files.root.lstat()
         except FileNotFoundError:
@@ -190,7 +194,7 @@ class BrowserPairing:
                         continue
                     # Refuse malformed records rather than guessing ownership.
                     doc = self._read(fd, name, fields)
-                    if doc["adapterId"] == adapter and doc["origin"] == origin:
+                    if doc["adapterId"] == adapter and (origin is None or doc["origin"] == origin):
                         targets.append((name, doc.get("profileRef")))
             for name, profile in targets:
                 if profile is not None:
