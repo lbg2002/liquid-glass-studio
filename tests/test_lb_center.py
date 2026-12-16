@@ -8,11 +8,12 @@ gi.require_version("Gtk","4.0")
 gi.require_version("Adw","1")
 from gi.repository import Adw,Gtk
 from settings_bridge import SettingsBridge
-from integration_center import IntegrationCenter,decode_status,read_prefs,KEYS
+from integration_center import IntegrationCenter,decode_status,read_prefs,KEYS,find_desktop_app
 from main import PAGE_NAMES,PAGE_LABELS
 
 class CenterTests(unittest.TestCase):
     def test_parsers(self):
+        self.assertIsNone(find_desktop_app(('liquid-bridge-absent-test-ecf123.desktop',)))
         self.assertIsNone(decode_status('{"protocol":1,"enabled":true,"sessions":999}'))
         self.assertIsNone(decode_status('{"protocol":true,"enabled":true,"sessions":0,"challenges":0,"active":0}'))
         self.assertEqual(decode_status('{"protocol":1,"enabled":false,"sessions":0,"challenges":0,"active":0,"secret":"x"}')["active"],0)

@@ -41,6 +41,16 @@ def read_prefs(raw):
     except (ValueError,TypeError,AttributeError):
         return None
 
+def find_desktop_app(ids):
+    for id_ in ids:
+        try:
+            app=Gio.DesktopAppInfo.new(id_)
+        except (TypeError,GLib.Error):
+            # PyGObject can raise when a nullable constructor returns NULL.
+            continue
+        if app is not None:return app
+    return None
+
 class IntegrationCenter(Gtk.Box):
     def __init__(self,settings,toast=lambda _:None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL,spacing=18)
@@ -195,7 +205,7 @@ class IntegrationCenter(Gtk.Box):
             self._sync()
             return
         for key,(_row,_toggle,_cap,icon,ids) in self._apps.items():
-            app=next((v for id_ in ids if (v:=Gio.DesktopAppInfo.new(id_)) is not None),None)
+            app=find_desktop_app(ids)
             self._installed[key]=app is not None
             if app and app.get_icon():icon.set_from_gicon(app.get_icon())
         self._change=self.settings.connect("changed",self._sync)
