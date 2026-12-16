@@ -57,6 +57,7 @@ jobs:
           dbus-run-session -- /usr/bin/python3 tests/test_lb_host.py
           dbus-run-session -- /usr/bin/python3 tests/test_lb_host_runtime.py
           dbus-run-session -- /usr/bin/python3 tests/test_lb_paired_host.py
+          dbus-run-session -- /usr/bin/python3 tests/test_lb_shadow.py
           node tests/test_lb_browser.mjs
           node tests/test_lb_native_port.mjs
           node tests/test_lb_worker.mjs

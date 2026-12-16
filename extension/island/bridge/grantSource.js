@@ -11,7 +11,7 @@ export class GrantSource {
         if(typeof helper!=='string'||!GLib.path_is_absolute(helper))throw Error('INVALID_HELPER');
         this.helper=helper;this.root=Gio.File.new_for_path(root);
         this.parent=this.root.get_parent();this.adapters=[];
-        this.parentMonitor=null;this.dirMonitor=null;this.child=null;this.reloadSource=0;this.closed=false;
+        this.parentMonitor=null;this.dirMonitor=null;this.ancestorMonitor=null;this.child=null;this.reloadSource=0;this.closed=false;
         this.cache=new GrantCache({read:ids=>this._read(ids),wallClock:()=>Math.floor(Date.now()/1000),onChanged});
     }
     _cancelMonitor(key){
@@ -45,14 +45,28 @@ export class GrantSource {
             }
         });
     }
+    _watchAncestor(){
+        this._cancelMonitor('ancestorMonitor');
+        let next=this.parent,ancestor=next.get_parent();
+        while(ancestor){
+            const target=next;
+            if(this._watch(ancestor,'ancestorMonitor',(a,b)=>{
+                if(a?.equal(target)||b?.equal(target)){this._ensureWatch();this._invalidateOnEvent();}
+            }))return;
+            next=ancestor;ancestor=ancestor.get_parent();
+        }
+    }
     _ensureWatch(){
+        if(this.parentMonitor?.monitor.is_cancelled())this._cancelMonitor('parentMonitor');
+        if(this.dirMonitor?.monitor.is_cancelled())this._cancelMonitor('dirMonitor');
         if(!this.parentMonitor&&!this._watch(this.parent,'parentMonitor',(a,b)=>{
             if(a?.equal(this.root)||b?.equal(this.root)||a?.equal(this.parent)){
                 // Lose authority before opening the replacement directory.
                 this._invalidateOnEvent();
                 this._watchRoot();
             }
-        }))return false;
+        })){this._watchAncestor();return false;}
+        this._cancelMonitor('ancestorMonitor');
         if(!this.dirMonitor)return this._watchRoot();
         return true;
     }
@@ -63,11 +77,13 @@ export class GrantSource {
         this.adapters=next;
         if(!next.length){
             this.cache.configure([]);this._clearReload();this._cancelChild();
-            this._cancelMonitor('dirMonitor');this._cancelMonitor('parentMonitor');
+            this._cancelMonitor('dirMonitor');this._cancelMonitor('parentMonitor');this._cancelMonitor('ancestorMonitor');
             return;
         }
-        this._ensureWatch();
+        const had=Boolean(this.dirMonitor&&this.parentMonitor);
+        const ready=this._ensureWatch();
         if(changed)this.cache.configure(next);
+        else if(!had&&ready)this._invalidateOnEvent();
     }
     refresh(){
         // Manual retry or a trusted pairing change, never periodic.
@@ -117,11 +133,11 @@ export class GrantSource {
         if(!this.parentMonitor||!this.dirMonitor||this.parentMonitor.monitor.is_cancelled()||this.dirMonitor.monitor.is_cancelled())return null;
         return this.cache.get(adapter,profile);
     }
-    status(){return {...this.cache.status(),monitors:Number(Boolean(this.parentMonitor))+Number(Boolean(this.dirMonitor)),child:Number(Boolean(this.child)),pending:Number(Boolean(this.reloadSource))};}
+    status(){return {...this.cache.status(),monitors:Number(Boolean(this.parentMonitor))+Number(Boolean(this.dirMonitor))+Number(Boolean(this.ancestorMonitor)),child:Number(Boolean(this.child)),pending:Number(Boolean(this.reloadSource))};}
     destroy(){
         if(this.closed)return;
         this.closed=true;this.adapters=[];
         this.cache.destroy();this._clearReload();this._cancelChild();
-        this._cancelMonitor('dirMonitor');this._cancelMonitor('parentMonitor');
+        this._cancelMonitor('dirMonitor');this._cancelMonitor('parentMonitor');this._cancelMonitor('ancestorMonitor');
     }
 }

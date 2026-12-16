@@ -88,6 +88,7 @@ export class DbusActivityProvider {
         // Optional trusted injection; production has no credential loader yet.
         this._bridge = typeof onChangedOrOpts === 'object' ? onChangedOrOpts?.bridge ?? null : null;
         this._running = false;
+        this._bridgeOwner = false;
         this._activities = new Map(); // appId -> record
         this._ttlTimers = new Map();  // appId -> sourceId
         this._dbusImpl = null;
@@ -114,8 +115,8 @@ export class DbusActivityProvider {
             ISLAND_BUS_NAME,
             Gio.BusNameOwnerFlags.ALLOW_REPLACEMENT | Gio.BusNameOwnerFlags.REPLACE,
             null,
-            null,
-            null,
+            () => {if(this._running)this._bridgeOwner=true;},
+            () => {this._bridgeOwner=false;this._bridge?.revalidate();},
         );
 
         // Instant cleanup when a sender app quits or crashes (zero polling)
@@ -132,8 +133,8 @@ export class DbusActivityProvider {
                 const [name, _oldOwner, newOwner] = params.deepUnpack();
                 if (name===ISLAND_BUS_NAME && _oldOwner && _oldOwner!==newOwner && _oldOwner===Gio.DBus.session.get_unique_name()) {
                     // Lost the service name: do not accept new sessions via our old unique name.
-                    this._bridge?.destroy();
-                    this._bridge=null;
+                    this._bridgeOwner=false;
+                    this._bridge?.revalidate();
                 }
                 if (!newOwner && name?.startsWith(':')) {
                     this._bridge?.ownerGone(name);
@@ -150,6 +151,19 @@ export class DbusActivityProvider {
                 }
             },
         );
+    }
+
+    bridgeOwner() {return this._running&&this._bridgeOwner?Gio.DBus.session.get_unique_name():null;}
+
+    setBridge(bridge) {
+        if(this._bridge===bridge)return;
+        this._bridge?.destroy();
+        this._bridge=bridge;
+    }
+
+    emitBridgeEvent(dest,body) {
+        if(!this.bridgeOwner())return;
+        Gio.DBus.session.emit_signal(dest,ISLAND_DBUS_PATH,'io.github.lbg2002.LiquidShell.Island','BridgeEvent',new GLib.Variant('(s)',[JSON.stringify(body)]));
     }
 
     getActivities() {
@@ -421,7 +435,7 @@ export class DbusActivityProvider {
                 'agent-config-cli',
                 'weather-control',
                 'island-control',
-                ...(this._bridge?.status().enabled?['app-bridge-v1']:[]),
+                ...(this.bridgeOwner()&&this._bridge?.status().enabled?['app-bridge-v1']:[]),
             ],
         });
         invocation.return_value(new GLib.Variant('(s)', [info]));
@@ -430,14 +444,14 @@ export class DbusActivityProvider {
     BridgeRequestAsync(params, invocation) {
         let result={ok:false,error:{code:'DISABLED'}};
         try {
-            if(this._running && this._bridge)
+            if(this.bridgeOwner() && this._bridge)
                 result=this._bridge.request(invocation.get_sender(),params[0]);
         } catch { result={ok:false,error:{code:'INTERNAL'}}; }
         invocation.return_value(new GLib.Variant('(s)',[JSON.stringify(result)]));
     }
 
     GetBridgeStatusAsync(_params, invocation) {
-        const status=this._running&&this._bridge?this._bridge.status():{enabled:false,protocol:1,sessions:0,challenges:0,active:0};
+        const status=this.bridgeOwner()&&this._bridge?this._bridge.status():{enabled:false,protocol:1,sessions:0,challenges:0,active:0};
         invocation.return_value(new GLib.Variant('(s)',[JSON.stringify(status)]));
     }
 
@@ -571,6 +585,7 @@ export class DbusActivityProvider {
         this._bridge?.destroy();
         this._bridge=null;
         this._running = false;
+        this._bridgeOwner=false;
         if(this._agentResultExpiryId){GLib.source_remove(this._agentResultExpiryId);this._agentResultExpiryId=0;}
         for(const id of [...this._agentWaiters.keys()])
             this._endAgentWait(id,{ok:true,id:id.slice(6),status:'unavailable',type:'terminal',reason:'disabled'});

@@ -264,6 +264,7 @@ export class IslandController {
 
     _stopBridge() {
         this._bridgeEpoch++;
+        this._dbus.setBridge(null);
         this._bridgeRuntime?.destroy();
         this._bridgeRuntime=null;
         this._bridgeImport=null;
@@ -272,7 +273,7 @@ export class IslandController {
 
     _syncBridge(config, powerState) {
         this._bridgePowerContext={power:powerState,mode:this._effectiveMode,lowBattery:config?.lowBatteryThreshold};
-        if (!config?.islandEnabled || !config.bridge?.enabled || !config.bridge.adapters?.length) {
+        if (!config?.islandEnabled || !config.islandEnableDbusApi || !config.bridge?.enabled || !config.bridge.adapters?.length) {
             if (this._bridgeRuntime || this._bridgeImport || this._bridgeFailed) this._stopBridge();
             return;
         }
@@ -280,12 +281,12 @@ export class IslandController {
         if (this._bridgeImport || this._bridgeFailed) return;
         const epoch=++this._bridgeEpoch;
         this._bridgeImport=import('./bridge/runtime.js').then(({BridgeRuntime})=>{
-            if(this._destroyed||epoch!==this._bridgeEpoch||!this._config?.bridge?.enabled||!this._config.bridge.adapters?.length)return;
-            const runtime=new BridgeRuntime(()=>{});
+            if(this._destroyed||epoch!==this._bridgeEpoch||!this._config?.islandEnableDbusApi||!this._config?.bridge?.enabled||!this._config.bridge.adapters?.length)return;
+            const runtime=new BridgeRuntime(()=>{}, {provider:this._dbus,extensionPath:this._extensionPath});
             this._bridgeRuntime=runtime;
             runtime.configure(this._config.bridge,this._bridgePowerContext);
         }).catch(()=>{
-            if(epoch===this._bridgeEpoch){this._bridgeRuntime?.destroy();this._bridgeRuntime=null;this._bridgeFailed=true;}
+            if(epoch===this._bridgeEpoch){this._dbus.setBridge(null);this._bridgeRuntime?.destroy();this._bridgeRuntime=null;this._bridgeFailed=true;}
         }).finally(()=>{if(epoch===this._bridgeEpoch)this._bridgeImport=null;});
     }
 
