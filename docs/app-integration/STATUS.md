@@ -2,6 +2,8 @@
 
 **2026-12-16：首轮实现进行中，新增路径仍默认关闭。** 审查以 [6af8e236](https://github.com/lbg2002/liquid-glass-studio/commit/6af8e236862a1bf3aeafbed508ea032487d67360) 和 [v3.2.2](https://github.com/lbg2002/liquid-glass-studio/releases/tag/v3.2.2) 为基线。以下审查证据针对原始基线；后续实现与 CI 在工作包记录中单列。正式标签及 Release 不变。
 
+补充：[PR #3 候选自验记录](PR3-CANDIDATE-CHECKS-2026-12-16.md)（仅隔离测试，不纳入正式验收）。
+
 ## 审查证据
 
 | 层级 | 状态 | 证据与局限 |
