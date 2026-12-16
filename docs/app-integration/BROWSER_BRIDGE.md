@@ -135,3 +135,6 @@ onHint 必须在异步返回时再次核对开关、profileRef、任务代次与
 优先复用 MPRIS。浏览器只暴露一个播放器时只展示一个。用户从扩展按钮分享当前页后，可短时绑定当前窗口和 tabId，复核同一文档及授权，再由浏览器激活该标签。来源变化、隐身、标签关闭、重启或通道过期立即撤回。图标缺失用本地应用图标，不向网站补请求。页面分享租期上限 15 s，禁止为返回标签保持永久连接。
 
 临时收藏和加入中转需第二次明确操作。只允许用户在预览中确认的 http/https 链接，默认移除凭证、查询和片段。带凭证、敏感令牌或无法判断安全性时不提交。存入前说明 Hub 可能持久化，临时分享绝不自动变成持久记录。无授权时连网页标题也不通过分享模块读取。
+
+## 9. LB-13 实施候选（2026-12-16）
+Edge Stable 用户清单与 Firefox 固定 Gecko ID/双启动参数分别接入，构建命令 `python3 integrations/browser/build_browser.py firefox /absolute/new-directory`（亦支持 chrome/chromium/edge）。Firefox 候选非签名商店包，需开发测试加载，实际 API 与后台行为待真机。依据 [Microsoft Native Messaging](https://learn.microsoft.com/en-us/microsoft-edge/extensions/developer-guide/native-messaging) 与 [MDN Native Messaging](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Native_messaging)。桌面入口只作包型提示，原生候选不等于验证。Snap/Flatpak 不写代理或权限，保留目录模式。LB-11/12 已按用户要求排除，不新增控制与交接。

@@ -110,22 +110,27 @@ class BrowserSetup:
         if action=="check":
             self._run(action);return
         if action=="install":
+            if self.center._packaging.get(self.adapter) in ("snap","flatpak-candidate"):
+                self.row.set_subtitle("当前沙箱包型未验证 · 不安装代理");return
             d=self._new_dialog("安装 "+self.name+" 本地组件",
-                "先在该浏览器扩展管理页加载本项目 integrations/browser，核对扩展 ID 和原生安装渠道。不会安装浏览器、自动授权或覆盖已有文件。")
+                "先用 integrations/browser/build_browser.py 构建对应渠道的未打包扩展，再在浏览器加载并核对 ID 和原生安装渠道。不会安装浏览器、自动授权或覆盖已有文件。")
             if d is None:return
             content=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=8)
-            entry=Gtk.Entry(placeholder_text="32 位扩展 ID",max_length=32)
+            firefox=self.adapter=="browser.firefox"
+            firefox_id="liquid-bridge-downloads@lbg2002.github.io"
+            entry=Gtk.Entry(placeholder_text="固定 Gecko ID" if firefox else "32 位扩展 ID",max_length=80 if firefox else 32)
+            if firefox:entry.set_text(firefox_id);entry.set_editable(False)
             check=Gtk.CheckButton(label="已核对扩展来源及原生安装（非 Snap/Flatpak）")
             check.set_wrap(True) if hasattr(check,"set_wrap") else None
             content.append(entry);content.append(check);d.set_extra_child(content)
             d.add_response("confirm","确认安装");d.set_response_enabled("confirm",False)
             def validate(*_):
-                d.set_response_enabled("confirm",check.get_active() and bool(ORIGIN_ID.fullmatch(entry.get_text().strip())))
+                d.set_response_enabled("confirm",check.get_active() and (entry.get_text()==firefox_id if firefox else bool(ORIGIN_ID.fullmatch(entry.get_text().strip()))))
             entry.connect("changed",validate);check.connect("toggled",validate)
             def response(_d,choice):
                 self.dialog=None
                 if choice=="confirm" and check.get_active():
-                    try:origin=browser_origin(entry.get_text())
+                    try:origin=firefox_id if firefox else browser_origin(entry.get_text())
                     except ValueError:return
                     self._run("install",origin)
             d.connect("response",response);d.present();return

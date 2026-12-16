@@ -8,7 +8,9 @@ IFACE=BUS+".Island"
 KEYS=("island-bridge-enabled","island-bridge-adapters","island-bridge-power","island-bridge-prefs")
 APPS=(
     ("browser.chrome","Google Chrome",("google-chrome.desktop",)),
-    ("browser.chromium","Chromium",("chromium.desktop","chromium-browser.desktop","chromium_chromium.desktop")),
+    ("browser.chromium","Chromium",("chromium.desktop","chromium-browser.desktop","chromium_chromium.desktop","org.chromium.Chromium.desktop")),
+    ("browser.edge","Microsoft Edge",("microsoft-edge.desktop","microsoft-edge-stable.desktop","com.microsoft.Edge.desktop")),
+    ("browser.firefox","Firefox",("firefox.desktop","firefox_firefox.desktop","org.mozilla.firefox.desktop")),
 )
 POWER=("auto","balanced","battery","eco")
 LABELS=("跟随系统","均衡","电池优先","极致省电")
@@ -68,6 +70,7 @@ class IntegrationCenter(Gtk.Box):
         self._online="未检测"
         self._apps={}
         self._installed={}
+        self._packaging={}
         self._setups={}
         self._visibility={}
         schema=settings.props.settings_schema
@@ -151,7 +154,8 @@ class IntegrationCenter(Gtk.Box):
                 elif not valid:label="配置无效 · 已阻断"
                 elif not enabled or key not in ids:label="已关闭"
                 elif not self._installed.get(key):label="未发现原生桌面入口"
-                else:label="已选用 · 在本地组件中管理配对"
+                elif self._packaging.get(key) in ("snap","flatpak-candidate"):label="沙箱包型 · 仅保留文件监控（未验证）"
+                else:label="已选用 · 原生候选，需实际验证"
                 row.set_subtitle(label)
                 self._setups[key].sync()
             if not self._supported:
@@ -226,6 +230,8 @@ class IntegrationCenter(Gtk.Box):
         for key,(_row,_toggle,_cap,icon,ids) in self._apps.items():
             app=find_desktop_app(ids)
             self._installed[key]=app is not None
+            from browser_packaging import classify
+            self._packaging[key]=classify(key,app.get_id() or '',app.get_commandline() or '') if app else 'unknown'
             if app and app.get_icon():icon.set_from_gicon(app.get_icon())
         self._change=self.settings.connect("changed",self._sync)
         self._watch=Gio.bus_watch_name(Gio.BusType.SESSION,BUS,Gio.BusNameWatcherFlags.NONE,self._appeared,self._vanished)

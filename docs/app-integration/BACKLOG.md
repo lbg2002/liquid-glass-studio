@@ -2,6 +2,10 @@
 
 本表所有路径相对仓库根。为缩短表格，裸文件 `islandController.js`、`islandView.js`、`islandLogic.js`、`appActivation.js`、`activationLogic.js`、`activationPrefs.js`、`downloadModel.js` 以及 `providers/`、`bridge/` 均在 `extension/island/`。文内 bridge 目录、integrations 目录及 `test_lb_*` 为新建建议。先核对当前代码再创建，若上游已有实现则适配它。
 
+## 范围变更（2026-12-16，用户明确要求）
+
+LB-11、LB-12 排除本轮及后续默认开发：不增加下载暂停/继续/取消、完成文件入口或下载文件与中转站交接。原浏览器和 Hub 功能保留。LB-14 中依赖 LB-12 的中转子项同时排除；其余独立工作包继续，未验收不得视作通过。
+
 ## 执行规则
 
 - 各包是最小可独立撤回的提交单元。含多个渠道或读写子项时可再拆同编号后缀提交，禁止把关键验收移到无法追踪的后续承诺。每次附相关单元和集成回归、[STATUS](STATUS.md) 和证据。同一包的测试加入 [.github/workflows/ci.yml](../../.github/workflows/ci.yml)，保留旧命令和失败阈值。

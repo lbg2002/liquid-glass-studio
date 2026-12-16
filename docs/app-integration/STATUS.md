@@ -29,10 +29,10 @@
 | LB-07 | 精确激活与动画保护 | planned | A04 | — |
 | LB-08 | 临时 Host 与组件配对 | partial (installed wrapper to monitored channel CI pass; real browser blocked) | A03、A06、A12 | [证据](evidence/LB-08-2026-12-16.md) |
 | LB-09 | Chrome 与 Chromium 只读下载 | partial (MV3 paired token flow CI pass); real browser blocked | A05、A06 | [证据](evidence/LB-09-2026-12-16.md) |
-| LB-10 | 下载来源仲裁与故障回退 | partial (separate cards CI pass; explicit match opt-in and exact observer arbitration pending CI; GNOME blocked) | A05 | [证据](evidence/LB-10-2026-12-16.md) |
-| LB-11 | 下载控制与已完成文件入口 | planned | A03、A06 | — |
-| LB-12 | 受限中转与菜单 | planned | A07 | — |
-| LB-13 | 包型兼容与其他浏览器 | planned | A06 | — |
+| LB-10 | 下载来源仲裁与故障回退 | partial (match opt-in and installed-chain CI pass; GNOME blocked) | A05 | [证据](evidence/LB-10-2026-12-16.md) |
+| LB-11 | 下载控制与已完成文件入口 | excluded by owner (2026-12-16) | 不纳入发布 | [范围变更](evidence/SCOPE-2026-12-16.md) |
+| LB-12 | 受限中转与菜单 | excluded by owner (2026-12-16) | 保留原 Hub，不新增交接 | [范围变更](evidence/SCOPE-2026-12-16.md) |
+| LB-13 | 包型兼容与其他浏览器 | partial (Edge/Firefox native candidates + package classification; CI pending; real browsers blocked) | A06 | [证据](evidence/LB-13-2026-12-16.md) |
 | LB-14 | 主动网页分享 | planned | A03、A06 | — |
 | LB-15 | 日历共享视图与提醒 | planned | A08 | — |
 | LB-16 | EDS 选源、编辑和日历打开 | planned | A08、A12 | — |

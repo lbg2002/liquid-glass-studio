@@ -55,6 +55,7 @@ jobs:
           /usr/bin/python3 tests/test_lb_grants.py
           /usr/bin/python3 tests/test_lb_pairing.py
           /usr/bin/python3 tests/test_lb_components.py
+          /usr/bin/python3 tests/test_lb_packaging.py
           /usr/bin/python3 tests/test_lb_grant_source.py
           /usr/bin/python3 tests/test_lb_proof.py
           dbus-run-session -- /usr/bin/python3 tests/test_lb_bus.py
