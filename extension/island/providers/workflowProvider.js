@@ -5,6 +5,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {buildWeatherUrl, sanitizeWeatherCity} from '../islandLogic.js';
 import {downloadSnapshot} from '../downloadModel.js';
+import {FileWorkQueue} from '../bridge/fileWorkQueue.js';
 import {observeSystemTasks} from '../bridge/systemTasks.js';
 import {normalizeSources} from '../bridge/calendar.js';
 import {observeSharedCalendar} from '../bridge/calendarObserver.js';
@@ -162,22 +163,26 @@ export class WorkflowProvider {
         if (!path)
             return;
         const directory = Gio.File.new_for_path(path);
-        const tracked = new Map();
+        const clock=()=>GLib.get_monotonic_time()/1000;
+        const queue=new FileWorkQueue({clock,
+            schedule:(ms,cb)=>GLib.timeout_add(GLib.PRIORITY_DEFAULT,ms,()=>{cb();return GLib.SOURCE_REMOVE;}),
+            cancel:id=>GLib.Source.remove(id),run:(p,e,j)=>settle(Gio.File.new_for_path(p),p,e,j),
+            removed:e=>this._removeCard(scope,e.id)});
+        const tracked=queue.entries;
         if(!screenshots&&this._downloadEvidenceEnabled)scope.evidence=new Map();
         let monitorScope;
         scope.defer(() => monitorScope?.destroy());
-        scope.defer(() => {tracked.clear();scope.evidence?.clear();});
+        scope.defer(() => {queue.destroy();scope.evidence?.clear();});
 
-        const settle = async (file, fullPath, entry) => {
-            const attempt = entry.attempt;
+        const settle = async (file, fullPath, entry, job) => {
+            const cancellable=new Gio.Cancellable();job.abort=()=>cancellable.cancel();
             const info = await gioAsync(file, 'query_info_async', 'query_info_finish',
                 'standard::type,standard::size,standard::content-type', Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS,
-                GLib.PRIORITY_DEFAULT, scope.cancellable).catch(() => null);
-            if (!scope.active || tracked.get(fullPath) !== entry || entry.attempt !== attempt)
+                GLib.PRIORITY_DEFAULT, cancellable).catch(() => null);
+            if (!scope.active || !queue.current(fullPath,entry,job))
                 return;
             if (!info || info.get_file_type() !== Gio.FileType.REGULAR) {
-                tracked.delete(fullPath);
-                this._removeCard(scope, entry.id);
+                queue.remove(fullPath);
                 return;
             }
             if (screenshots && !info.get_size())
@@ -214,14 +219,7 @@ export class WorkflowProvider {
             this._card(scope, card, 0, shouldToast);
             if (screenshots && first && scope.active)
                 this._onScreenshotCaptured?.(card);
-            if (!entry.temporary) {
-                scope.timer(entry.id, 12_000, () => {
-                    if (tracked.get(fullPath) === entry) {
-                        tracked.delete(fullPath);
-                        this._removeCard(scope, entry.id);
-                    }
-                });
-            }
+            if (!entry.temporary)queue.touch(fullPath,null,12000);
         };
 
         const changed = (file, event) => {
@@ -232,18 +230,16 @@ export class WorkflowProvider {
             if (screenshots && !IMAGE_SUFFIX.test(filename))
                 return;
             let entry = tracked.get(fullPath);
-            const debounce = `settle:${fullPath}`;
             if (event === FILE_EVENTS.DELETED || event === FILE_EVENTS.MOVED_OUT) {
-                scope.clearTimer(debounce);
-                tracked.delete(fullPath);
-                if (entry)
-                    this._removeCard(scope, entry.id);
+                queue.remove(fullPath);
                 return;
             }
             if (event === FILE_EVENTS.CREATED || event === FILE_EVENTS.MOVED_IN ||
                 (!screenshots && TEMP_SUFFIX.test(filename) && [FILE_EVENTS.CHANGED,FILE_EVENTS.CHANGES_DONE_HINT].includes(event))) {
-                entry ??= {id: `${screenshots ? 'shot' : 'dl'}:${fullPath}`, temporary: !screenshots && TEMP_SUFFIX.test(filename)};
-                tracked.set(fullPath, entry);
+                if(!entry){
+                    entry={id: `${screenshots ? 'shot' : 'dl'}:${fullPath}`, temporary: !screenshots && TEMP_SUFFIX.test(filename)};
+                    if(!queue.add(fullPath,entry))return;
+                }
             } else if (![FILE_EVENTS.CHANGED, FILE_EVENTS.CHANGES_DONE_HINT].includes(event)) {
                 return;
             }
@@ -251,24 +247,16 @@ export class WorkflowProvider {
                 return;
             if (event === FILE_EVENTS.CHANGES_DONE_HINT || event === FILE_EVENTS.MOVED_IN)
                 entry.complete = true;
-            if (!screenshots && !entry.temporary && !entry.complete)
-                return;
-            // Throttle continuous writes rather than restarting a debounce on
-            // every event (which can starve the UI until download completion).
-            if (entry.pending) return;
-            entry.pending=true;
-            scope.timer(debounce, screenshots ? 250 : 500, () => {
-                entry.pending=false;
-                entry.attempt={};
-                settle(file,fullPath,entry).catch(()=>{});
-            });
+            if (!screenshots && !entry.temporary && !entry.complete){queue.touch(fullPath,null,60000);return;}
+            // One deadline per directory, eight in-flight queries, latest dirty event.
+            queue.touch(fullPath,screenshots?250:500,entry.temporary?300000:60000);
         };
 
         const watchDirectory = () => {
+            monitorScope?.destroy();monitorScope=null;queue.clear();
             const monitor = safely(() => directory.monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, scope.cancellable));
             if (!monitor)
                 return;
-            monitorScope?.destroy();
             monitorScope = new ProviderScope();
             monitorScope.defer(() => monitor.cancel());
             monitorScope.connect(monitor, 'changed', (_monitor, file, other, event) => {
@@ -278,13 +266,8 @@ export class WorkflowProvider {
                     if(!screenshots&&entry?.temporary&&newPath&&oldPath!==newPath&&
                         directory.equal(other.get_parent())) {
                         // Preserve the activity across the browser's final rename.
-                        scope.clearTimer('settle:'+oldPath);
-                        tracked.delete(oldPath);
-                        const replaced=tracked.get(newPath);
-                        if(replaced){scope.clearTimer('settle:'+newPath);this._removeCard(scope,replaced.id);}
-                        entry.pending=false;entry.attempt={};
+                        queue.move(oldPath,newPath);
                         entry.temporary=TEMP_SUFFIX.test(other.get_basename());
-                        tracked.set(newPath,entry);
                         changed(other,FILE_EVENTS.MOVED_IN);
                     } else {
                         changed(file, FILE_EVENTS.MOVED_OUT);
@@ -297,13 +280,15 @@ export class WorkflowProvider {
         };
 
         const parent = directory.get_parent();
-        const monitor = safely(() => parent?.monitor_directory(Gio.FileMonitorFlags.NONE, scope.cancellable));
+        const monitor = safely(() => parent?.monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, scope.cancellable));
         if (monitor) {
             scope.defer(() => monitor.cancel());
             scope.connect(monitor, 'changed', (_monitor, file, other, event) => {
-                if ((file.equal(directory) && [FILE_EVENTS.CREATED, FILE_EVENTS.MOVED_IN].includes(event)) ||
-                    other?.equal(directory))
-                    watchDirectory();
+                if(file?.equal(directory)&&[FILE_EVENTS.DELETED,FILE_EVENTS.MOVED_OUT,FILE_EVENTS.RENAMED,FILE_EVENTS.MOVED].includes(event)){
+                    monitorScope?.destroy();monitorScope=null;queue.clear();
+                }
+                if ((file?.equal(directory) && [FILE_EVENTS.CREATED, FILE_EVENTS.MOVED_IN].includes(event)) ||
+                    other?.equal(directory))watchDirectory();
             });
         }
         watchDirectory();

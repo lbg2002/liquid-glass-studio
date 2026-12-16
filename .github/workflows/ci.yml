@@ -54,6 +54,8 @@ jobs:
           dbus-run-session -- gjs -m tests/test_lb_calendar_dbus.js
           /usr/bin/python3 tests/test_lb_eds.py
           gjs -m tests/test_lb_mpris.js
+          gjs -m tests/test_review_file_queue.js
+          gjs -m tests/test_review_cover.js
           gjs -m tests/test_lb_system.js
           dbus-run-session -- gjs -m tests/test_lb_system_dbus.js
           node tests/test_lb_page.mjs

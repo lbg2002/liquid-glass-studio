@@ -5,6 +5,7 @@ import GLib from 'gi://GLib';
 import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
+import {safeCoverUri} from './bridge/coverUri.js';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
@@ -617,11 +618,11 @@ export class IslandView {
     }
 
     _resolveCoverUri(activity) {
-        if (activity?.coverUri)
-            return activity.coverUri;
-        if (activity?.coverPath && GLib.file_test(activity.coverPath, GLib.FileTest.EXISTS)) {
+        const uri=safeCoverUri(activity?.coverUri);
+        if(uri)return uri;
+        if (typeof activity?.coverPath==='string'&&activity.coverPath.startsWith('/')&&activity.coverPath.length<=4096) {
             try {
-                return Gio.File.new_for_path(activity.coverPath).get_uri();
+                return safeCoverUri(Gio.File.new_for_path(activity.coverPath).get_uri());
             } catch (_e) {
                 return null;
             }

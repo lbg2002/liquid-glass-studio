@@ -1,4 +1,4 @@
-import {estimatePosition,updateMedia,permits} from '../extension/island/bridge/media.js';
+import {estimatePosition,updateMedia,permits,InitialMediaProperties,updateRoot} from '../extension/island/bridge/media.js';
 function ok(v,m){if(!v)throw Error(m);}
 const rec={owner:':1.8',trackId:'/track/1',positionMs:1000,durationMs:10000,updatedAtMs:1000,playing:true,rate:1};
 ok(!permits(rec,'Seek',rec.owner,rec.trackId),'missing capability');
@@ -13,4 +13,12 @@ updateMedia(rec,{Metadata:{'mpris:trackid':'/track/2','xesam:title':'Next','xesa
 ok(rec.positionMs===0&&rec.album==='Album','new track');
 updateMedia(rec,{},['Metadata','CanControl'],5000);
 ok(!rec.title&&!rec.canControl,'clear invalidated');
+const initial=new InitialMediaProperties();
+initial.note({Rate:2},['CanSeek']);
+const merged=initial.merge({Rate:1,CanSeek:true,CanControl:true,Metadata:{'xesam:title':'Paper'},Position:200});
+ok(merged.CanControl&&merged.Metadata&&!Object.hasOwn(merged,'Rate')&&!Object.hasOwn(merged,'CanSeek')&&!Object.hasOwn(merged,'Position'),'initial field revisions');
+const root=new InitialMediaProperties(true);root.note({},['CanRaise','Identity']);
+const rr={canRaise:true,identity:'old'};updateRoot(rr,{},['CanRaise','Identity']);
+updateRoot(rr,root.merge({CanRaise:true,Identity:'old',DesktopEntry:'music'}));
+ok(!rr.canRaise&&!rr.identity&&rr.desktopEntry==='music','root invalidation');
 print('LB_MPRIS_OK');

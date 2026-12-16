@@ -2,7 +2,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 import {enrichBrowserMedia} from '../islandLogic.js';
-import {updateMedia,permits} from '../bridge/media.js';
+import {updateMedia,permits,InitialMediaProperties,updateRoot} from '../bridge/media.js';
 
 const MPRIS_PREFIX = 'org.mpris.MediaPlayer2.';
 const MPRIS_PATH = '/org/mpris/MediaPlayer2';
@@ -153,7 +153,7 @@ export class MprisProvider {
             desktopEntry: '',
             trackId: '',
             canSeek:false,canControl:false,canPlay:false,canPause:false,canNext:false,canPrevious:false,canRaise:false,
-            rate:1,album:'',queryPending:false,queryAgain:false,revision:0,cancellable:new Gio.Cancellable(),
+            rate:1,album:'',queryPending:false,queryAgain:false,revision:0,initialPlayer:new InitialMediaProperties(),initialRoot:new InitialMediaProperties(true),cancellable:new Gio.Cancellable(),
             title: '',
             artist: '',
             artUrl: '',
@@ -178,24 +178,14 @@ export class MprisProvider {
                     return;
                 const [ifaceName, changed, invalidated=[]] = params.recursiveUnpack();
                 if (ifaceName === MPRIS_PLAYER_IFACE) {
-                    rec.revision++;
+                    rec.revision++;rec.initialPlayer.note(changed,invalidated);
+                    if(['Metadata','PlaybackStatus','Rate','Position'].some(k=>Object.hasOwn(changed,k)||invalidated.includes(k)))rec.positionSequence=(rec.positionSequence??0)+1;
                     const result=updateMedia(rec,changed,invalidated);
                     if(result.refresh)this._queryPosition(rec);
                     this._emit();
                 } else if (ifaceName === MPRIS_ROOT_IFACE) {
-                    let dirty = false;
-                    if(invalidated.includes('CanRaise')){rec.canRaise=false;dirty=true;}
-                    if(typeof changed.CanRaise==='boolean'){rec.canRaise=changed.CanRaise;dirty=true;}
-                    if (typeof changed.Identity === 'string') {
-                        rec.identity = changed.Identity;
-                        dirty = true;
-                    }
-                    if (typeof changed.DesktopEntry === 'string') {
-                        rec.desktopEntry = changed.DesktopEntry;
-                        dirty = true;
-                    }
-                    if (dirty)
-                        this._emit();
+                    rec.initialRoot.note(changed,invalidated);
+                    updateRoot(rec,changed,invalidated);this._emit();
                 }
             },
         );
@@ -211,6 +201,7 @@ export class MprisProvider {
                 if (!this._running || this._players.get(busName)!==rec || _sender!==rec.owner)
                     return;
                 const [posUsec] = params.deepUnpack();
+                rec.initialPlayer.note({Position:posUsec});
                 rec.positionSequence = (rec.positionSequence || 0) + 1;
                 rec.positionMs = Math.max(0, Math.round(Number(posUsec || 0) / 1000));
                 rec.updatedAtMs = Date.now();
@@ -236,7 +227,6 @@ export class MprisProvider {
     }
 
     _fetchInitialProps(rec) {
-        const revision=rec.revision;
         Gio.DBus.session.call(
             rec.owner,
             MPRIS_PATH,
@@ -252,11 +242,7 @@ export class MprisProvider {
                     return;
                 try {
                     const [props] = conn.call_finish(res).recursiveUnpack();
-                    if (typeof props.Identity === 'string')
-                        rec.identity = props.Identity;
-                    if (typeof props.DesktopEntry === 'string')
-                        rec.desktopEntry = props.DesktopEntry;
-                    if(typeof props.CanRaise==='boolean')rec.canRaise=props.CanRaise;
+                    updateRoot(rec,rec.initialRoot.merge(props));
                     this._emit();
                 } catch (_e) {
                     // ignore optional root metadata failure
@@ -279,12 +265,8 @@ export class MprisProvider {
                     return;
                 try {
                     const [props] = conn.call_finish(res).recursiveUnpack();
-                    if(rec.revision!==revision)return;
-                    updateMedia(rec,props);
-                    if (typeof props.Position === 'number') {
-                        rec.positionMs = Math.max(0, Math.round(props.Position / 1000));
-                        rec.updatedAtMs = Date.now();
-                    }
+                    const result=updateMedia(rec,rec.initialPlayer.merge(props));
+                    if(result.refresh)this._queryPosition(rec);
                     this._emit();
                 } catch (_e) {
                     // ignore
@@ -294,7 +276,7 @@ export class MprisProvider {
     }
 
     _queryPosition(rec) {
-        if(rec.queryPending){rec.queryAgain=true;return;}
+        if(rec.queryPending){rec.queryAgain=true;rec.positionSequence=(rec.positionSequence??0)+1;return;}
         rec.queryPending=true;
         const sequence = rec.positionSequence = (rec.positionSequence || 0) + 1;
         const track = rec.trackId;

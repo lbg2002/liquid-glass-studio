@@ -1,5 +1,27 @@
 // Pure MPRIS authority and position policy. Missing capabilities fail closed.
 const BOOLS={CanControl:'canControl',CanPlay:'canPlay',CanPause:'canPause',CanGoNext:'canNext',CanGoPrevious:'canPrevious',CanSeek:'canSeek',CanRaise:'canRaise'};
+// Track only the known fields that can affect presentation or capability.
+const PLAYER_FIELDS=new Set([...Object.keys(BOOLS),'Rate','PlaybackStatus','Metadata','Position']);
+const ROOT_FIELDS=new Set(['Identity','DesktopEntry','CanRaise']);
+export class InitialMediaProperties {
+    constructor(root=false){this.fields=root?ROOT_FIELDS:PLAYER_FIELDS;this.touched=new Set();this.done=false;}
+    note(changed={},invalidated=[]){
+        if(this.done)return;
+        for(const key of [...Object.keys(changed),...invalidated])if(this.fields.has(key))this.touched.add(key);
+        if(this.touched.has('Metadata')||this.touched.has('PlaybackStatus')||this.touched.has('Rate'))this.touched.add('Position');
+    }
+    merge(props){
+        this.done=true;const safe={};
+        for(const key of this.fields)if(!this.touched.has(key)&&Object.hasOwn(props,key))safe[key]=props[key];
+        this.touched.clear();return safe;
+    }
+}
+export function updateRoot(rec,props={},invalidated=[]){
+    for(const [key,field] of [['Identity','identity'],['DesktopEntry','desktopEntry'],['CanRaise','canRaise']]){
+        if(invalidated.includes(key))rec[field]=key==='CanRaise'?false:'';
+        if(typeof props[key]===(key==='CanRaise'?'boolean':'string'))rec[field]=props[key];
+    }
+}
 export function estimatePosition(rec,now){
     const base=Number.isFinite(rec.positionMs)?rec.positionMs:0;
     const rate=Number.isFinite(rec.rate)?rec.rate:1;

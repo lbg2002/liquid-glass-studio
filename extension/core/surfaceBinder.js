@@ -21,7 +21,7 @@ export class SurfaceBinder {
         this._effectiveMode = 'touch-only';
         this._bindings = new Map(); // actor -> record
         this._globalSignals = [];
-        this._watchedMenus = new WeakSet();
+        this._watchedMenus = new Map();
         this._popupWatches = new Map();
         this._windowWatches = new Map(); // MetaWindow -> [ids]
         this._overviewVisible = false;
@@ -884,23 +884,30 @@ export class SurfaceBinder {
         }
     }
 
+    _unwatchMenu(menu) {
+        const entry=this._watchedMenus.get(menu);
+        if(!entry)return;
+        this._watchedMenus.delete(menu);
+        for(const [object,id] of entry)try{object.disconnect(id);}catch{}
+    }
+
     _watchPanelMenus() {
-        for (const indicator of Object.values(Main.panel.statusArea)) {
-            const menu = indicator?.menu;
-            if (!menu?.connect)
-                continue;
-            if (!this._watchedMenus.has(menu)) {
-                this._watchedMenus.add(menu);
-                const id = menu.connect('open-state-changed', (_menu, isOpen) => {
-                    if (isOpen)
-                        this._bindPopupMenu(menu.box || menu.actor);
-                    else
-                        this._resetTree(menu.box || menu.actor);
-                });
-                this._globalSignals.push([menu, id]);
+        const live=new Set(Object.values(Main.panel.statusArea).map(i=>i?.menu).filter(m=>m?.connect));
+        for(const menu of this._watchedMenus.keys())if(!live.has(menu))this._unwatchMenu(menu);
+        for(const menu of live){
+            if(!this._watchedMenus.has(menu)){
+                const signals=[];this._watchedMenus.set(menu,signals);
+                try{
+                    signals.push([menu,menu.connect('open-state-changed',(_menu,isOpen)=>{
+                        if(!this._watchedMenus.has(menu))return;
+                        if(isOpen)this._bindPopupMenu(menu.box||menu.actor);
+                        else this._resetTree(menu.box||menu.actor);
+                    })]);
+                    const actor=menu.actor??menu.box;
+                    if(actor?.connect)signals.push([actor,actor.connect('destroy',()=>this._unwatchMenu(menu))]);
+                }catch{this._unwatchMenu(menu);continue;}
             }
-            if (menu.isOpen)
-                this._bindPopupMenu(menu.box || menu.actor);
+            if(menu.isOpen)this._bindPopupMenu(menu.box||menu.actor);
         }
     }
 
@@ -1218,11 +1225,10 @@ export class SurfaceBinder {
         }
         this._watchedContainers.clear();
         for (const [actor, ids] of this._popupWatches) {
-            for (const id of ids)
-                actor.disconnect(id);
+            for (const id of ids)try{actor.disconnect(id);}catch{}
         }
         this._popupWatches.clear();
-        this._watchedMenus = new WeakSet();
+        for(const menu of this._watchedMenus.keys())this._unwatchMenu(menu);
 
         this.clearBindings();
         this._retryContainer = null;
