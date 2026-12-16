@@ -66,6 +66,10 @@ export class IslandController {
 
         // Tool states (zero idle timers)
         this._destroyed = false;
+        this._bridgeRuntime = null;
+        this._bridgeImport = null;
+        this._bridgeEpoch = 0;
+        this._bridgeFailed = false;
         this._pomodoro = null; // { title, startedAtMs, durationMs, endMs, timerId }
         this._caffeineCookie = 0;
         this._caffeineWant = false;
@@ -258,10 +262,37 @@ export class IslandController {
         return true;
     }
 
+    _stopBridge() {
+        this._bridgeEpoch++;
+        this._bridgeRuntime?.destroy();
+        this._bridgeRuntime=null;
+        this._bridgeImport=null;
+        this._bridgeFailed=false;
+    }
+
+    _syncBridge(config) {
+        if (!config?.islandEnabled || !config.bridge?.enabled) {
+            if (this._bridgeRuntime || this._bridgeImport || this._bridgeFailed) this._stopBridge();
+            return;
+        }
+        if (this._bridgeRuntime) { this._bridgeRuntime.configure(config.bridge); return; }
+        if (this._bridgeImport || this._bridgeFailed) return;
+        const epoch=++this._bridgeEpoch;
+        this._bridgeImport=import('./bridge/runtime.js').then(({BridgeRuntime})=>{
+            if(this._destroyed||epoch!==this._bridgeEpoch||!this._config?.bridge?.enabled)return;
+            const runtime=new BridgeRuntime(()=>{});
+            this._bridgeRuntime=runtime;
+            runtime.configure(this._config.bridge);
+        }).catch(()=>{
+            if(epoch===this._bridgeEpoch){this._bridgeRuntime?.destroy();this._bridgeRuntime=null;this._bridgeFailed=true;}
+        }).finally(()=>{if(epoch===this._bridgeEpoch)this._bridgeImport=null;});
+    }
+
     update(config, effectiveMode) {
         this._config = config;
         this._effectiveMode = effectiveMode || 'touch-only';
         this._appActivation.configure(config,this._effectiveMode);
+        this._syncBridge(config);
 
         if (!config?.islandEnabled) {
             this._cancelRender();
@@ -1072,6 +1103,7 @@ export class IslandController {
 
     destroy() {
         this._destroyed = true;
+        this._stopBridge();
         this._cancelRender();
         this._colorSeq++;
         if (this._colorCancellable) {

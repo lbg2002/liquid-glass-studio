@@ -42,6 +42,7 @@ jobs:
           dbus-run-session -- xvfb-run -a /usr/bin/python3 -X faulthandler tests/test_drop_hub.py
           /usr/bin/python3 tests/test_lb_metrics.py
           gjs -m tests/test_lb_preferences.js
+          gjs -m tests/test_lb_lifecycle.js
           /usr/bin/python3 tests/test_lb_settings.py
           /usr/bin/python3 tests/test_hub_pins.py
           /usr/bin/python3 tests/test_pinplan_reader.py
