@@ -380,10 +380,10 @@ export class DropHubCoordinator {
         this._previewEdge = target.edge;
         if (!this._preview) {
             this._preview = new St.Widget({reactive: false, can_focus: false,
-                style: 'background-color: rgba(114, 225, 255, 0.94); border-radius: 4px; box-shadow: 0 0 12px rgba(58, 160, 255, 0.64);'});
+                style: 'background-color: rgba(140, 140, 140, 0.46); border: 1px solid rgba(220, 220, 220, 0.55); border-radius: 10px;'});
             Main.layoutManager.addTopChrome(this._preview, {affectsInputRegion: false, affectsStruts: false});
         }
-        if (this._preview.width !== target.width)
+        if (this._preview.width !== target.width || this._preview.height !== target.height)
             this._preview.set_size(target.width, target.height);
         if (this._preview.x !== target.x || this._preview.y !== target.y)
             this._preview.set_position(target.x, target.y);

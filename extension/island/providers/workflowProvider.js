@@ -4,6 +4,7 @@ import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {buildWeatherUrl, sanitizeWeatherCity} from '../islandLogic.js';
+import {downloadSnapshot} from '../downloadModel.js';
 import {nmcQuery, selectNmcStation, normalizeNmc, normalizeMeteo, solarPhase, nmcForecastPage, parseNmcHourlyPage, normalizeNmcAir} from '../weatherModel.js';
 import {PROPERTIES, ProviderScope, callBus, gioAsync, property, putCard, removeCard,
     safely, watchObjects} from './providerScope.js';
@@ -159,32 +160,38 @@ export class WorkflowProvider {
                 return;
             const first = !entry.published;
             entry.published = true;
-            const shouldToast = !entry.temporary && !entry.toasted;
-            if (shouldToast)
+            const shouldToast = entry.temporary ? first : !entry.toasted;
+            if (!entry.temporary && shouldToast)
                 entry.toasted = true;
             const filename = file.get_basename();
+            const download = screenshots ? null : downloadSnapshot(filename, info.get_size(),
+                entry.temporary, entry.sample, GLib.get_monotonic_time()/1000);
+            if(download) entry.sample=download.sample;
             const card = screenshots ? {
                 id: entry.id, kind: 'status', sourceLabel: '截图', title: '新截图', subtitle: filename,
                 coverPath: fullPath, iconName: 'applets-screenshooter-symbolic',
                 actions: [{id: 'copy-shot', label: '复制'}, {id: 'pin-shot', label: '贴图'},
                     {id: 'open-shot-dir', label: '目录'}],
             } : {
-                id: entry.id, kind: 'progress', sourceLabel: '下载', title: filename.replace(TEMP_SUFFIX, ''),
-                subtitle: entry.temporary ? '下载中...' : '下载完成', sizeBytes: info.get_size(),
-                filePath: fullPath, folderPath: path,
-                progress: entry.temporary ? undefined : 1,
+                id: entry.id, kind: 'progress', sourceLabel: '下载', title: download.title,
+                subtitle: download.subtitle, sizeBytes: download.sizeBytes,
+                filePath: entry.temporary ? undefined : fullPath, folderPath: path,
+                progress: download.progress,
                 coverPath: !entry.temporary && IMAGE_SUFFIX.test(filename) ? fullPath : undefined,
                 iconName: entry.temporary ? 'folder-download-symbolic' :
                     Gio.content_type_get_generic_icon_name(info.get_content_type() ?? 'application/octet-stream'),
-                actions: [{id: 'open-file', label: '打开'}, {id: 'open-folder', label: '目录'}],
+                actions: entry.temporary ? [{id: 'open-folder', label: '目录'}] :
+                    [{id: 'open-file', label: '打开'}, {id: 'open-folder', label: '目录'}],
             };
             this._card(scope, card, 0, shouldToast);
             if (screenshots && first && scope.active)
                 this._onScreenshotCaptured?.(card);
             if (!entry.temporary) {
                 scope.timer(entry.id, 12_000, () => {
-                    tracked.delete(fullPath);
-                    this._removeCard(scope, entry.id);
+                    if (tracked.get(fullPath) === entry) {
+                        tracked.delete(fullPath);
+                        this._removeCard(scope, entry.id);
+                    }
                 });
             }
         };
@@ -205,7 +212,8 @@ export class WorkflowProvider {
                     this._removeCard(scope, entry.id);
                 return;
             }
-            if (event === FILE_EVENTS.CREATED || event === FILE_EVENTS.MOVED_IN) {
+            if (event === FILE_EVENTS.CREATED || event === FILE_EVENTS.MOVED_IN ||
+                (!screenshots && TEMP_SUFFIX.test(filename) && [FILE_EVENTS.CHANGED,FILE_EVENTS.CHANGES_DONE_HINT].includes(event))) {
                 entry ??= {id: `${screenshots ? 'shot' : 'dl'}:${fullPath}`, temporary: !screenshots && TEMP_SUFFIX.test(filename)};
                 tracked.set(fullPath, entry);
             } else if (![FILE_EVENTS.CHANGED, FILE_EVENTS.CHANGES_DONE_HINT].includes(event)) {
@@ -217,12 +225,19 @@ export class WorkflowProvider {
                 entry.complete = true;
             if (!screenshots && !entry.temporary && !entry.complete)
                 return;
-            entry.attempt = {};
-            scope.timer(debounce, screenshots ? 250 : 300, () => settle(file, fullPath, entry).catch(() => {}));
+            // Throttle continuous writes rather than restarting a debounce on
+            // every event (which can starve the UI until download completion).
+            if (entry.pending) return;
+            entry.pending=true;
+            scope.timer(debounce, screenshots ? 250 : 500, () => {
+                entry.pending=false;
+                entry.attempt={};
+                settle(file,fullPath,entry).catch(()=>{});
+            });
         };
 
         const watchDirectory = () => {
-            const monitor = safely(() => directory.monitor_directory(Gio.FileMonitorFlags.NONE, scope.cancellable));
+            const monitor = safely(() => directory.monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, scope.cancellable));
             if (!monitor)
                 return;
             monitorScope?.destroy();
@@ -230,8 +245,23 @@ export class WorkflowProvider {
             monitorScope.defer(() => monitor.cancel());
             monitorScope.connect(monitor, 'changed', (_monitor, file, other, event) => {
                 if (event === FILE_EVENTS.RENAMED || event === FILE_EVENTS.MOVED) {
-                    changed(file, FILE_EVENTS.MOVED_OUT);
-                    changed(other, FILE_EVENTS.MOVED_IN);
+                    const oldPath=file?.get_path(),newPath=other?.get_path();
+                    const entry=tracked.get(oldPath);
+                    if(!screenshots&&entry?.temporary&&newPath&&oldPath!==newPath&&
+                        directory.equal(other.get_parent())) {
+                        // Preserve the activity across the browser's final rename.
+                        scope.clearTimer('settle:'+oldPath);
+                        tracked.delete(oldPath);
+                        const replaced=tracked.get(newPath);
+                        if(replaced){scope.clearTimer('settle:'+newPath);this._removeCard(scope,replaced.id);}
+                        entry.pending=false;entry.attempt={};
+                        entry.temporary=TEMP_SUFFIX.test(other.get_basename());
+                        tracked.set(newPath,entry);
+                        changed(other,FILE_EVENTS.MOVED_IN);
+                    } else {
+                        changed(file, FILE_EVENTS.MOVED_OUT);
+                        changed(other, FILE_EVENTS.MOVED_IN);
+                    }
                 } else {
                     changed(file, event);
                 }

@@ -377,6 +377,9 @@ import {dockPoint, snapTarget, EDGE_SIZES} from '../extension/core/dropHubGeomet
     }
     const t=snapTarget(landscape,32,1264,33,'right');
     verify(t.edge==='top' && t.offset===0.5 && t.y===32,'top panel center magnet');
+    verify(t.width===72 && t.height===20,'compact top snap preview');
+    const side=snapTarget(landscape,32,2559,700,'right');
+    verify(side.width===20 && side.height===64,'compact side snap preview');
     verify(snapTarget(landscape,32,50,73,'left').edge==='left','corner hysteresis');
     verify(snapTarget(landscape,32,50,40,'left').edge==='top','corner release');
     verify(snapTarget(portrait,0,-1,1560,'top').edge==='right','secondary right edge');

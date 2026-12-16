@@ -30,6 +30,6 @@ export function snapTarget(mon, panel, px, py, previous) {
     const fraction = span <= 0 || Math.abs(delta) <= 24 ? 0.5 : 0.5 + delta / span;
     const offset = Math.round(Math.max(0, Math.min(1, fraction)) * 100) / 100;
     const {x, y} = dockPoint(mon, panel, edge, offset);
-    return {edge, offset, x: top ? x + size.width / 2 - 76 : edge === 'left' ? mon.x : mon.x + mon.width - 8,
-        y: top ? y : y + size.height / 2 - 54, width: top ? 152 : 8, height: top ? 8 : 108};
+    return {edge, offset, x: top ? x + size.width / 2 - 36 : edge === 'left' ? mon.x : mon.x + mon.width - 20,
+        y: top ? y : y + size.height / 2 - 32, width: top ? 72 : 20, height: top ? 20 : 64};
 }

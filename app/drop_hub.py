@@ -47,9 +47,9 @@ DROP_SUCCESS_COLLAPSE_MS = 1200
 DROP_DUP_COLLAPSE_MS = 900
 PICK_FILES_COLLAPSE_MS = 600
 
-IDLE_STRIP_THICK = 9
-IDLE_STRIP_LEN_TOP = 136
-IDLE_STRIP_LEN_SIDE = 112
+IDLE_STRIP_THICK = 6
+IDLE_STRIP_LEN_TOP = 52
+IDLE_STRIP_LEN_SIDE = 48
 
 HUB_CSS = """
 window.hub-window {
@@ -64,24 +64,19 @@ window.hub-window {
 @define-color dock_base @theme_bg_color;
 
 .hub-handle {
-    background: alpha(@dock_base, 0.84);
-    border: 1px solid alpha(@dock_ink, 0.21);
-    border-radius: 14px;
-    box-shadow: 0 2px 9px rgba(0,0,0,0.16);
+    background-color: alpha(@dock_base,0.76);
+    border: 1px solid alpha(@dock_ink,0.19);
+    border-radius: 10px;
     color: @dock_ink;
 }
-.hub-handle.edge-left { border-radius: 0 14px 14px 0; }
-.hub-handle.edge-right { border-radius: 14px 0 0 14px; }
-.hub-handle.edge-top { border-radius: 0 0 14px 14px; }
-.hub-handle.idle-ghost { background: alpha(@dock_base, 0.50); }
-.hub-handle-grip { background: alpha(@dock_ink, 0.62); border-radius: 8px; }
-.hub-handle.has-items .hub-handle-grip { background: @dock_accent; }
+.hub-handle.edge-left { border-radius: 0 10px 10px 0; }
+.hub-handle.edge-right { border-radius: 10px 0 0 10px; }
+.hub-handle.edge-top { border-radius: 0 0 10px 10px; }
+.hub-handle.idle-ghost { background-color: alpha(@dock_ink,0.30); border: none; }
 .hub-handle.armed, .hub-handle:hover {
-    background: alpha(@dock_accent, 0.82);
-    border-color: alpha(white,0.58);
-    box-shadow: 0 0 12px alpha(@dock_accent,0.44);
+    background-color: alpha(@dock_base,0.94);
+    border-color: alpha(@dock_ink,0.45);
 }
-.hub-handle.armed .hub-handle-grip, .hub-handle:hover .hub-handle-grip { background: white; }
 .hub-drawer {
     background-color: alpha(mix(@dock_base,@dock_accent,0.11),0.84);
     color: @dock_ink;
@@ -288,13 +283,13 @@ class DropHubWindow(Gtk.ApplicationWindow):
             self._handle_inner.set_orientation(Gtk.Orientation.VERTICAL)
             self._handle.set_halign(Gtk.Align.END if edge == 'right' else Gtk.Align.START)
             self._handle.set_valign(Gtk.Align.CENTER)
-            self._handle_grip.set_size_request(4, 42)
+
             self._handle_ico.set_visible(True)
         else:
             self._handle_inner.set_orientation(Gtk.Orientation.HORIZONTAL)
             self._handle.set_halign(Gtk.Align.CENTER)
             self._handle.set_valign(Gtk.Align.START)
-            self._handle_grip.set_size_request(36, 4)
+
             self._handle_ico.set_visible(True)
 
         self._sync_handle_visibility_mode()
@@ -392,7 +387,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
 
         inner = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL if self._edge in ('left', 'right') else Gtk.Orientation.HORIZONTAL,
-            spacing=6,
+            spacing=0,
         )
         inner.set_halign(Gtk.Align.CENTER)
         inner.set_valign(Gtk.Align.CENTER)
@@ -401,20 +396,9 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._handle_inner = inner
 
         self._handle_ico = Gtk.Image.new_from_icon_name('folder-download-symbolic')
-        self._handle_ico.set_pixel_size(18)
-
-        grip = Gtk.Box()
-        grip.add_css_class('hub-handle-grip')
-        grip.set_halign(Gtk.Align.CENTER)
-        grip.set_valign(Gtk.Align.CENTER)
-        self._handle_grip = grip
-        if self._edge in ('left', 'right'):
-            grip.set_size_request(4, 42)
-        else:
-            grip.set_size_request(36, 4)
+        self._handle_ico.set_pixel_size(14)
 
         inner.append(self._handle_ico)
-        inner.append(grip)
         self._handle.append(inner)
 
         self._label(self._handle, '中转站')
@@ -559,19 +543,19 @@ class DropHubWindow(Gtk.ApplicationWindow):
             self._handle_inner.set_visible(True)
             self._handle_ico.set_visible(False)
             if self._edge == 'top':
-                self._handle_grip.set_size_request(40, 2)
+
                 self._handle.set_size_request(IDLE_STRIP_LEN_TOP, IDLE_STRIP_THICK)
             else:
-                self._handle_grip.set_size_request(2, 40)
+
                 self._handle.set_size_request(IDLE_STRIP_THICK, IDLE_STRIP_LEN_SIDE)
         else:
             self._handle.remove_css_class('idle-ghost')
             self._handle_inner.set_visible(True)
             self._handle_ico.set_visible(True)
             if self._edge == 'top':
-                self._handle_grip.set_size_request(36, 4)
+
             else:
-                self._handle_grip.set_size_request(4, 42)
+
             self._handle.set_size_request(hw, hh)
         self._handle.set_visible(not self._expanded)
         self._sync_handle_preview()

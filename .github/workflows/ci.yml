@@ -23,6 +23,7 @@ jobs:
       - name: Logic and bridge regression
         run: |
           gjs -m tests/test_island_logic.js
+          gjs -m tests/test_download_model.js
           gjs -m tests/test_activation_logic.js
           gjs -m tests/test_agent_protocol.js
           gjs -m tests/test_agent_cards.js

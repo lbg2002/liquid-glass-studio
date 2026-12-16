@@ -167,9 +167,9 @@ class DropHubLogicTests(unittest.TestCase):
             self.assertFalse(any(n.startswith('root-link/') for n in names))
 
     def test_window_geometry_edges(self):
-        self.assertEqual(compute_window_geometry('right'), (108, 520, (82, 206, 26, 108)))
-        self.assertEqual(compute_window_geometry('left'), (108, 520, (0, 206, 26, 108)))
-        self.assertEqual(compute_window_geometry('top'), (560, 108, (198, 0, 164, 24)))
+        self.assertEqual(compute_window_geometry('right'), (108, 520, (88, 228, 20, 64)))
+        self.assertEqual(compute_window_geometry('left'), (108, 520, (0, 228, 20, 64)))
+        self.assertEqual(compute_window_geometry('top'), (560, 108, (244, 0, 72, 20)))
         self.assertEqual(compute_window_geometry('unknown'), compute_window_geometry('right'))
 
     def test_parse_uri_list_and_gnome_copied_files(self):
@@ -455,6 +455,9 @@ class HubGridTests(unittest.TestCase):
             try:
                 self.assertFalse(window._controls.get_visible())
                 self.assertFalse(hasattr(window, '_tools'))
+                self.assertFalse(hasattr(window, '_handle_grip'))
+                self.assertIs(window._handle_inner.get_first_child(), window._handle_ico)
+                self.assertIsNone(window._handle_ico.get_next_sibling())
                 self.assertFalse(hasattr(window, '_batch_drag_pill'))
                 self.assertIs(window._drawer.get_first_child(), window._scroll)
                 self.assertTrue(window._drawer.has_css_class('hub-drawer'))
