@@ -26,7 +26,13 @@ export class BridgeRuntime {
             });
         sync();
     }
-    _schedulePolicy(){this.scheduler.setInterval(resolveBridgeInterval({...this.context,user:this.prefs?.power,suspended:this.suspended||!this.prefs?.enabled}));}
+    _schedulePolicy(){
+        // One shared scheduler, so apply the slowest selected adapter cap.
+        const caps=(this.prefs?.adapters??[]).map(id=>this.prefs?.prefs?.apps?.[id]?.power??'auto');
+        const suspended=this.suspended||!this.prefs?.enabled||!caps.length;
+        const intervals=(caps.length?caps:['auto']).map(app=>resolveBridgeInterval({...this.context,user:this.prefs?.power,app,suspended}));
+        this.scheduler.setInterval(suspended?null:Math.max(...intervals));
+    }
     configure(prefs,context={}){this.prefs=prefs;this.context=context;this._schedulePolicy();this.core.configure(prefs);}
     status(){return this.core.status();}
     destroy(){this.core.destroy();this.scheduler.destroy();this.store.clear();this.scope.destroy();}

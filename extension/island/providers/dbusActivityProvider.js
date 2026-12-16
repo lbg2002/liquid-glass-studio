@@ -130,8 +130,11 @@ export class DbusActivityProvider {
                 if (!this._running)
                     return;
                 const [name, _oldOwner, newOwner] = params.deepUnpack();
-                if (name===ISLAND_BUS_NAME && _oldOwner && _oldOwner!==newOwner)
-                    this._bridge?.ownerGone(_oldOwner);
+                if (name===ISLAND_BUS_NAME && _oldOwner && _oldOwner!==newOwner && _oldOwner===Gio.DBus.session.get_unique_name()) {
+                    // Lost the service name: do not accept new sessions via our old unique name.
+                    this._bridge?.destroy();
+                    this._bridge=null;
+                }
                 if (!newOwner && name?.startsWith(':')) {
                     this._bridge?.ownerGone(name);
                     for(const [id,w] of this._agentWaiters)

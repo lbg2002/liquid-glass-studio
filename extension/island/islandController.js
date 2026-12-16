@@ -272,7 +272,7 @@ export class IslandController {
 
     _syncBridge(config, powerState) {
         this._bridgePowerContext={power:powerState,mode:this._effectiveMode,lowBattery:config?.lowBatteryThreshold};
-        if (!config?.islandEnabled || !config.bridge?.enabled) {
+        if (!config?.islandEnabled || !config.bridge?.enabled || !config.bridge.adapters?.length) {
             if (this._bridgeRuntime || this._bridgeImport || this._bridgeFailed) this._stopBridge();
             return;
         }
@@ -280,7 +280,7 @@ export class IslandController {
         if (this._bridgeImport || this._bridgeFailed) return;
         const epoch=++this._bridgeEpoch;
         this._bridgeImport=import('./bridge/runtime.js').then(({BridgeRuntime})=>{
-            if(this._destroyed||epoch!==this._bridgeEpoch||!this._config?.bridge?.enabled)return;
+            if(this._destroyed||epoch!==this._bridgeEpoch||!this._config?.bridge?.enabled||!this._config.bridge.adapters?.length)return;
             const runtime=new BridgeRuntime(()=>{});
             this._bridgeRuntime=runtime;
             runtime.configure(this._config.bridge,this._bridgePowerContext);

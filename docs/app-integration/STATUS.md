@@ -24,7 +24,7 @@
 | LB-02 | 开关、偏好和授权隔离 | implemented (storage/config) / CI pass / desktop blocked | A01、A03、A11 | [证据](evidence/LB-02-2026-12-16.md) |
 | LB-03 | 内嵌注册表与生命周期 | implemented (core skeleton) / CI pass / desktop blocked | A02 | [证据](evidence/LB-03-2026-12-16.md) |
 | LB-04 | 身份、协议与定向通道 | partial (strict parser/proof CI pass; isolated session gate CI pending) | A03、A10 | [证据](evidence/LB-04-2026-12-16.md) |
-| LB-05 | 供电调度、任务状态和视图 | partial (scheduler/store/projection) / CI pass / desktop blocked | A02、A05、A12 | [证据](evidence/LB-05-2026-12-16.md) |
+| LB-05 | 供电调度、任务状态和视图 | partial (scheduler/store/projection; prior CI pass, latest pending) / desktop blocked | A02、A05、A12 | [证据](evidence/LB-05-2026-12-16.md) |
 | LB-06 | 联动中心基础页面 | planned | A11 | — |
 | LB-07 | 精确激活与动画保护 | planned | A04 | — |
 | LB-08 | 临时 Host 与组件配对 | planned | A03、A06、A12 | — |

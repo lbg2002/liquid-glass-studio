@@ -20,6 +20,14 @@ s.put('x',2000);s.setInterval(5000);advance(1001);ok(batches.length===2,'no stal
 advance(5001);ok(batches.length===3,'new deadline');
 s.put('x',3);s.setInterval(null);ok(timers.size===0&&!s.put('x',4),'disabled');
 s.destroy();
+// All 32 tasks drain in one policy window, yielding after 16 per callback.
+let now2=0,id2=0,t2=new Map(),b2=[];
+const multi=new BridgeScheduler({clock:()=>now2,schedule:(ms,cb)=>{t2.set(++id2,{at:now2+ms,cb});return id2;},cancel:i=>t2.delete(i),flush:x=>b2.push(x),interval:2000});
+for(let i=0;i<32;i++)multi.put('t'+i,i);
+function step(n){now2=n;for(const [i,t] of [...t2])if(t.at<=now2){t2.delete(i);t.cb();}}
+step(1);ok(b2.length===1&&b2[0].length===16,'bounded batch');
+multi.put('t31',99);step(2);ok(b2.length===2&&b2[1].length===16&&b2[1][15][1]===99,'same window drain');
+ok(t2.size===0,'idle after drain');multi.destroy();
 const store=new BridgeStore(()=>now);
 ok(store.put('t',{seq:1,state:'running'}),'start');
 ok(!store.put('t',{seq:1,state:'running'}),'duplicate');

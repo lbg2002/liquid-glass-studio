@@ -21,7 +21,8 @@ export class BridgeCore {
         for(const d of this._descriptors){
             if(!wanted.has(d.id))continue;
             let e=this._entries.get(d.id);
-            const policy={power:prefs.power,...prefs.prefs?.apps?.[d.id]};
+            const local=prefs.prefs?.apps?.[d.id]??{};
+            const policy={...local,power:prefs.power,appPower:local.power??'auto'};
             const sig=JSON.stringify(policy);
             // Eligibility is a synchronous, cached result, never a probe.
             let eligible;
