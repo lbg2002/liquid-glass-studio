@@ -58,6 +58,7 @@ jobs:
           /usr/bin/python3 tests/test_lb_pairing.py
           /usr/bin/python3 tests/test_lb_components.py
           /usr/bin/python3 tests/test_lb_packaging.py
+          /usr/bin/python3 tests/test_lb_release_guard.py
           /usr/bin/python3 tests/test_lb_grant_source.py
           /usr/bin/python3 tests/test_lb_proof.py
           dbus-run-session -- /usr/bin/python3 tests/test_lb_bus.py
@@ -111,11 +112,14 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: read
     concurrency:
       group: liquid-glass-studio-release
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Publish verified source release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -129,6 +133,7 @@ jobs:
             echo "Release already exists; not replacing it."
             exit 0
           fi
+          python3 scripts/release_guard.py "$version" --repository "$GITHUB_REPOSITORY"
           mkdir -p dist
           git archive --format=tar.gz --prefix=liquid-glass-studio/ -o "dist/liquid-shell-$version.tar.gz" HEAD
           (cd dist && sha256sum "liquid-shell-$version.tar.gz" > SHA256SUMS)

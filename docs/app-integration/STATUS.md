@@ -32,16 +32,16 @@
 | LB-10 | 下载来源仲裁与故障回退 | partial (match opt-in and installed-chain CI pass; GNOME blocked) | A05 | [证据](evidence/LB-10-2026-12-16.md) |
 | LB-11 | 下载控制与已完成文件入口 | excluded by owner (2026-12-16) | 不纳入发布 | [范围变更](evidence/SCOPE-2026-12-16.md) |
 | LB-12 | 受限中转与菜单 | excluded by owner (2026-12-16) | 保留原 Hub，不新增交接 | [范围变更](evidence/SCOPE-2026-12-16.md) |
-| LB-13 | 包型兼容与其他浏览器 | partial (Edge/Firefox native candidates + package classification; CI pending; real browsers blocked) | A06 | [证据](evidence/LB-13-2026-12-16.md) |
+| LB-13 | 包型兼容与其他浏览器 | partial (Edge/Firefox candidates and packaging CI pass; real browsers blocked) | A06 | [证据](evidence/LB-13-2026-12-16.md) |
 | LB-14 | 主动网页分享 | planned | A03、A06 | — |
-| LB-15 | 日历共享视图与提醒 | partial (opt-in shared signals + private reminders; CI pending; real GNOME blocked) | A08 | [证据](evidence/LB-15-2026-12-16.md) |
+| LB-15 | 日历共享视图与提醒 | partial (shared signal/calendar model CI pass; real GNOME blocked) | A08 | [证据](evidence/LB-15-2026-12-16.md) |
 | LB-16 | EDS 选源、编辑和日历打开 | planned | A08、A12 | — |
 | LB-17 | 媒体能力与多播放器 | partial (owner-bound native controls, capabilities and rate-aware progress; CI pending) | A09 | [证据](evidence/LB-17-2026-12-16.md) |
 | LB-18 | 桌面通知与系统任务 | planned | A09 | — |
 | LB-19 | 通用任务 SDK 与研发集成 | planned | A10 | — |
 | LB-20 | 本地智能体与自研应用 | planned | A04、A10 | — |
 | LB-21 | 联动中心完整管理 | planned | A11、A13 | — |
-| LB-22 | 综合验收与发布保护 | planned | A01–A13 | — |
+| LB-22 | 综合验收与发布保护 | partial (fail-closed release preflight; CI pending; actual acceptance blocked) | A01–A13 | [证据](evidence/LB-22-2026-12-16.md) |
 
 ## 每包记录模板
 

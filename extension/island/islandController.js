@@ -381,7 +381,7 @@ export class IslandController {
             screenshots: config.islandEnableScreenshotCard !== false,
             gsconnect: config.islandEnableGsconnect !== false,
             calendar: Boolean(config.islandEnableCalendar),
-            calendarShared: Boolean(config.islandCalendarShared),
+            calendarShared: Boolean(config.bridge?.enabled&&config.islandCalendarShared),
             weather: Boolean(config.islandEnableWeather) || config.islandIdleStyle === 'weather',
             weatherAlerts: Boolean(config.islandEnableWeather),
             weatherCity: config.islandWeatherCity || '',

@@ -147,7 +147,7 @@ class IntegrationCenter(Gtk.Box):
             self.power.set_sensitive(enabled and valid)
             self.refresh_button.set_sensitive(self._active)
             calendar_supported=s.props.settings_schema.has_key('island-bridge-calendar-shared')
-            self.calendar_shared.set_sensitive(calendar_supported)
+            self.calendar_shared.set_sensitive(calendar_supported and enabled)
             self.calendar_shared.set_active(calendar_supported and s.get_boolean('island-bridge-calendar-shared'))
             if self._supported:
                 value=s.get_string(KEYS[2])

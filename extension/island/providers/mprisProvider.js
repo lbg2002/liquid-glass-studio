@@ -2,7 +2,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 import {enrichBrowserMedia} from '../islandLogic.js';
-import {estimatePosition,updateMedia,permits} from '../bridge/media.js';
+import {updateMedia,permits} from '../bridge/media.js';
 
 const MPRIS_PREFIX = 'org.mpris.MediaPlayer2.';
 const MPRIS_PATH = '/org/mpris/MediaPlayer2';
