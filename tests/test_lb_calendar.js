@@ -24,4 +24,12 @@ ok(selected.events.size===1&&selected.events.has('source\nuid\n'),'exact source 
 const empty=new SharedCalendar(()=>1000000,[]);
 empty.setOwner(':1.1');empty.setRange(900,3000);empty.upsert([['source\nuid\n','x',1100,1300]]);
 ok(empty.snapshot().state==='unknown','empty selection');
+const overlap=new SharedCalendar(()=>1000000,['source']);
+overlap.setOwner(':1.4');overlap.setRange(900,3600);
+overlap.upsert([['source\nongoing\n','private',950,2000],['source\nnext\n','private',1100,1200],['source\nnext2\n','private',1150,1250]]);
+const mixed=overlap.snapshot();
+ok(mixed.card.title==='日程进行中'&&mixed.reminderCard.title==='多项日程即将开始','ongoing event must not suppress reminders');
+ok(!JSON.stringify(mixed).includes('private')&&!overlap.snapshot().remind,'aggregate and remember each upcoming event once');
+overlap.upsert([['source\nnext\n','private',1190,1290]]);
+ok(overlap.snapshot().reminderCard.title==='会议即将开始','rescheduled occurrence reminder');
 print('LB_CALENDAR_OK');

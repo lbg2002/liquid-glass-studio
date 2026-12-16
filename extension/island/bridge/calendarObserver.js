@@ -17,8 +17,8 @@ export function observeSharedCalendar(scope,sources,{put,remove,remind=()=>{}},{
         const snap=model.snapshot();
         if(snap.card){
             const signature=JSON.stringify(snap.card);
-            if(signature!==last){last=signature;put(snap.card,snap.remind);}
-            else if(snap.remind)remind(snap.card);
+            if(signature!==last){last=signature;put(snap.card,false);}
+            if(snap.reminderCard)remind(snap.reminderCard);
         }else if(last!==null){last=null;remove();}
         if(snap.next!==null)scope.timer('shared-next',Math.max(1,Math.min(2147483000,snap.next-clock())),render);
     };

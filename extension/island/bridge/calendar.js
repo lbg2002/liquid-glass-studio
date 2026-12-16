@@ -52,25 +52,32 @@ export class SharedCalendar {
         for(const [id,e] of this.events)if(e.end<=now)this.events.delete(id);
         for(const [key,until] of this.reminded)if(until<=now)this.reminded.delete(key);
         if(this.sources?.size===0||!this.owner||!this.range||!this.observed||now<this.range[0]||now>=this.range[1])return {state:'unknown',card:null,remind:false,next:null};
-        let next=this.range[1],selected=null;
+        let next=this.range[1],selected=null,reminderCount=0;
         const sorted=[...this.events.values()].sort((a,b)=>a.start-b.start||a.id.localeCompare(b.id));
         for(const e of sorted){
             if(e.start>now+FIVE){next=Math.min(next,e.start-FIVE);continue;}
-            if(e.start>now)next=Math.min(next,e.start);
+            if(e.start>now){
+                next=Math.min(next,e.start);
+                const key=e.id+':'+e.start;
+                if(!this.reminded.has(key)&&this.reminded.size<MAX_REMIND){
+                    this.reminded.set(key,e.end);
+                    reminderCount++;
+                }
+            }
             next=Math.min(next,e.end);
             if(!selected||e.start<=now&&selected.start>now)selected=e;
         }
         if(!selected)return {state:'observed',card:null,remind:false,next:this.events.size?next:null};
-        const key=selected.id+':'+selected.start;
         const upcoming=selected.start>now;
-        let remind=false;
-        if(upcoming&&!this.reminded.has(key)&&this.reminded.size<MAX_REMIND){
-            this.reminded.set(key,selected.end);remind=true;
-        }
-        return {state:'observed',remind,next,card:{
-            id:'calendar:shared',kind:'alert',sourceLabel:'日历',title:upcoming?'会议即将开始':'日程进行中',
-            subtitle:upcoming?'五分钟内开始':'共享日历 · 正在进行',iconName:'x-office-calendar-symbolic',priority:35,
-            canDismiss:false,canControl:false,actions:[],
+        const common={id:'calendar:shared',kind:'alert',sourceLabel:'日历',
+            iconName:'x-office-calendar-symbolic',priority:35,canDismiss:false,canControl:false,actions:[]};
+        // Card selection and reminder delivery are independent. A running event
+        // must not suppress an upcoming event; coalesce simultaneous reminders.
+        const reminderCard=reminderCount?{...common,title:reminderCount===1?'会议即将开始':'多项日程即将开始',
+            subtitle:reminderCount===1?'五分钟内开始':`五分钟内开始 · ${reminderCount} 项`}:null;
+        return {state:'observed',remind:reminderCount>0,reminderCard,next,card:{...common,
+            title:upcoming?'会议即将开始':'日程进行中',
+            subtitle:upcoming?'五分钟内开始':'共享日历 · 正在进行',
         }};
     }
 }

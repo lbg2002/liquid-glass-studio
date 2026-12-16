@@ -31,6 +31,12 @@ async function run(){
     obj.emit_signal('EventsRemoved',new GLib.Variant('(as)',[['selected\nuid\n']]));
     await until(()=>!card,'event removal');
     ok(scope._timers.size===0,'no remaining event timer');
+    const before=toasts;
+    emit([row('selected\nongoing\n',950,1500),row('selected\nupcoming\n',1100,1300)]);
+    await until(()=>card?.title==='日程进行中'&&toasts===before+1,'overlap reminder independent of card');
+    emit([row('selected\nupcoming\n',1100,1300)]);await sleep(80);ok(toasts===before+1,'overlap reminder once');
+    obj.emit_signal('EventsRemoved',new GLib.Variant('(as)',[['selected\nongoing\n','selected\nupcoming\n']]));
+    await until(()=>!card,'overlap removed');
     emit([row('selected\nuid2\n',1150,1500)]);await until(()=>card!==null,'second event');
     obj.emit_signal('ClientDisappeared',new GLib.Variant('(s)',['selected']));
     await until(()=>!card,'source disappearance');

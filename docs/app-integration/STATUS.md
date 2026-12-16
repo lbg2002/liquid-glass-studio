@@ -74,5 +74,5 @@
 | F2a | R04/R16（排除范围） | 候选实现；临时 HOME 回归待 CI，真实安装回滚 blocked | [F2a](evidence/F2a-2026-12-16.md) |
 | F2b | R12/R13 | 候选实现；授权父目录替换和独立包 helper 检测待 CI | [F2b](evidence/F2b-2026-12-16.md) |
 | F2c | R15/R16 证据校验 | partial：R16 证据/默认值检查、R15 锁内两次已知组件检查待 CI；启动排他与真机仍 blocked | [F2c](evidence/F2c-2026-12-16.md) |
-| F3 | R05/R06/R07/R10/R11/R14 | planned | — |
+| F3 | R05/R06/R07/R10/R11/R14 | partial：R05 重叠提醒候选待 CI；系列替换/全天与其余项待修复 | [F3](evidence/F3-2026-12-16.md) |
 | F4 | R09/R17 | planned | — |
