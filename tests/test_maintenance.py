@@ -69,14 +69,26 @@ class TestMaintenance(unittest.TestCase):
         real=Maintenance(self.root,self.store)
         proc=Path(self.tmp.name)/'proc';proc.mkdir()
         p=proc/str(os.getpid()+100000);p.mkdir()
-        (p/'cmdline').write_bytes(b'/usr/bin/python3\\0'+os.fsencode(self.root/'app/drop_hub.py')+b'\\0')
+        nul=bytes([0])
+        (p/'cmdline').write_bytes(nul.join([b'/usr/bin/python3',os.fsencode(self.root/'app/drop_hub.py'),b'']))
         self.assertEqual(real.active_components(proc),{'local application or CLI'})
         config=Path(self.tmp.name)/'config'
         with patch.dict(os.environ,{'XDG_CONFIG_HOME':str(config)}):
-            (p/'cmdline').write_bytes(b'/usr/bin/python3\\0-I\\0'+os.fsencode(config/'liquid-shell/browser-components/v1/google-chrome/host')+b'\\0')
+            (p/'cmdline').write_bytes(nul.join([b'/usr/bin/python3',b'-I',os.fsencode(config/'liquid-shell/browser-components/v1/google-chrome/host'),b'']))
             self.assertEqual(real.active_components(proc),{'browser native host'})
-        (p/'cmdline').write_bytes(b'/usr/bin/python3\\0/tmp/unrelated.py\\0')
+        (p/'cmdline').write_bytes(nul.join([b'/usr/bin/python3',b'/tmp/unrelated.py',b'']))
         self.assertEqual(real.active_components(proc),set())
+    def test_real_proc_cmdline(self):
+        real=Maintenance(self.root,self.store)
+        app=self.root/'app';app.mkdir()
+        script=app/'drop_hub.py';script.write_text('import time; time.sleep(60)')
+        process=subprocess.Popen([sys.executable,str(script)])
+        try:
+            proc=Path(self.tmp.name)/'proc-real';proc.mkdir()
+            (proc/str(process.pid)).symlink_to(Path('/proc')/str(process.pid),target_is_directory=True)
+            self.assertEqual(real.active_components(proc),{'local application or CLI'})
+        finally:
+            process.terminate();process.wait(timeout=5)
     def test_quiet_failure_inside_lock_preserves_checkout(self):
         self.m.stage()
         import contextlib

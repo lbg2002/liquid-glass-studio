@@ -135,6 +135,7 @@ class Maintenance:
         entrypoints={self.root/p for p in ('app/main.py','app/drop_hub.py',
             'bin/liquid-glass-studio','bin/liquid-shell','bin/liquid-agent','bin/liquid-ctl',
             'sdk/liquid_island/mcp_server.py','sdk/liquid_island/mcp_lite.py')}
+        names={p.name for p in entrypoints}|{'host'}
         config=Path(os.environ.get('XDG_CONFIG_HOME') or Path.home()/'.config').resolve()
         hosts=config/'liquid-shell/browser-components/v1'
         active=set()
@@ -145,14 +146,14 @@ class Maintenance:
                     if process.stat().st_uid!=os.getuid():continue
                     with (process/'cmdline').open('rb') as stream:raw=stream.read(131073)
                     if len(raw)>131072:raise PolicyError('Cannot verify local component processes')
-                    args=[os.fsdecode(v) for v in raw.split(b'\\0') if v]
+                    args=[os.fsdecode(v) for v in raw.split(bytes([0])) if v]
                     if not args:continue
                     # Only inspect plausible script/launcher arguments; never expose argv.
                     for arg in args[:4]:
                         if not arg or arg.startswith('-'):continue
                         path=Path(arg)
+                        if path.name not in names:continue
                         if not path.is_absolute():
-                            if '/' not in arg and path.name not in ('main.py','drop_hub.py','liquid-agent','liquid-ctl','host'):continue
                             path=(process/'cwd').readlink()/path
                         path=path.resolve()
                         if path in entrypoints:
