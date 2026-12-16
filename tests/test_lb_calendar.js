@@ -34,3 +34,27 @@ ok(!JSON.stringify(mixed).includes('private')&&!overlap.snapshot().remind,'aggre
 overlap.upsert([['source\nnext\n','private',1190,1290]]);
 ok(overlap.snapshot().reminderCard.title==='会议即将开始','rescheduled occurrence reminder');
 print('LB_CALENDAR_OK');
+
+const series=new SharedCalendar(()=>1000000,['source','other']);
+series.setOwner(':1.5');series.setRange(900,3600);
+series.upsert([['source\nuid\none','PRIVATE',1100,1300],['source\nuid\ntwo','PRIVATE',1400,1500],['other\nuid\none','PRIVATE',1100,1300]]);
+series.upsert([['source\nuid\nnew','PRIVATE',1200,1350],['source\nuid\nnew2','PRIVATE',1600,1700]]);
+ok(series.events.size===3&&!series.events.has('source\nuid\none')&&!series.events.has('source\nuid\ntwo')&&series.events.has('other\nuid\none'),'atomic series replacement scoped to source');
+const early=new SharedCalendar(()=>1000000,['source']);
+early.setOwner(':1.6');early.beginRangeRead();
+early.upsert([['source\nuid\none','SECRET',1100,1300],['source\nuid\ntwo','SECRET',1400,1500]]);
+early.remove(['source\nuid\none']);
+ok(early.snapshot().state==='unknown'&&!JSON.stringify(early.pending).includes('SECRET'),'early signals private, not yet observed');
+early.setRange(900,3600);
+ok(early.events.size===1&&early.events.has('source\nuid\ntwo')&&early.pending===null,'ordered early signals replay within validated range');
+early.setOwner(':1.7');early.beginRangeRead();early.upsert([['source\nuid\n','SECRET',1100,1300]]);
+early.setOwner(':1.8');early.setRange(900,3600);
+ok(early.snapshot().state==='unknown','owner turnover discards early events');
+const midnightStart=new Date(2026,11,17,0,0,0).getTime();
+const midnightEnd=new Date(2026,11,18,0,0,0).getTime();
+const day=new SharedCalendar(()=>midnightStart-60000,['source']);
+day.setOwner(':1.9');day.setRange(midnightStart/1000-3600,midnightEnd/1000+3600);
+day.upsert([['source\npossible-date\n','PRIVATE',midnightStart/1000,midnightEnd/1000]]);
+ok(!day.snapshot().remind&&day.snapshot().card===null,'ambiguous date span cannot produce midnight meeting');
+day.upsert([['source\nreal\n','PRIVATE',midnightStart/1000+30,midnightStart/1000+300]]);
+ok(day.snapshot().remind,'timed meeting remains visible near midnight');

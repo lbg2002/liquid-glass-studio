@@ -31,6 +31,13 @@ async function run(){
     obj.emit_signal('EventsRemoved',new GLib.Variant('(as)',[['selected\nuid\n']]));
     await until(()=>!card,'event removal');
     ok(scope._timers.size===0,'no remaining event timer');
+    emit([row('selected\nseries\none',1600,1700),row('selected\nseries\ntwo',1800,1900)]);
+    await sleep(80);
+    emit([row('selected\nseries\nnew',1100,1300)]);
+    await until(()=>card!==null,'series replacement');
+    obj.emit_signal('EventsRemoved',new GLib.Variant('(as)',[['selected\nseries\nnew']]));
+    await until(()=>!card,'series removed');
+    ok(scope._timers.size===0,'old series instances cleared');
     const before=toasts;
     emit([row('selected\nongoing\n',950,1500),row('selected\nupcoming\n',1100,1300)]);
     await until(()=>card?.title==='日程进行中'&&toasts===before+1,'overlap reminder independent of card');

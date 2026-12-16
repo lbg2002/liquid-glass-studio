@@ -56,11 +56,11 @@ export function observeSharedCalendar(scope,sources,{put,remove,remind=()=>{}},{
             if(Object.hasOwn(changed,'Since')||Object.hasOwn(changed,'Until')||invalid.some(x=>x==='Since'||x==='Until')){
                 revision++;model.setRange(null,null);render();
                 if(Object.hasOwn(changed,'Since')&&Object.hasOwn(changed,'Until'))setRange(changed);
-                else void readRange();
+                else {model.beginRangeRead();void readRange();}
             }
         });
     const watch=Gio.bus_watch_name_on_connection(bus,CALENDAR,Gio.BusNameWatcherFlags.NONE,
-        (_b,_n,current)=>{if(!scope.active)return;owner=current;revision++;model.setOwner(current);clear();void readRange();},
+        (_b,_n,current)=>{if(!scope.active)return;owner=current;revision++;model.setOwner(current);model.beginRangeRead();clear();void readRange();},
         ()=>{owner=null;revision++;model.setOwner(null);clear();});
     scope.defer(()=>{Gio.bus_unwatch_name(watch);owner=null;revision++;model.setOwner(null);clear();});
     if(systemBus){
