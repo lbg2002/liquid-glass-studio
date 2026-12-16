@@ -7,10 +7,10 @@ import {systemTaskProgress,systemTaskTerminal} from './systemTaskModel.js';
 const BUS='org.freedesktop.PackageKit',ROOT='/org/freedesktop/PackageKit',TX=BUS+'.Transaction';
 const validPath=p=>typeof p==='string'&&/^\/[A-Za-z0-9_]+(?:\/[A-Za-z0-9_]+)*$/.test(p)&&p!==ROOT&&p.length<=256;
 export function observeSystemTasks(scope,{put,remove},bus=Gio.DBus.system,uid=Gio.Credentials.new().get_unix_user()){
-    let owner=null,epoch=0,serial=0,transactions=new Map(),terminal=new Set();
+    let owner=null,epoch=0,serial=0,transactions=new Map(),terminal=new Set(),finished=new Set();
     const clear=()=>{
         for(const rec of transactions.values()){rec.scope.destroy();remove(rec.id);}
-        transactions.clear();for(const id of terminal)remove(id);terminal.clear();
+        transactions.clear();finished.clear();for(const id of terminal){scope.clearTimer(id);remove(id);}terminal.clear();
     };
     const drop=path=>{
         const r=transactions.get(path);
@@ -19,9 +19,12 @@ export function observeSystemTasks(scope,{put,remove},bus=Gio.DBus.system,uid=Gi
     const update=(r)=>{
         if(!scope.active||transactions.get(r.path)!==r||r.owner!==owner)return;
         const p=systemTaskProgress(r.props,uid);
-        if(!p){remove(r.id);return;}
+        if(!p){r.scope.clearTimer('render');r.renderPending=false;remove(r.id);return;}
         // A single event-driven 500ms coalescer per currently observed object.
+        if(r.renderPending)return;
+        r.renderPending=true;
         r.scope.timer('render',500,()=>{
+            r.renderPending=false;
             const fresh=systemTaskProgress(r.props,uid);
             if(!fresh||transactions.get(r.path)!==r||r.owner!==owner)return;
             put({id:r.id,kind:'progress',title:'软件事务',subtitle:fresh.progress===undefined?'进度未知':Math.floor(fresh.progress*100)+'%',progress:fresh.progress,
@@ -29,15 +32,19 @@ export function observeSystemTasks(scope,{put,remove},bus=Gio.DBus.system,uid=Gi
         });
     };
     const add=path=>{
-        if(transactions.has(path)||!owner)return;
-        const r={path,owner,id:'system:packagekit:'+(++serial),scope:new ProviderScope(),props:{},error:false,revision:0};
+        if(transactions.has(path)||finished.has(path)||!owner)return;
+        const r={path,owner,id:'system:packagekit:'+(++serial),scope:new ProviderScope(),props:{},error:false,revision:0,renderPending:false,reading:false,readAgain:false};
         transactions.set(path,r);
         const read=async()=>{
+            if(r.reading){r.readAgain=true;return;}
+            r.reading=true;
             const rev=++r.revision;
             try{
                 const [props]=await callBus(bus,r.owner,path,PROPERTIES,'GetAll',new GLib.Variant('(s)',[TX]),r.scope);
                 if(r.scope.active&&rev===r.revision){r.props=props;update(r);}
+                else if(r.scope.active&&['Uid','Sender','Role'].some(k=>!Object.hasOwn(r.props,k)))r.readAgain=true;
             }catch{if(r.scope.active&&rev===r.revision)drop(path);}
+            finally{r.reading=false;if(r.scope.active&&r.readAgain){r.readAgain=false;void read();}}
         };
         r.scope.subscribe(bus,r.owner,PROPERTIES,'PropertiesChanged',path,TX,(_b,s,_p,_i,_sig,params)=>{
             if(s!==r.owner)return;
@@ -51,7 +58,7 @@ export function observeSystemTasks(scope,{put,remove},bus=Gio.DBus.system,uid=Gi
         r.scope.subscribe(bus,r.owner,TX,'Finished',path,null,(_b,s,_p,_i,_sig,params)=>{
             if(s!==r.owner||transactions.get(path)!==r)return;
             const authorized=systemTaskProgress(r.props,uid)!==null;
-            const [exit]=params.deepUnpack();drop(path);
+            const [exit]=params.deepUnpack();finished.add(path);drop(path);
             if(authorized){
                 if(terminal.size>=16){const oldest=terminal.values().next().value;scope.clearTimer(oldest);terminal.delete(oldest);remove(oldest);}
                 terminal.add(r.id);
@@ -65,6 +72,7 @@ export function observeSystemTasks(scope,{put,remove},bus=Gio.DBus.system,uid=Gi
     const sync=paths=>{
         if(!Array.isArray(paths)||paths.length>32||!paths.every(validPath)){clear();return;}
         const ids=new Set(paths);
+        for(const path of finished)if(!ids.has(path))finished.delete(path);
         for(const p of transactions.keys())if(!ids.has(p))drop(p);
         for(const p of ids)add(p);
     };
