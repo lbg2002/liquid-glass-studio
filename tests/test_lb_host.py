@@ -40,6 +40,8 @@ class HostTests(unittest.TestCase):
             self.assertEqual(c.submit(v),{"accepted":True,"seq":1})
             with self.assertRaises(TransportError):c.submit(dict(v,path="/private/file"))
             with self.assertRaises(TransportError):c.submit(dict(v,state="complete"))
+            with self.assertRaises(TransportError):c.submit(dict(v,state=[]))
+            with self.assertRaises(TransportError):c.submit(dict(v,error={"code":[],"retryable":False}))
             with self.assertRaises(TransportError):c.submit(dict(v,progress=dict(progress,total=4)))
             self.assertEqual(c.submit(dict(v,seq=2,state="completed")),{"accepted":True,"seq":2})
             c.close()

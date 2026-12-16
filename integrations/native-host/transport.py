@@ -118,7 +118,7 @@ def snapshot_fields(value):
     identity=value["activityId"]
     if not isinstance(identity,str) or not re.fullmatch(r"d\.[0-9]{1,16}\.[0-9]{1,16}",identity):
         raise TransportError("INVALID")
-    if not integer(value["seq"],1) or value["state"] not in STATES:
+    if not integer(value["seq"],1) or not isinstance(value["state"],str) or value["state"] not in STATES:
         raise TransportError("INVALID")
     p=value["progress"]
     if p is not None:
@@ -136,7 +136,7 @@ def snapshot_fields(value):
         if value["state"]!="running" and (p["ratePerSec"] is not None or p["etaMs"] is not None):
             raise TransportError("INVALID")
     e=value["error"]
-    if e is not None and (not isinstance(e,dict) or set(e)!={"code","retryable"} or e["code"] not in ERRORS or type(e["retryable"]) is not bool):
+    if e is not None and (not isinstance(e,dict) or set(e)!={"code","retryable"} or not isinstance(e["code"],str) or e["code"] not in ERRORS or type(e["retryable"]) is not bool):
         raise TransportError("INVALID")
     if value["state"]=="failed" and e is None:raise TransportError("INVALID")
     return {**value,"progress":dict(p) if p is not None else None,"error":dict(e) if e is not None else None}
