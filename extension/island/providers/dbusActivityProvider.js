@@ -558,6 +558,8 @@ export class DbusActivityProvider {
     }
 
     sendDemoActivity() {
+        if (!this._running)
+            return false;
         return this.upsertActivity('liquid-shell-demo', {
             kind: 'status',
             title: 'Liquid Shell · 灵动岛实时演示',

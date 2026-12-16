@@ -36,9 +36,15 @@ async function run(){
     await delay(550);
     assert((await call('result')).status==='timed_out','renewed ttl expires');
     assert(changes===3&&toasts===1,'one expiry render');
+    assert(p.sendDemoActivity()&&p.getActivities().length===1,'enabled service accepts preview');
     print('AGENT_QUIET_RENEWAL_DBUS_OK');
 }
+function assertDemoOff(){
+    assert(!p.sendDemoActivity()&&p.getActivities().length===0,'stopped service rejects preview');
+    assert(!p._dbusImpl&&!p._ownerSubId&&!p._dbusNameId&&p._ttlTimers.size===0,'no preview resources');
+}
 let failure=null;
+assertDemoOff();
 p.start();
 run().catch(e=>{failure=e;}).finally(()=>loop.quit());
-loop.run();p.destroy();if(failure)throw failure;
+loop.run();p.destroy();assertDemoOff();if(failure)throw failure;

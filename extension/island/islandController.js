@@ -415,9 +415,10 @@ export class IslandController {
     }
 
     sendTestActivity() {
-        if (!this._config?.islandEnabled)
+        if (this._destroyed || !this._config?.islandEnabled || !this._config.islandEnableDbusApi)
             return false;
-        this._dbus.start();
+        // Only update() owns the service lifecycle. A settings preview must
+        // never export the API or add a bus subscription.
         return this._dbus.sendDemoActivity();
     }
 
