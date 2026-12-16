@@ -438,7 +438,7 @@ export default class LiquidGlassStudioExtension extends Extension {
             activeMeetingApp: ctx.activeMeetingApp,
             suppressNonCriticalToast: config.suppressNonCriticalToast,
         });
-        this._island.update(config, this._effective.mode);
+        this._island.update(config, this._effective.mode, this._powerState);
         this._dropHub?.update(config);
         this._binderStats = this._binder.getStats();
         this._publishStatusSnapshot();

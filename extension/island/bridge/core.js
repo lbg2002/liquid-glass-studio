@@ -63,10 +63,11 @@ export class BridgeCore {
             if(!alive())return null;
             return this._loaders[d.factoryKey]();
         }).then(factory=>{
-            if(!alive()||!factory)return null;
+            if(!alive())return null;
+            if(typeof factory!=='function')throw Error('Invalid built-in factory');
             return factory(d,ctx);
         }).then(async adapter=>{
-            if(!adapter)return;
+            if(!adapter){if(alive())this._fail(e,'FACTORY');return;}
             if(!alive()){safe(()=>adapter.destroy());return;}
             e.adapter=adapter;
             await adapter.start?.(ctx);

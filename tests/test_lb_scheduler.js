@@ -1,0 +1,33 @@
+import {BridgeScheduler,resolveBridgeInterval} from '../extension/island/bridge/scheduler.js';
+import {BridgeStore} from '../extension/island/bridge/store.js';
+import {projectBridgeDownload} from '../extension/island/bridge/projection.js';
+function ok(v,m){if(!v)throw Error(m);}
+const power={onBatteryKnown:true,powerProfileKnown:true,onBattery:false,powerProfile:'performance'};
+ok(resolveBridgeInterval({power})===500,'performance');
+ok(resolveBridgeInterval({power,user:'eco'})===5000,'user cap');
+ok(resolveBridgeInterval({power:{...power,onBatteryKnown:false}})===2000,'unknown');
+ok(resolveBridgeInterval({power:{...power,onBattery:true}})===2000,'battery');
+ok(resolveBridgeInterval({power,suspended:true})===null,'suspended');
+let now=0,id=0,timers=new Map(),batches=[];
+const s=new BridgeScheduler({clock:()=>now,schedule:(ms,cb)=>{timers.set(++id,{at:now+ms,cb});return id;},cancel:i=>timers.delete(i),flush:x=>batches.push(x),interval:1000});
+function advance(n){now=n;for(const [i,t] of [...timers])if(t.at<=now){timers.delete(i);t.cb();}}
+ok(timers.size===0,'idle');
+for(let i=0;i<1000;i++)s.put('x',i);
+ok(timers.size===1,'one timer');advance(1);
+ok(batches.length===1&&batches[0][0][1]===999,'latest value');
+s.put('x',1000);s.urgent('x','done');ok(timers.size===0,'terminal clears pending');
+s.put('x',2000);s.setInterval(5000);advance(1001);ok(batches.length===2,'no stale interval');
+advance(5001);ok(batches.length===3,'new deadline');
+s.put('x',3);s.setInterval(null);ok(timers.size===0&&!s.put('x',4),'disabled');
+s.destroy();
+const store=new BridgeStore(()=>now);
+ok(store.put('t',{seq:1,state:'running'}),'start');
+ok(!store.put('t',{seq:1,state:'running'}),'duplicate');
+ok(store.put('t',{seq:2,state:'completed'}),'terminal');
+ok(!store.put('t',{seq:3,state:'running'}),'no resurrection');
+const r={viewId:'bridge:1',type:'download',title:'secret',state:'running',progress:{done:2,total:4}};
+ok(projectBridgeDownload(r,{visible:true}).title==='浏览器下载','default redact');
+ok(projectBridgeDownload(r,{visible:true,sensitive:true,sharing:true}).title==='浏览器下载','sharing');
+ok(projectBridgeDownload(r,{visible:true,locked:true})===null,'lock');
+ok(projectBridgeDownload({...r,progress:{done:4,total:null}},{visible:true}).progress===undefined,'unknown total');
+print('LB_SCHEDULER_OK');

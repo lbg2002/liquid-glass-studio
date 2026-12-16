@@ -18,6 +18,8 @@ export class PowerMonitor {
         this._signalIds = [];
         this._state = {
             onBattery: false,
+            onBatteryKnown: false,
+            powerProfileKnown: false,
             batteryPercent: -1,
             hasBattery: false,
             powerProfile: 'balanced',
@@ -63,6 +65,8 @@ export class PowerMonitor {
                     reader(proxy);
                     const id = proxy.connect('g-properties-changed', () => reader(proxy));
                     this._signalIds.push([proxy, id]);
+                    const ownerId=proxy.connect('notify::g-name-owner',()=>reader(proxy));
+                    this._signalIds.push([proxy,ownerId]);
                 } catch (_err) {
                     // System daemon unavailable; keep safe defaults.
                 }
@@ -78,8 +82,8 @@ export class PowerMonitor {
             UPOWER_IFACE,
             proxy => {
                 const v = proxy.get_cached_property('OnBattery');
-                if (v)
-                    this._emitIfChanged({ onBattery: Boolean(v.unpack()) });
+                const known=Boolean(proxy.get_name_owner()&&v);
+                this._emitIfChanged(known?{onBattery:Boolean(v.unpack()),onBatteryKnown:true}:{onBatteryKnown:false});
             }
         );
 
@@ -104,8 +108,9 @@ export class PowerMonitor {
             PPD_IFACE,
             proxy => {
                 const v = proxy.get_cached_property('ActiveProfile');
-                if (v)
-                    this._emitIfChanged({ powerProfile: String(v.unpack()) });
+                const value=v?String(v.unpack()):'';
+                const known=Boolean(proxy.get_name_owner()&&['performance','balanced','power-saver'].includes(value));
+                this._emitIfChanged(known?{powerProfile:value,powerProfileKnown:true}:{powerProfileKnown:false});
             }
         );
     }

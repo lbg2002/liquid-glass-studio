@@ -270,29 +270,30 @@ export class IslandController {
         this._bridgeFailed=false;
     }
 
-    _syncBridge(config) {
+    _syncBridge(config, powerState) {
+        this._bridgePowerContext={power:powerState,mode:this._effectiveMode,lowBattery:config?.lowBatteryThreshold};
         if (!config?.islandEnabled || !config.bridge?.enabled) {
             if (this._bridgeRuntime || this._bridgeImport || this._bridgeFailed) this._stopBridge();
             return;
         }
-        if (this._bridgeRuntime) { this._bridgeRuntime.configure(config.bridge); return; }
+        if (this._bridgeRuntime) { this._bridgeRuntime.configure(config.bridge,this._bridgePowerContext); return; }
         if (this._bridgeImport || this._bridgeFailed) return;
         const epoch=++this._bridgeEpoch;
         this._bridgeImport=import('./bridge/runtime.js').then(({BridgeRuntime})=>{
             if(this._destroyed||epoch!==this._bridgeEpoch||!this._config?.bridge?.enabled)return;
             const runtime=new BridgeRuntime(()=>{});
             this._bridgeRuntime=runtime;
-            runtime.configure(this._config.bridge);
+            runtime.configure(this._config.bridge,this._bridgePowerContext);
         }).catch(()=>{
             if(epoch===this._bridgeEpoch){this._bridgeRuntime?.destroy();this._bridgeRuntime=null;this._bridgeFailed=true;}
         }).finally(()=>{if(epoch===this._bridgeEpoch)this._bridgeImport=null;});
     }
 
-    update(config, effectiveMode) {
+    update(config, effectiveMode, powerState={}) {
         this._config = config;
         this._effectiveMode = effectiveMode || 'touch-only';
         this._appActivation.configure(config,this._effectiveMode);
-        this._syncBridge(config);
+        this._syncBridge(config,powerState);
 
         if (!config?.islandEnabled) {
             this._cancelRender();

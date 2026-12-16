@@ -43,6 +43,7 @@ jobs:
           /usr/bin/python3 tests/test_lb_metrics.py
           gjs -m tests/test_lb_preferences.js
           gjs -m tests/test_lb_lifecycle.js
+          gjs -m tests/test_lb_scheduler.js
           /usr/bin/python3 tests/test_lb_settings.py
           /usr/bin/python3 tests/test_hub_pins.py
           /usr/bin/python3 tests/test_pinplan_reader.py
