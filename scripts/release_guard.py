@@ -51,7 +51,7 @@ def validate(root,version):
     for key,row in tests.items():
         require(isinstance(row,dict) and row.get("result")=="pass" and isinstance(row.get("evidence"),str) and bool(row["evidence"].strip()),"blocked acceptance "+key)
     exclusions=data.get("excludedPackages")
-    require(isinstance(exclusions,list) and all(isinstance(x,str) and re.fullmatch(r"LB-(0[1-9]|1[0-9]|2[0-2])",x) for x in exclusions) and len(exclusions)==len(set(exclusions)) and {"LB-11","LB-12"}<=set(exclusions),"missing owner exclusions")
+    require(isinstance(exclusions,list) and all(isinstance(x,str) and re.fullmatch(r"LB-(0[1-9]|1[0-9]|2[0-2])",x) for x in exclusions) and len(exclusions)==len(set(exclusions)) and set(exclusions)=={"LB-11","LB-12"},"missing owner exclusions")
     require(data.get("desktopVerified") is True and data.get("powerVerified") is True and data.get("rollbackVerified") is True,"missing desktop/power/rollback confirmation")
     return candidate,run
 def verify_run(candidate,run,response):

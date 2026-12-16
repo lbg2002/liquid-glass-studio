@@ -25,6 +25,9 @@ class Guard(unittest.TestCase):
             path="docs/release-evidence/3.3.0.json"
             write(path,json.dumps(m));commit()
             self.assertEqual(validate(root,"3.3.0"),(candidate,123))
+            m["excludedPackages"].append("LB-14");write(path,json.dumps(m));commit()
+            with self.assertRaises(Blocked):validate(root,"3.3.0")
+            m["excludedPackages"].pop()
             m["acceptance"]["A12"]["result"]="blocked";write(path,json.dumps(m));commit()
             with self.assertRaises(Blocked):validate(root,"3.3.0")
             m["acceptance"]["A12"]["result"]="pass";write(path,json.dumps(m));write("extension/extension.js","changed");commit()
