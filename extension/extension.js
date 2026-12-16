@@ -231,6 +231,8 @@ export default class LiquidGlassStudioExtension extends Extension {
             islandActivationStyle: s.get_string('island-activation-style'),
             islandActivationDurationMs: s.get_int('island-activation-duration-ms'),
             islandActivationAppRules: s.get_strv('island-activation-app-rules'),
+            islandActivationStyleRules: s.settings_schema?.has_key('island-activation-style-rules')?s.get_strv('island-activation-style-rules'):[],
+            islandActivationDurationRules: s.settings_schema?.has_key('island-activation-duration-rules')?s.get_strv('island-activation-duration-rules'):[],
             islandClockMode: s.get_string('island-clock-mode'),
             islandPosition: s.get_string('island-position'),
             islandEnableMpris: s.get_boolean('island-enable-mpris'),

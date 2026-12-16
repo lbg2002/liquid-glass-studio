@@ -23,14 +23,27 @@ export function parseActivationRules(values) {
     return rules;
 }
 
+export function parseAppearanceRules(values,kind) {
+    const out=new Map();
+    if(!Array.isArray(values))return out;
+    for(const entry of values.slice(0,2048)){
+        if(typeof entry!=='string')continue;
+        const [id,value,...rest]=entry.split('='),key=desktopKey(id);
+        if(!key||rest.length)continue;
+        if(kind==='style'&&STYLES.has(value))out.set(key,value);
+        if(kind==='duration'&&/^[1-4][0-9]{2}$/.test(value)&&Number(value)>=100&&Number(value)<=400)out.set(key,Number(value));
+    }
+    return out;
+}
+
 export function resolveActivationPolicy(config={}, appId='', powerMode='touch-only', systemAnimations=true) {
     const key=desktopKey(appId);
     const mode=config.islandActivationEnabled===false ? 'system' :
         (parseActivationRules(config.islandActivationAppRules).get(key) ??
             (MODES.has(config.islandActivationMode) ? config.islandActivationMode : 'island'));
-    const raw=Number(config.islandActivationDurationMs);
+    const raw=parseAppearanceRules(config.islandActivationDurationRules,'duration').get(key)??Number(config.islandActivationDurationMs);
     let duration=Number.isFinite(raw)&&raw>0?Math.max(100,Math.min(400,raw)):220;
-    let style=STYLES.has(config.islandActivationStyle)?config.islandActivationStyle:'scale';
+    let style=parseAppearanceRules(config.islandActivationStyleRules,'style').get(key)??(STYLES.has(config.islandActivationStyle)?config.islandActivationStyle:'scale');
     if (config.batteryAnimation) {style='fade';duration=Math.min(duration,140);}
     const animate=mode==='island' && systemAnimations && !config.reduceMotion &&
         !['paused','eco-css'].includes(powerMode);

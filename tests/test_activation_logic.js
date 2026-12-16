@@ -1,4 +1,4 @@
-import {desktopKey,parseActivationRules,resolveActivationPolicy,sanitizeActivation,directActionId,matchesDirectWindow,animationStart} from '../extension/island/activationLogic.js';
+import {desktopKey,parseActivationRules,parseAppearanceRules,resolveActivationPolicy,sanitizeActivation,directActionId,matchesDirectWindow,animationStart} from '../extension/island/activationLogic.js';
 function assert(v,msg){if(!v)throw Error(msg);}
 const config={islandActivationEnabled:true,islandActivationMode:'island',islandActivationStyle:'liquid',islandActivationDurationMs:900,islandActivationAppRules:['org.mozilla.firefox.desktop=system','org.gnome.Nautilus=none','bad=invalid']};
 assert(desktopKey('org.gnome.Nautilus.desktop')==='org.gnome.nautilus','canonical exact key');
@@ -31,4 +31,10 @@ const o={x:-500,y:0,width:120,height:30},t={x:-900,y:50,width:800,height:600};
 for(const style of ['scale','liquid','slide','fade'])assert(animationStart(o,t,style),'valid multi monitor '+style);
 assert(animationStart(o,t,'liquid').scale_y<animationStart(o,t,'scale').scale_y,'liquid differs');
 assert(!animationStart(o,{...t,width:0},'scale'),'invalid geometry');
+const override={...config,islandActivationStyleRules:['org.example.App=slide','invalid=bad'],islandActivationDurationRules:['org.example.App=180','bad=999','bad2=100.5']};
+assert(parseAppearanceRules(override.islandActivationDurationRules,'duration').size===1,'strict duration');
+assert(resolveActivationPolicy(override,'org.example.App.desktop').style==='slide','local style');
+assert(resolveActivationPolicy(override,'org.example.App').duration===180,'local duration');
+assert(resolveActivationPolicy({...override,batteryAnimation:true},'org.example.App').duration===140,'power precedence');
+assert(!resolveActivationPolicy(override,'org.example.App','paused').animate,'paused precedence');
 print('ACTIVATION_LOGIC_OK');

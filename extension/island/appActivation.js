@@ -114,6 +114,13 @@ export class AppActivation {
                 if(!win||!actor.mapped||win.is_hidden())return GLib.SOURCE_REMOVE;
                 if(direct) {
                     if(!p.candidates.has(actor)||!matchesDirectWindow(p,this._identity(win)))return GLib.SOURCE_REMOVE;
+                    if(p.version===0){
+                        const group=p.candidates.get(actor)?.group;
+                        const state=group?.has_action('pinplan-desktop')?group.get_action_state('pinplan-desktop'):null;
+                        if(!state||state.get_type_string()!=='(ssbb)')return GLib.SOURCE_REMOVE;
+                        const [id,role]=state.deepUnpack();
+                        if(id!==p.noteId||role!=='expanded')return GLib.SOURCE_REMOVE;
+                    }
                     Main.activateWindow(win,p.timestamp);
                     win.unset_demands_attention();
                 } else if(global.display.focus_window!==win)return GLib.SOURCE_REMOVE;
@@ -158,8 +165,8 @@ export class AppActivation {
         const p=this._pending;this._pending=null;if(!p)return;
         if(p.mapId)global.window_manager.disconnect(p.mapId);
         if(p.focusId)global.display.disconnect(p.focusId);
-        if(p.timeout)GLib.source_remove(p.timeout);
-        if(p.idle)GLib.source_remove(p.idle);
+        if(p.timeout)GLib.Source.remove(p.timeout);
+        if(p.idle)GLib.Source.remove(p.idle);
         for(const a of [...p.candidates.keys()])this._drop(p,a);
     }
     destroy(){this.cancel();this._clearClone();}

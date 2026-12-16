@@ -6,7 +6,7 @@ import gi
 gi.require_version('Gtk','4.0');gi.require_version('Adw','1')
 from gi.repository import Gtk,Adw
 from settings_bridge import SettingsBridge
-from activation_settings import build_activation_group,read_rules,key_of
+from activation_settings import build_activation_group,read_rules,key_of,read_appearance,write_appearance,STYLE_KEY,DURATION_KEY
 Gtk.init();Adw.init()
 s=SettingsBridge().settings
 assert key_of('org.example.App.desktop')=='org.example.app'
@@ -19,4 +19,10 @@ s.set_string('island-activation-style','liquid')
 s.set_int('island-activation-duration-ms',300)
 s.reset('island-activation-app-rules')
 assert read_rules(s)=={}
+write_appearance(s,STYLE_KEY,'org.example.app','fade')
+write_appearance(s,DURATION_KEY,'org.example.app','180')
+assert read_appearance(s,STYLE_KEY)=={'org.example.app':'fade'}
+assert read_appearance(s,DURATION_KEY)=={'org.example.app':'180'}
+write_appearance(s,STYLE_KEY,'org.example.app','default')
+assert read_appearance(s,STYLE_KEY)=={}
 print('ACTIVATION_SETTINGS_OK')

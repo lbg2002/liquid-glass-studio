@@ -26,7 +26,7 @@
 | LB-04 | 身份、协议与定向通道 | partial (installed-chain CI pass; GNOME blocked) | A03、A10 | [证据](evidence/LB-04-2026-12-16.md) |
 | LB-05 | 供电调度、任务状态和视图 | partial (opt-in local card projection and installed-chain CI pass) / desktop blocked | A02、A05、A12 | [证据](evidence/LB-05-2026-12-16.md) |
 | LB-06 | 联动中心基础页面 | partial (component/pairing and visible-card opt-in CI pass) | A11 | [证据](evidence/LB-06-2026-12-16.md) |
-| LB-07 | 精确激活与动画保护 | planned | A04 | — |
+| LB-07 | 精确激活与动画保护 | partial (per-app style/duration and dispatch revalidation; CI pending) | A04 | [证据](evidence/LB-07-2026-12-16.md) |
 | LB-08 | 临时 Host 与组件配对 | partial (installed wrapper to monitored channel CI pass; real browser blocked) | A03、A06、A12 | [证据](evidence/LB-08-2026-12-16.md) |
 | LB-09 | Chrome 与 Chromium 只读下载 | partial (MV3 paired token flow CI pass); real browser blocked | A05、A06 | [证据](evidence/LB-09-2026-12-16.md) |
 | LB-10 | 下载来源仲裁与故障回退 | partial (match opt-in and installed-chain CI pass; GNOME blocked) | A05 | [证据](evidence/LB-10-2026-12-16.md) |
