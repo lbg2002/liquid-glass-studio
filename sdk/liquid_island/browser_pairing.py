@@ -164,3 +164,37 @@ class BrowserPairing:
             os.unlink(name, dir_fd=fd)
             os.fsync(fd)
         return True
+
+
+    def revoke_adapter_local(self, adapter, origin, *, confirmed=False):
+        """Remove pending codes and bindings for one verified component."""
+        if confirmed is not True:
+            raise PolicyError("Explicit local confirmation required")
+        _identity(adapter, origin)
+        try:
+            self.files.root.lstat()
+        except FileNotFoundError:
+            return 0
+        with self.files._lock() as fd:
+            targets = []
+            with os.scandir(fd) as entries:
+                for i, entry in enumerate(entries):
+                    if i >= MAX_SCAN:
+                        raise PolicyError("Too many pairing entries")
+                    name = entry.name
+                    if re.fullmatch(r"pending-[a-f0-9]{64}\.json", name):
+                        fields = {"v","adapterId","origin","expiresAt"}
+                    elif re.fullmatch(r"binding-[a-f0-9]{64}\.json", name):
+                        fields = {"v","adapterId","origin","profileRef","generation","expiresAt"}
+                    else:
+                        continue
+                    # Refuse malformed records rather than guessing ownership.
+                    doc = self._read(fd, name, fields)
+                    if doc["adapterId"] == adapter and doc["origin"] == origin:
+                        targets.append((name, doc.get("profileRef")))
+            for name, profile in targets:
+                if profile is not None:
+                    self.grants.revoke_local(profile)
+                os.unlink(name, dir_fd=fd)
+            os.fsync(fd)
+            return len(targets)
