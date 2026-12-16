@@ -42,7 +42,8 @@ export class BridgeSessions {
         for(const s of this.sessions.values()){
             if(s.until<=now||!this._current(s)){this._drop(s,'REVOKED',true);continue;}
             for(const [id,t] of s.tasks)if(t.until<=now){
-                s.tasks.delete(id);this._tomb(s,id,t);
+                s.tasks.delete(id);
+                if(!this._tomb(s,id,t))break;
                 try{this.invalidate(s.id,t.ref);}catch{}
             }
             for(const [id,t] of s.tombs)if(t.until<=now)s.tombs.delete(id);
@@ -73,7 +74,8 @@ export class BridgeSessions {
         }
     }
     request(sender,raw){
-        if(this.closed||!this.enabled())return error('DISABLED');
+        if(this.closed)return error('DISABLED');
+        if(!this.enabled()){this.revalidate();return error('DISABLED');}
         if(typeof sender!=='string'||!OWNER.test(sender)||!OWNER.test(this.owner()||''))return error('OWNER_GONE');
         const now=this.clock();
         // Rate-limit before parsing any untrusted frame; no unbounded sender map.
@@ -164,7 +166,16 @@ export class BridgeSessions {
         for(const s of this.sessions.values())if(s.sender===sender||s.serverOwner===sender)this._drop(s,'OWNER_GONE');
         this.hellos.delete(sender);this._arm();
     }
-    revalidate(){this._prune(this.clock());this._arm();}
+    revalidate(){
+        if(!this.enabled()){
+            for(const session of this.sessions.values())this._drop(session,'DISABLED',true);
+            this.challenges.clear();
+        } else {
+            for(const [id,c] of this.challenges){const g=this._grant(c.adapterId,c.profileRef);if(!g||g.generation!==c.grantGeneration)this.challenges.delete(id);}
+            this._prune(this.clock());
+        }
+        this._arm();
+    }
     status(){return {enabled:!this.closed&&this.enabled(),protocol:1,sessions:this.sessions.size,challenges:this.challenges.size,active:[...this.sessions.values()].reduce((n,s)=>n+s.tasks.size,0)};}
     destroy(){
         this.closed=true;

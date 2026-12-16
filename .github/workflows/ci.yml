@@ -45,6 +45,7 @@ jobs:
           gjs -m tests/test_lb_lifecycle.js
           gjs -m tests/test_lb_scheduler.js
           gjs -m tests/test_lb_protocol.js
+          gjs -m tests/test_lb_sessions.js
           /usr/bin/python3 tests/test_lb_proof.py
           dbus-run-session -- /usr/bin/python3 tests/test_lb_bus.py
           /usr/bin/python3 tests/test_lb_settings.py
