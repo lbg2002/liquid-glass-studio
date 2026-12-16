@@ -41,6 +41,14 @@ async def main():
                     await asyncio.sleep(.6)
                     b=data(await session.call_tool('ask',{'title':'Confirm?','ttl':1}))
                     assert 'handle' in b
+                    # A second independent stdio session on the same profile
+                    # must never read or clear another session's opaque handle.
+                    async with stdio_client(server) as (r2,w2):
+                        async with ClientSession(r2,w2) as second:
+                            await second.initialize()
+                            for tool in ('result','clear'):
+                                refused=await second.call_tool(tool,{'handle':b['handle']})
+                                assert refused.isError,refused
                     r=data(await session.call_tool('result',{'handle':b['handle'],'wait_seconds':3}))
                     assert r['status']=='timed_out',r
                     await asyncio.sleep(.6)

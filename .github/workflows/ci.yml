@@ -54,6 +54,7 @@ jobs:
           /usr/bin/python3 tests/test_lb_eds.py
           gjs -m tests/test_lb_mpris.js
           gjs -m tests/test_lb_system.js
+          node tests/test_lb_page.mjs
           /usr/bin/python3 tests/test_lb_match_path.py
           gjs -m tests/test_lb_presentation.js
           /usr/bin/python3 tests/test_lb_grants.py
