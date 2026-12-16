@@ -24,3 +24,15 @@ view.invalidate(k=>k==='s:1',true);
 ok(view.reconcile([file]).hidden.has(file.id),'terminal after graceful close');
 view.clearTerminal();ok(view.reconcile([file]).hidden.size===0,'revoke restores file');
 view.destroy();print('LB_LOCAL_ARBITRATION_OK');
+
+import {arbitrate} from '../extension/island/bridge/localArbitration.js';
+let hashes=0;
+const hash=(...args)=>{hashes++;return localMatchTag(...args);};
+const entry={key:'a',record:rec,at:1000};
+const first=new Map();arbitrate([entry],[file],new Map(),first,hash);
+const second=new Map();arbitrate([{...entry,record:{...rec,progress:{done:6,total:10}},at:1100}],[{...file}],first,second,hash);
+ok(hashes===1&&second.size===1,'progress changes reuse exact HMAC');
+const third=new Map();arbitrate([entry],[{...file,path:path+'.other'}],second,third,hash);
+ok(hashes===2,'path replacement recomputes tag');
+const fourth=new Map();arbitrate([entry],[],third,fourth,hash);
+ok(fourth.size===0,'no evidence no retained path tags');

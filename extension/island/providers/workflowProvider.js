@@ -72,12 +72,7 @@ export class WorkflowProvider {
         this._weatherIntervalMs = nextInterval;
         this._weatherAlerts = nextAlerts;
 
-        const existingDownloads=this._features.get('downloads');
-        this._downloadEvidenceEnabled=options.downloadEvidence===true;
-        if(existingDownloads){
-            if(this._downloadEvidenceEnabled)existingDownloads.evidence??=new Map();
-            else {existingDownloads.evidence?.clear();existingDownloads.evidence=null;}
-        }
+        this.setDownloadEvidence(options.downloadEvidence);
         const shared=options.calendarShared===true;
         const sources=normalizeSources(options.calendarSources);
         const sourceKey=JSON.stringify(sources);
@@ -130,6 +125,16 @@ export class WorkflowProvider {
 
     getActivities() {
         return [...this._features.values()].flatMap(scope => [...scope.cards.values()]);
+    }
+
+    setDownloadEvidence(sessionKey){
+        // A change of actual authenticated match sessions starts a new evidence
+        // generation; visibility by itself is not permission to retain paths.
+        const key=typeof sessionKey==='string'&&sessionKey?sessionKey:false;
+        if(this._downloadEvidenceKey===key)return;
+        this._downloadEvidenceKey=key;this._downloadEvidenceEnabled=Boolean(key);
+        const scope=this._features.get('downloads');
+        if(scope){scope.evidence?.clear();scope.evidence=key?new Map():null;}
     }
 
     // Private existing observer evidence, not included in public activity data.

@@ -111,6 +111,7 @@ export class IslandController {
             onPrivacyChanged: state => {
                 this._privacyState = state || {micActive: false, cameraActive: false, screenShareActive: false};
                 this._view?.setPrivacyState(this._privacyState);
+                this._syncDownloadEvidence();
                 if(this._bridgeRuntime)this._scheduleRender();
             },
         });
@@ -275,6 +276,7 @@ export class IslandController {
         this._dbus.setBridge(null);
         this._bridgeRuntime?.destroy();
         this._bridgeRuntime=null;
+        this._workflow?.setDownloadEvidence(false);
         this._bridgeImport=null;
         this._bridgeFailed=false;
     }
@@ -384,7 +386,7 @@ export class IslandController {
 
         this._workflow.configure({
             downloads: config.islandEnableDownloads !== false,
-            downloadEvidence: Boolean(config.islandEnableDbusApi&&config.bridge?.enabled&&config.bridge.adapters?.some(id=>id.startsWith('browser.')&&config.bridge.prefs?.apps?.[id]?.visible===true)),
+            downloadEvidence: this._matchingSessionKey(),
             screenshots: config.islandEnableScreenshotCard !== false,
             gsconnect: config.islandEnableGsconnect !== false,
             calendar: Boolean(config.islandEnableCalendar),
@@ -446,7 +448,16 @@ export class IslandController {
         this._renderQueue.cancel();
     }
 
+    _matchingSessionKey(){
+        if(Main.sessionMode?.isLocked||this._privacyState?.screenShareActive)return false;
+        const ids=this._bridgeRuntime?.matchingSessions()??[];
+        return ids.length?ids.sort().join(':'):false;
+    }
+
+    _syncDownloadEvidence(){this._workflow?.setDownloadEvidence(this._matchingSessionKey());}
+
     _scheduleRender(notifId = null) {
+        this._syncDownloadEvidence();
         if (this._destroyed || !this._config?.islandEnabled)
             return;
         this._renderQueue.request(notifId);
@@ -483,6 +494,7 @@ export class IslandController {
                 n.notifActions = [];
             }
         }
+        this._syncDownloadEvidence();
         const bridge=this._bridgeRuntime?.reconcile(this._workflow.downloadEvidence(),{locked:Main.sessionMode?.isLocked,sharing:Boolean(this._privacyState?.screenShareActive)})??{cards:[],hidden:new Set()};
         this._bridgeHidden=bridge.hidden;
         const extraList = [

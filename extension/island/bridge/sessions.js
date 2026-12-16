@@ -11,8 +11,8 @@ class WindowBudget {
     take(now){if(now-this.start>=this.window){this.start=now;this.count=0;}return this.count<this.limit&&(++this.count>0);}
 }
 export class BridgeSessions {
-    constructor({clock,wallClock,randomHex,proof,digest,grant,owner,schedule,cancel,emit=()=>{},accept=()=>true,invalidate=()=>{},enabled=()=>true,interval=()=>2000,allowMatch=()=>false,deriveMatch=()=>null,allowPage=()=>false,acceptPage=()=>false}) {
-        Object.assign(this,{clock,wallClock,randomHex,proof,digest,grant,owner,schedule,cancel,emit,accept,invalidate,enabled,interval,allowMatch,deriveMatch,allowPage,acceptPage});
+    constructor({clock,wallClock,randomHex,proof,digest,grant,owner,schedule,cancel,emit=()=>{},accept=()=>true,invalidate=()=>{},enabled=()=>true,interval=()=>2000,allowMatch=()=>false,deriveMatch=()=>null,allowPage=()=>false,acceptPage=()=>false,onSessionsChanged=()=>{}}) {
+        Object.assign(this,{clock,wallClock,randomHex,proof,digest,grant,owner,schedule,cancel,emit,accept,invalidate,enabled,interval,allowMatch,deriveMatch,allowPage,acceptPage,onSessionsChanged});
         this.challenges=new Map();this.sessions=new Map();this.hellos=new Map();
         this.globalHello=new WindowBudget(8,10000);
         this.globalRequests=new WindowBudget(128,1000);
@@ -35,6 +35,7 @@ export class BridgeSessions {
         if(notify){try{this.emit(s.sender,{v:1,type:'revoked',sessionId:s.id,epoch:s.epoch,reason});}catch{}}
         try{this.invalidate(s.id,undefined,reason);}catch{}
         s.tasks.clear();s.tombs.clear();s.replay.clear();
+        this.onSessionsChanged();
     }
     _prune(now){
         for(const [id,c] of this.challenges)if(c.until<=now||c.serverOwner!==this.owner())this.challenges.delete(id);
@@ -142,6 +143,7 @@ export class BridgeSessions {
             until:now+Math.max(0,(g.expiresAt-this.wallClock())*1000),idleUntil:now+10000,
             tasks:new Map(),tombs:new Map(),replay:new Map(),pageUsed:false,budget:new WindowBudget(64,1000)};
         this.sessions.set(id,s);
+        this.onSessionsChanged();
         return {ok:true,sessionId:id,epoch:s.epoch,scopes:[...scopes],minIntervalMs:this.interval(),maxActive:32,maxFrameBytes:16384,...(Object.hasOwn(q,'features')?{features:[...s.features]}:{})};
     }
     _page(s,q,now){
@@ -192,6 +194,13 @@ export class BridgeSessions {
             this._prune(this.clock());
         }
         this._arm();
+    }
+    matchingSessions(){
+        if(this.closed||!this.enabled())return [];
+        const now=this.clock();
+        return [...this.sessions.values()].filter(s=>s.until>now&&
+            (s.tasks.size||s.idleUntil>now)&&s.features.includes('match-v1')&&
+            s.scopes.includes('downloads.match')&&this._current(s)).map(s=>s.id);
     }
     status(){return {enabled:!this.closed&&this.enabled(),protocol:1,sessions:this.sessions.size,challenges:this.challenges.size,active:[...this.sessions.values()].reduce((n,s)=>n+s.tasks.size,0)};}
     destroy(){

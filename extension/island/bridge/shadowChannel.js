@@ -34,7 +34,7 @@ export class ShadowChannel {
             digest:s=>GLib.compute_checksum_for_data(GLib.ChecksumType.SHA256,new TextEncoder().encode(s)),
             grant:(a,p)=>this.grants.get(a,p),owner,schedule,cancel,emit,
             enabled:()=>!this.closed&&!!owner()&&this.interval!==null&&this.entropy.ready&&this.grants.status().state==='ready'&&this.grants.status().count>0,
-            interval:()=>this.interval??2000,
+            interval:()=>this.interval??2000,onSessionsChanged:()=>this.onChanged(),
             allowMatch:id=>this.presentation.visible.has(id),deriveMatch:deriveMatchKey,
             allowPage:id=>id==='page.chrome'&&this.pageVisible,
             acceptPage:(sid,ref,record)=>{if(!this.pageVisible||this.closed||this.pages.size>=8)return false;
@@ -83,6 +83,7 @@ export class ShadowChannel {
     reconcile(files,options){if(!this.owner())return {cards:[],hidden:new Set()};
         const result=this.presentation.reconcile(files,options);result.cards.push(...this._pageCards(options));return result;}
     request(sender,raw){return this.sessions.request(sender,raw);}
+    matchingSessions(){return this.closed?[]:this.sessions.matchingSessions();}
     status(){return this.sessions.status();}
     ownerGone(sender){this.sessions.ownerGone(sender);}
     revalidate(){if(!this.owner())this.presentation.clearTerminal();this.sessions.revalidate();}

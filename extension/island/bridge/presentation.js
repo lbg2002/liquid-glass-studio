@@ -6,13 +6,13 @@ export class DownloadPresentation {
     constructor({clock,schedule,cancel,changed=()=>{}}){
         Object.assign(this,{clock,schedule,cancel,changed});
         this.visible=new Set();this.active=new Map();this.terminal=new Map();
-        this.timer=null;this.deadline=null;this.closed=false;this.matchCache=null;
+        this.timer=null;this.deadline=null;this.closed=false;this.matchCache=null;this.tags=new Map();
     }
     _notify(){this.matchCache=null;if(!this.closed)this.changed();}
     configure(ids){
         const next=new Set(ids);
         if(next.size===this.visible.size&&[...next].every(id=>this.visible.has(id)))return;
-        this.visible=next;
+        this.visible=next;this.tags.clear();
         for(const [key,r] of this.terminal)if(!next.has(r.record.adapterId))this.terminal.delete(key);
         this._arm();this._notify();
     }
@@ -31,12 +31,13 @@ export class DownloadPresentation {
         this._arm();this._notify();
     }
     invalidate(match,keepTerminal=false){
+        this.tags.clear();
         let changed=false;
         for(const [key,r] of this.active)if(match(key)){this.active.delete(key);changed||=this.visible.has(r.adapterId);}
         if(!keepTerminal)for(const [key,r] of this.terminal)if(match(key)){this.terminal.delete(key);changed||=this.visible.has(r.record.adapterId);}
         this._arm();if(changed)this._notify();
     }
-    clearTerminal(){if(this.terminal.size){this.terminal.clear();this._arm();this._notify();}}
+    clearTerminal(){this.tags.clear();if(this.terminal.size){this.terminal.clear();this._arm();this._notify();}}
     _arm(){
         let next=Infinity;
         for(const t of this.terminal.values())next=Math.min(next,t.until);
@@ -52,7 +53,7 @@ export class DownloadPresentation {
     }
     reconcile(files=[],{locked=false,sharing=false}={}){
         const out=[],hidden=new Set();
-        if(this.closed||locked||sharing){this.matchCache=null;return {cards:out,hidden};}
+        if(this.closed||locked||sharing){this.matchCache=null;this.tags.clear();return {cards:out,hidden};}
         const now=this.clock(),entries=[];
         const add=(key,record)=>{
             if(this.visible.has(record.adapterId))entries.push({key,record,at:record.observedAt});
@@ -66,8 +67,8 @@ export class DownloadPresentation {
             const old=this.matchCache;
             if(old&&old.entries.length===tagged.length&&old.files.length===files.length&&
                 tagged.every((e,i)=>e.key===old.entries[i].key&&e.record===old.entries[i].record)&&files.every((e,i)=>e===old.files[i]))pairs=old.pairs;
-            else {pairs=arbitrate(tagged,files);this.matchCache={entries:tagged,files:[...files],pairs};}
-        }else this.matchCache=null;
+            else {const nextTags=new Map();pairs=arbitrate(tagged,files,this.tags,nextTags);this.tags=nextTags;this.matchCache={entries:tagged,files:[...files],pairs};}
+        }else {this.matchCache=null;this.tags.clear();}
         for(const e of entries){
             const card=projectBridgeDownload(e.record,{visible:true});
             if(!card)continue;
@@ -80,7 +81,7 @@ export class DownloadPresentation {
     cards(options){return this.reconcile([],options).cards;}
     destroy(){
         if(this.closed)return;
-        this.closed=true;this.matchCache=null;this.visible.clear();this.active.clear();this.terminal.clear();
+        this.closed=true;this.matchCache=null;this.tags.clear();this.visible.clear();this.active.clear();this.terminal.clear();
         if(this.timer!==null)this.cancel(this.timer);
         this.timer=null;this.deadline=null;
     }

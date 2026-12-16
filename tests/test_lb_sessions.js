@@ -21,7 +21,7 @@ function register(sender,h){return req(sender,'register',{challengeId:h.challeng
 ok(timers.size===0,'initial idle');
 let h=hello(':1.1');ok(h.ok&&timers.size===1,'one challenge deadline');
 advance(5001);ok(!register(':1.1',h).ok&&timers.size===0,'expired challenge no residual source');
-h=hello(':1.1');let a=register(':1.1',h);ok(a.ok,'register');
+h=hello(':1.1');let a=register(':1.1',h);ok(a.ok,'register');ok(session.matchingSessions().length===0,'read-only session cannot retain match evidence');
 const fields={sessionId:a.sessionId,epoch:a.epoch,adapterId:'browser.chrome',appId:'google-chrome.desktop',
     activityId:'d.1',generation:1,seq:1,occurredAtMs:0,type:'download',state:'running',title:'PRIVATE',
     progress:null,actions:[],window:null,resourceRef:null,error:null,ttlMs:1000};
