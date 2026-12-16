@@ -11,7 +11,7 @@ export class GrantSource {
         if(typeof helper!=='string'||!GLib.path_is_absolute(helper))throw Error('INVALID_HELPER');
         this.helper=helper;this.root=Gio.File.new_for_path(root);
         this.parent=this.root.get_parent();this.adapters=[];
-        this.parentMonitor=null;this.dirMonitor=null;this.child=null;this.closed=false;
+        this.parentMonitor=null;this.dirMonitor=null;this.child=null;this.reloadSource=0;this.closed=false;
         this.cache=new GrantCache({read:ids=>this._read(ids),wallClock:()=>Math.floor(Date.now()/1000),onChanged});
     }
     _cancelMonitor(key){
@@ -25,11 +25,23 @@ export class GrantSource {
             this[key]={monitor,signal};return true;
         }catch{return false;}
     }
+    _clearReload(){if(this.reloadSource){GLib.Source.remove(this.reloadSource);this.reloadSource=0;}}
+    _invalidateOnEvent(){
+        // Revoke synchronously, then coalesce bursts of atomic-write events.
+        // The deadline is not reset by another event; no idle poll.
+        this.cache.invalidate(false);
+        if(this.reloadSource||!this.adapters.length||this.closed)return;
+        this.reloadSource=GLib.timeout_add(GLib.PRIORITY_DEFAULT,100,()=>{
+            this.reloadSource=0;
+            if(!this.closed&&this.adapters.length)this.cache.invalidate();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
     _watchRoot(){
         this._cancelMonitor('dirMonitor');
         return this._watch(this.root,'dirMonitor',(a,b)=>{
             if(grantName.test(a?.get_basename()??'')||grantName.test(b?.get_basename()??'')||a?.equal(this.root)){
-                this.cache.invalidate();
+                this._invalidateOnEvent();
             }
         });
     }
@@ -37,9 +49,8 @@ export class GrantSource {
         if(!this.parentMonitor&&!this._watch(this.parent,'parentMonitor',(a,b)=>{
             if(a?.equal(this.root)||b?.equal(this.root)||a?.equal(this.parent)){
                 // Lose authority before opening the replacement directory.
-                this.cache.invalidate();
+                this._invalidateOnEvent();
                 this._watchRoot();
-                this.cache.invalidate();
             }
         }))return false;
         if(!this.dirMonitor)return this._watchRoot();
@@ -51,7 +62,7 @@ export class GrantSource {
         const changed=JSON.stringify(next)!==JSON.stringify(this.adapters);
         this.adapters=next;
         if(!next.length){
-            this.cache.configure([]);this._cancelChild();
+            this.cache.configure([]);this._clearReload();this._cancelChild();
             this._cancelMonitor('dirMonitor');this._cancelMonitor('parentMonitor');
             return;
         }
@@ -60,7 +71,7 @@ export class GrantSource {
     }
     refresh(){
         // Manual retry or a trusted pairing change, never periodic.
-        if(!this.closed&&this.adapters.length){this._ensureWatch();this.cache.invalidate();}
+        if(!this.closed&&this.adapters.length){this._clearReload();this._ensureWatch();this.cache.invalidate();}
     }
     _read(ids){
         if(this.closed||!this.adapters.length||!this.parentMonitor||!this.dirMonitor)
@@ -102,12 +113,15 @@ export class GrantSource {
         });
     }
     _cancelChild(){this.child?.abort();}
-    get(adapter,profile){return this.cache.get(adapter,profile);}
-    status(){return {...this.cache.status(),monitors:Number(Boolean(this.parentMonitor))+Number(Boolean(this.dirMonitor)),child:Number(Boolean(this.child))};}
+    get(adapter,profile){
+        if(!this.parentMonitor||!this.dirMonitor||this.parentMonitor.monitor.is_cancelled()||this.dirMonitor.monitor.is_cancelled())return null;
+        return this.cache.get(adapter,profile);
+    }
+    status(){return {...this.cache.status(),monitors:Number(Boolean(this.parentMonitor))+Number(Boolean(this.dirMonitor)),child:Number(Boolean(this.child)),pending:Number(Boolean(this.reloadSource))};}
     destroy(){
         if(this.closed)return;
         this.closed=true;this.adapters=[];
-        this.cache.destroy();this._cancelChild();
+        this.cache.destroy();this._clearReload();this._cancelChild();
         this._cancelMonitor('dirMonitor');this._cancelMonitor('parentMonitor');
     }
 }

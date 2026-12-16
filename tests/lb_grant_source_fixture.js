@@ -23,7 +23,7 @@ function changed(){
                 stage=3;
                 source.configure([]);
                 const off=source.status();
-                check(off.monitors===0&&off.child===0&&off.count===0,'disable releases all sources');
+                check(off.monitors===0&&off.child===0&&off.count===0&&off.pending===0,'disable releases all sources');
                 loop.quit();
             }
         }catch(e){fail(e.message);}

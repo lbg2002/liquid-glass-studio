@@ -39,12 +39,12 @@ export class GrantCache {
         if(next.size===this.selected.size&&[...next].every(x=>this.selected.has(x)))return;
         this.selected=next;this.invalidate();
     }
-    invalidate(){
+    invalidate(reload=true){
         if(this.closed)return;
         this.revision++;
         this.entries.clear();
         this.state=this.selected.size?'loading':'disabled';
-        this.dirty=Boolean(this.selected.size);
+        this.dirty=reload&&Boolean(this.selected.size);
         this.onChanged();
         this._drain();
     }

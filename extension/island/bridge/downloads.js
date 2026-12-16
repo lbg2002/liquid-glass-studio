@@ -10,6 +10,7 @@ const safeInt=v=>Number.isSafeInteger(v)&&v>=0;
 const id=v=>typeof v==='string'&&HEX32.test(v);
 const tag=v=>typeof v==='string'&&HEX64.test(v);
 const keyOf=(session,task)=>session+':'+task;
+const browserView=(b)=>'browser:'+keyOf(b.session,b.task);
 function progress(p){
     const done=safeInt(p?.done)?p.done:null;
     const total=safeInt(p?.total)&&p.total>0&&done!==null&&done<=p.total?p.total:null;
@@ -58,7 +59,7 @@ export class DownloadFusion {
         if(terminal&&this.ended.size>=MAX_END)return false;
         const now=this.clock(),p=progress(v.progress);
         if(v.state!=='running'){p.ratePerSec=null;p.etaMs=null;}
-        const entry={key,session:v.sessionId,task:v.taskRef,viewId:old?.viewId??'browser:'+v.taskRef,
+        const entry={key,session:v.sessionId,task:v.taskRef,viewId:old?.viewId??'browser:'+key,
             seq:v.seq,state:v.state,tag:v.matchTag,progress:p,first:old?.first??now,last:now,until:now+v.ttlMs};
         this.browsers.set(key,entry);
         this._reconcile();
@@ -98,10 +99,12 @@ export class DownloadFusion {
         }
         // If a formerly unique link becomes ambiguous, restore distinct IDs.
         // Never hide either task based on a filename/time heuristic.
+        const linkedFiles=new Set(this.links.values());
         for(const [key,fileRef] of previous){
             if(this.links.get(key)===fileRef)continue;
             const b=this.browsers.get(key),f=this.files.get(fileRef);
-            if(b&&f&&b.viewId===f.viewId)b.viewId='browser:'+b.task;
+            if(b&&!this.links.has(key))b.viewId=browserView(b);
+            if(f&&!linkedFiles.has(fileRef))f.viewId='file:'+fileRef;
         }
     }
     disconnect(session,onlyKey=null){
@@ -113,6 +116,11 @@ export class DownloadFusion {
         // Retain only terminal display suppression until its original expiry.
         // Tags for a revoked session no longer qualify for a new association.
         if(!onlyKey)for(const f of this.files.values())f.tags=f.tags.filter(t=>t.sessionId!==session);
+        this._reconcile();
+    }
+    revoke(session){
+        this.disconnect(session);
+        for(const [key,e] of this.ended)if(e.session===session)this.ended.delete(key);
         this._reconcile();
     }
     snapshot(){
