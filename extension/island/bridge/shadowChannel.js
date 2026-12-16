@@ -11,11 +11,11 @@ const clock=()=>GLib.get_monotonic_time()/1000;
 const schedule=(ms,cb)=>GLib.timeout_add(GLib.PRIORITY_DEFAULT,ms,()=>{cb();return GLib.SOURCE_REMOVE;});
 const cancel=id=>GLib.Source.remove(id);
 
-// Authenticated shadow channel only. No legacy activity, toast, actions,
-// filename/path or production UI. Existing downloads provider is untouched.
+// Authenticated channel with optional local-only projection. No legacy
+// D-Bus activity, toast, actions or filename/path. Existing provider is untouched.
 export class ShadowChannel {
     constructor({helper,root,owner,emit,onChanged=()=>{}}){
-        this.closed=false;this.selected=[];this.interval=null;this.keys=new Set();
+        this.closed=false;this.selected=[];this.interval=null;this.keys=new Set();this.owner=owner;
         this.store=new BridgeStore(clock);
         this.presentation=new DownloadPresentation({clock,schedule,cancel,changed:onChanged});
         this.scheduler=new BridgeScheduler({clock,schedule,cancel,interval:null,
@@ -63,11 +63,11 @@ export class ShadowChannel {
         this.sessions.revalidate();
         if(!this.selected.length){this.keys.clear();this.store.clear();}
     }
-    cards(options){return this.presentation.cards(options);}
+    cards(options){return this.owner()?this.presentation.cards(options):[];}
     request(sender,raw){return this.sessions.request(sender,raw);}
     status(){return this.sessions.status();}
     ownerGone(sender){this.sessions.ownerGone(sender);}
-    revalidate(){this.sessions.revalidate();}
+    revalidate(){if(!this.owner())this.presentation.clearTerminal();this.sessions.revalidate();}
     destroy(){
         if(this.closed)return;this.closed=true;
         this.sessions.destroy();this.grants.destroy();this.entropy.destroy();this.scheduler.destroy();this.presentation.destroy();this.keys.clear();this.store.clear();

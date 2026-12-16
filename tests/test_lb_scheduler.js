@@ -35,7 +35,7 @@ ok(store.put('t',{seq:2,state:'completed'}),'terminal');
 ok(!store.put('t',{seq:3,state:'running'}),'no resurrection');
 const r={viewId:'bridge:1',type:'download',title:'secret',state:'running',progress:{done:2,total:4}};
 ok(projectBridgeDownload(r,{visible:true}).title==='浏览器下载','default redact');
-ok(projectBridgeDownload(r,{visible:true,sensitive:true,sharing:true}).title==='浏览器下载','sharing');
+ok(projectBridgeDownload(r,{visible:true,sensitive:true,sharing:true})===null,'sharing');
 ok(projectBridgeDownload(r,{visible:true,locked:true})===null,'lock');
 ok(projectBridgeDownload({...r,progress:{done:4,total:null}},{visible:true}).progress===undefined,'unknown total');
 print('LB_SCHEDULER_OK');
