@@ -73,7 +73,7 @@ export class SharedCalendar {
             iconName:'x-office-calendar-symbolic',priority:35,canDismiss:false,canControl:false,actions:[]};
         // Card selection and reminder delivery are independent. A running event
         // must not suppress an upcoming event; coalesce simultaneous reminders.
-        const reminderCard=reminderCount?{...common,title:reminderCount===1?'会议即将开始':'多项日程即将开始',
+        const reminderCard=reminderCount?{...common,id:'calendar:shared:reminder',title:reminderCount===1?'会议即将开始':'多项日程即将开始',
             subtitle:reminderCount===1?'五分钟内开始':`五分钟内开始 · ${reminderCount} 项`}:null;
         return {state:'observed',remind:reminderCount>0,reminderCard,next,card:{...common,
             title:upcoming?'会议即将开始':'日程进行中',

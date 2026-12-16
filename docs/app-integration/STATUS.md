@@ -75,4 +75,4 @@
 | F2b | R12/R13 | 候选实现；授权父目录替换和独立包 helper 检测待 CI | [F2b](evidence/F2b-2026-12-16.md) |
 | F2c | R15/R16 证据校验 | partial：R16 证据/默认值检查、R15 锁内两次已知组件检查待 CI；启动排他与真机仍 blocked | [F2c](evidence/F2c-2026-12-16.md) |
 | F3 | R05/R06/R07/R10/R11/R14 | partial：R05 重叠提醒及 R06 主动续期/短任务清理候选待 CI；系列替换/全天与其余项待修复 | [F3](evidence/F3-2026-12-16.md) |
-| F4 | R09/R17 | planned | — |
+| F4 | R09/R17 | partial：R09 普通 provider 刷新统一与急迫横幅 flush 候选待 CI；匹配缓存、实际耗时及 R17 待修复 | [F4](evidence/F4-2026-12-16.md) |

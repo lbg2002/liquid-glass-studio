@@ -403,3 +403,27 @@ assert(isPinPlanDirectExpand(directNote), 'registered PinPlan expand uses exact 
 assert(!isPinPlanDirectExpand(directNote,'complete_next'), 'other actions unaffected');
 assert(!isPinPlanDirectExpand({...directNote,directActivation:false}), 'old client uses legacy action');
 assert(!isPinPlanDirectExpand({...directNote,desktopEntry:'other.app'}), 'other apps cannot request PinPlan activation');
+
+import {RenderQueue} from '../extension/island/renderQueue.js';
+{
+    const sources=new Map(),delivered=[];
+    let seq=0;
+    const q=new RenderQueue({
+        schedule:cb=>{const id=++seq;sources.set(id,cb);return id;},
+        cancel:id=>sources.delete(id),
+        render:pending=>delivered.push(pending),
+    });
+    for(let i=0;i<100;i++)q.request();
+    q.request('first');q.request('second');q.request('first');
+    assert(sources.size===1,'provider burst uses one idle');
+    const old=[...sources.values()][0];
+    assert(q.flush()&&sources.size===0,'urgent flush removes queued source');
+    assert(delivered.length===1&&delivered[0].join(',')==='second,first','urgent flush preserves unique banners');
+    old();assert(delivered.length===1,'stale idle ignored');
+    q.request('cancelled');const late=[...sources.values()][0];q.cancel();late();
+    assert(sources.size===0&&delivered.length===1,'disable cancels banners and stale idle');
+    q.request();const [id,callback]=[...sources.entries()][0];sources.delete(id);callback();
+    assert(delivered.length===2&&delivered[1].length===0,'next ordinary event renders once');
+    assert(!q.flush(),'no idle source while quiet');
+    print('RENDER_QUEUE_OK');
+}

@@ -4,6 +4,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {AppCatalog} from './appCatalog.js';
+import {RenderQueue} from './renderQueue.js';
 import {ClockRelocator} from './clockRelocator.js';
 import {
     evaluateQuickCalc,
@@ -83,11 +84,17 @@ export class IslandController {
         this._clock = new ClockRelocator();
         this._catalog = new AppCatalog();
         this._appActivation = new AppActivation();
-        this._pendingBanners = new Set();
-        this._frameId = 0;
+        this._renderQueue = new RenderQueue({
+            schedule: callback => GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+                callback();
+                return GLib.SOURCE_REMOVE;
+            }),
+            cancel: id => GLib.source_remove(id),
+            render: pending => this._renderPending(pending),
+        });
         this._mpris = new MprisProvider(() => this._scheduleRender());
         this._dbus = new DbusActivityProvider({
-            onChanged: () => this._recompute(true),
+            onChanged: () => this._scheduleRender(),
             onToastActivity: act => this._onProviderToast(act),
         });
         this._notifications = new NotificationProvider({
@@ -99,7 +106,7 @@ export class IslandController {
             onOsdEvent: ev => this._view?.showOsd(ev),
         });
         this._hardware = new HardwareProvider({
-            onChanged: () => this._recompute(true),
+            onChanged: () => this._scheduleRender(),
             onToastActivity: act => this._onProviderToast(act),
             onPrivacyChanged: state => {
                 this._privacyState = state || {micActive: false, cameraActive: false, screenShareActive: false};
@@ -108,7 +115,7 @@ export class IslandController {
             },
         });
         this._workflow = new WorkflowProvider({
-            onChanged: () => this._recompute(true),
+            onChanged: () => this._scheduleRender(),
             onToastActivity: act => this._onProviderToast(act),
             onScreenshotCaptured: () => {},
         });
@@ -436,32 +443,26 @@ export class IslandController {
     }
 
     _cancelRender() {
-        if (this._frameId)
-            GLib.source_remove(this._frameId);
-        this._frameId = 0;
-        this._pendingBanners?.clear();
+        this._renderQueue.cancel();
     }
 
     _scheduleRender(notifId = null) {
         if (this._destroyed || !this._config?.islandEnabled)
             return;
-        if (notifId) {
-            this._pendingBanners.delete(notifId);
-            this._pendingBanners.add(notifId);
-        }
-        if (this._frameId) return;
-        this._frameId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
-            this._frameId = 0;
-            const pending = [...this._pendingBanners];
-            this._pendingBanners.clear();
-            this._recompute(true);
-            const ids = new Set(pending);
-            const cards = this._activities.filter(a => ids.has(a.id) ||
-                a.groupedIds?.some(id => ids.has(id)));
-            for (const card of cards.slice(0, 3).reverse())
-                this._onIncomingNotification(card.id);
-            return GLib.SOURCE_REMOVE;
-        });
+        this._renderQueue.request(notifId);
+    }
+
+    _renderPending(pending) {
+        if (this._destroyed || !this._config?.islandEnabled)
+            return;
+        this._recompute(true);
+        if (!pending.length)
+            return;
+        const ids = new Set(pending);
+        const cards = this._activities.filter(a => ids.has(a.id) ||
+            a.groupedIds?.some(id => ids.has(id)));
+        for (const card of cards.slice(0, 3).reverse())
+            this._onIncomingNotification(card.id);
     }
 
     _recompute(notifyStats) {
@@ -548,9 +549,12 @@ export class IslandController {
     }
 
     _onProviderToast(act) {
-        if(this._bridgeRuntime&&this._bridgeHidden?.has(act?.id))return;
-        if (!this._config?.islandEnabled || !act)
+        if (this._destroyed || !this._config?.islandEnabled || !act)
             return;
+        // Urgent banners need the current merged catalog and arbitration.
+        // Drain the existing idle request instead of rendering twice.
+        this._renderQueue.flush();
+        if(this._bridgeRuntime&&this._bridgeHidden?.has(act.id))return;
         if (this._suppressNonCriticalToast && !act.isPinned)
             return;
         const match = this._activities.find(a => a.id === act.id) || act;
