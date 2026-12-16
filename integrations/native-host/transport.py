@@ -182,7 +182,9 @@ class ReadOnlyClient:
     def connect(self):
         if self.session or self.closed:raise TransportError("INVALID")
         g=self.grant
-        if g.get("adapterId") not in APPS or "downloads.read" not in g.get("scopes",[]) or g.get("expiresAt",0)<=time.time():
+        page=g.get("adapterId")=="page.chrome"
+        scope="pages.preview" if page else "downloads.read"
+        if (not page and g.get("adapterId") not in APPS) or scope not in g.get("scopes",[]) or g.get("expiresAt",0)<=time.time():
             raise TransportError("FORBIDDEN")
         self.owner=self._resolve()
         nonce=secrets.token_hex(32)
@@ -196,8 +198,8 @@ class ReadOnlyClient:
             client=proof(g["key"],"client",h)
         except (KeyError,ValueError,TypeError) as exc:raise TransportError("FORBIDDEN") from exc
         if not valid:raise TransportError("FORBIDDEN")
-        wants_match="downloads.match" in g.get("scopes",[])
-        fields=dict(challengeId=h["challengeId"],clientProof=client,requestedScopes=["downloads.read"])
+        wants_match=not page and "downloads.match" in g.get("scopes",[])
+        fields=dict(challengeId=h["challengeId"],clientProof=client,requestedScopes=[scope])
         if wants_match:
             fields["requestedScopes"].append("downloads.match")
             fields["features"]=["match-v1"]
@@ -205,7 +207,7 @@ class ReadOnlyClient:
         features=s.get("features",[])
         if features not in ([],["match-v1"]) or (features and not wants_match):
             raise TransportError("INVALID")
-        expected_scopes=["downloads.read","downloads.match"] if features else ["downloads.read"]
+        expected_scopes=["downloads.read","downloads.match"] if features else [scope]
         if (not isinstance(s.get("sessionId"),str) or not HEX32.fullmatch(s["sessionId"]) or not integer(s.get("epoch"),1)
             or s.get("scopes")!=expected_scopes or not integer(s.get("minIntervalMs"),500,5000)
             or not integer(s.get("maxActive"),1,32) or s.get("maxFrameBytes")!=MAX_FRAME):
@@ -217,8 +219,15 @@ class ReadOnlyClient:
             self._match_root=GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)
         return {"minIntervalMs":s["minIntervalMs"],"maxActive":s["maxActive"],**({"features":features} if features else {})}
 
+    def preview_page(self,value):
+        if not self.session or self.grant.get("adapterId")!="page.chrome":raise TransportError("FORBIDDEN")
+        if not isinstance(value,dict) or set(value)!={"title","origin","ttlMs"} or not isinstance(value["title"],str) or not isinstance(value["origin"],str) or not integer(value["ttlMs"],1,15000):raise TransportError("INVALID")
+        reply=self._rpc("page-preview",{**self.session,**value})
+        if reply.get("accepted") is not True or not integer(reply.get("expiresInMs"),1,value["ttlMs"]):raise TransportError("INVALID")
+        return {"expiresInMs":reply["expiresInMs"]}
+
     def submit(self,value,match_path=None):
-        if not self.session:raise TransportError("FORBIDDEN")
+        if not self.session or self.grant.get("adapterId") not in APPS:raise TransportError("FORBIDDEN")
         if self.grant["expiresAt"]<=time.time():raise TransportError("REVOKED")
         v=snapshot_fields(value)
         a=self.grant["adapterId"]

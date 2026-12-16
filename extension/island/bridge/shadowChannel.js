@@ -17,7 +17,7 @@ const cancel=id=>GLib.Source.remove(id);
 export class ShadowChannel {
     constructor({helper,root,owner,emit,onChanged=()=>{}}){
         this.closed=false;this.selected=[];this.interval=null;this.keys=new Set();this.owner=owner;
-        this.store=new BridgeStore(clock);
+        this.store=new BridgeStore(clock);this.pages=new Map();this.pageVisible=false;this.onChanged=onChanged;
         this.presentation=new DownloadPresentation({clock,schedule,cancel,changed:onChanged});
         this.scheduler=new BridgeScheduler({clock,schedule,cancel,interval:null,
             flush:batch=>{for(const [key,record] of batch)if(this.keys.has(key)&&this.store.put(key,record))this.presentation.update(key,record);}});
@@ -36,6 +36,9 @@ export class ShadowChannel {
             enabled:()=>!this.closed&&!!owner()&&this.interval!==null&&this.entropy.ready&&this.grants.status().state==='ready'&&this.grants.status().count>0,
             interval:()=>this.interval??2000,
             allowMatch:id=>this.presentation.visible.has(id),deriveMatch:deriveMatchKey,
+            allowPage:id=>id==='page.chrome'&&this.pageVisible,
+            acceptPage:(sid,ref,record)=>{if(!this.pageVisible||this.closed||this.pages.size>=8)return false;
+                this.pages.set(sid+':'+ref,{...record,until:clock()+record.ttlMs});this.onChanged();return true;},
             accept:(sid,ref,record,terminal)=>this._accept(sid,ref,record,terminal),
             invalidate:(sid,ref,reason)=>this._invalidate(sid,ref,reason)});
     }
@@ -54,25 +57,37 @@ export class ShadowChannel {
         const match=k=>ref?k===sid+':'+ref:k.startsWith(sid+':');
         for(const k of this.keys)if(match(k)){this.scheduler.drop(k);this.keys.delete(k);}
         this.store.invalidate(match);
+        let pageChanged=false;for(const k of this.pages.keys())if(match(k)){this.pages.delete(k);pageChanged=true;}
+        if(pageChanged)this.onChanged();
         this.presentation.invalidate(match,reason==='CLOSED'||reason==='IDLE');
     }
     configure(ids,interval,visible=[]){
         if(this.closed)return;
         this.interval=interval;this.selected=interval===null?[]:[...ids];
+        this.pageVisible=this.selected.includes('page.chrome')&&visible.includes('page.chrome');
+        if(!this.pageVisible&&this.pages.size){this.pages.clear();this.onChanged();}
         this.scheduler.setInterval(interval);
         this.presentation.configure(interval===null?[]:visible.filter(id=>this.selected.includes(id)));
         this.grants.configure(this.selected);
         this.sessions.revalidate();
         if(!this.selected.length){this.keys.clear();this.store.clear();}
     }
-    cards(options){return this.owner()?this.presentation.cards(options):[];}
-    reconcile(files,options){return this.owner()?this.presentation.reconcile(files,options):{cards:[],hidden:new Set()};}
+    _pageCards({locked=false,sharing=false}={}){
+        if(!this.pageVisible||locked||sharing||!this.owner())return [];
+        return [...this.pages.values()].filter(r=>r.until>clock()).map(r=>({
+            id:r.viewId,kind:'alert',sourceLabel:'Chrome · 网页分享',title:r.title,subtitle:r.origin,
+            iconName:'web-browser-symbolic',priority:35,actions:[],canControl:false,canDismiss:false,
+        }));
+    }
+    cards(options){return this.reconcile([],options).cards;}
+    reconcile(files,options){if(!this.owner())return {cards:[],hidden:new Set()};
+        const result=this.presentation.reconcile(files,options);result.cards.push(...this._pageCards(options));return result;}
     request(sender,raw){return this.sessions.request(sender,raw);}
     status(){return this.sessions.status();}
     ownerGone(sender){this.sessions.ownerGone(sender);}
     revalidate(){if(!this.owner())this.presentation.clearTerminal();this.sessions.revalidate();}
     destroy(){
         if(this.closed)return;this.closed=true;
-        this.sessions.destroy();this.grants.destroy();this.entropy.destroy();this.scheduler.destroy();this.presentation.destroy();this.keys.clear();this.store.clear();
+        this.sessions.destroy();this.grants.destroy();this.entropy.destroy();this.scheduler.destroy();this.presentation.destroy();this.pages.clear();this.keys.clear();this.store.clear();
     }
 }

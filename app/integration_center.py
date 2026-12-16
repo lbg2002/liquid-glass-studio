@@ -8,6 +8,7 @@ IFACE=BUS+".Island"
 KEYS=("island-bridge-enabled","island-bridge-adapters","island-bridge-power","island-bridge-prefs")
 APPS=(
     ("browser.chrome","Google Chrome",("google-chrome.desktop",)),
+    ("page.chrome","Chrome 网页分享",("google-chrome.desktop",)),
     ("browser.chromium","Chromium",("chromium.desktop","chromium-browser.desktop","chromium_chromium.desktop","org.chromium.Chromium.desktop")),
     ("browser.edge","Microsoft Edge",("microsoft-edge.desktop","microsoft-edge-stable.desktop","com.microsoft.Edge.desktop")),
     ("browser.firefox","Firefox",("firefox.desktop","firefox_firefox.desktop","org.mozilla.firefox.desktop")),
@@ -100,7 +101,7 @@ class IntegrationCenter(Gtk.Box):
             toggle=Gtk.Switch(valign=Gtk.Align.CENTER)
             toggle.connect("notify::active",lambda w,_p,k=key:self._select(k,w.get_active()))
             row.add_suffix(toggle)
-            detail=Adw.SwitchRow(title="显示真实下载进度（实验）",subtitle="独立卡片；未授权关联时可能与目录提示同时出现")
+            detail=Adw.SwitchRow(title="显示主动网页预览（实验）" if key=="page.chrome" else "显示真实下载进度（实验）",subtitle="独立授权 · 最长15秒 · 不读取网页正文" if key=="page.chrome" else "独立卡片；未授权关联时可能与目录提示同时出现")
             detail.connect("notify::active",lambda w,_p,k=key:self._visible(k,w.get_active()))
             self._visibility[key]=detail
             row.add_row(detail)

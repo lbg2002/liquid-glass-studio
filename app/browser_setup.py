@@ -137,7 +137,7 @@ class BrowserSetup:
             if self.center._packaging.get(self.adapter) in ("snap","flatpak-candidate"):
                 self.row.set_subtitle("当前沙箱包型未验证 · 不安装代理");return
             d=self._new_dialog("安装 "+self.name+" 本地组件",
-                "先用 integrations/browser/build_browser.py 构建对应渠道的未打包扩展，再在浏览器加载并核对 ID 和原生安装渠道。不会安装浏览器、自动授权或覆盖已有文件。")
+                "在 Chrome 中单独加载 integrations/browser/share，再核对扩展 ID。不会安装浏览器、自动授权或覆盖已有文件。" if self.adapter=="page.chrome" else "先用 integrations/browser/build_browser.py 构建对应渠道的未打包扩展，再在浏览器加载并核对 ID 和原生安装渠道。不会安装浏览器、自动授权或覆盖已有文件。")
             if d is None:return
             content=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=8)
             firefox=self.adapter=="browser.firefox"
@@ -164,10 +164,11 @@ class BrowserSetup:
             "remove":("移除 "+self.name+" 本地组件？","撤销授权并移除本项目拥有的清单和 Host。保留其他应用文件；被修改的组件不会强制删除。"),
         }
         title,body=text[action]
+        if self.adapter=="page.chrome" and action=="pair":body="独立授权网页主动预览。两分钟内在网页分享扩展输入配对码；授权八小时，单次分享最长15秒。不读取历史或授予下载权限。"
         d=self._new_dialog(title,body)
         if d is None:return
         consent=None
-        if action=="pair":
+        if action=="pair" and self.adapter!="page.chrome":
             consent=Gtk.CheckButton(label="允许在本机按完整路径去重（可选）")
             d.set_extra_child(consent)
         d.add_response("confirm","确认")

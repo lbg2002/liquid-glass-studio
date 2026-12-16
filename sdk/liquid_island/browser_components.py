@@ -19,9 +19,10 @@ from .bridge_policy import unique
 
 ROOT = Path(__file__).resolve().parents[2]
 NAME = "io.github.lbg2002.liquid_bridge"
-CHANNELS = {"browser.chrome":"google-chrome","browser.chromium":"chromium","browser.edge":"microsoft-edge","browser.firefox":"firefox"}
+PAGE_NAME = "io.github.lbg2002.liquid_page"
+CHANNELS = {"browser.chrome":"google-chrome","browser.chromium":"chromium","browser.edge":"microsoft-edge","browser.firefox":"firefox","page.chrome":"google-chrome-page"}
 SOURCES = (
-    "sdk/liquid_island/__init__.py", "sdk/liquid_island/client.py",
+    "sdk/liquid_island/__init__.py", "sdk/liquid_island/client.py", "sdk/liquid_island/bridge.py",
     "sdk/liquid_island/policy.py", "sdk/liquid_island/bridge_policy.py",
     "sdk/liquid_island/bridge_protocol.py", "sdk/liquid_island/browser_pairing.py",
     "sdk/liquid_island/browser_components.py", "integrations/native-host/runtime.py",
@@ -132,11 +133,11 @@ class BrowserComponents:
         if adapter not in CHANNELS:
             raise PolicyError("Unsupported native browser")
         # Alternative channel/config roots need explicit packaging support.
-        custom = os.environ.get("CHROME_CONFIG_HOME") if adapter=="browser.chrome" else None
+        custom = os.environ.get("CHROME_CONFIG_HOME") if adapter in ("browser.chrome","page.chrome") else None
         if custom and Path(custom) != self.config:
             raise PolicyError("Custom browser configuration is not supported")
         managed = self.config/"liquid-shell/browser-components/v1"/CHANNELS[adapter]
-        manifest = (self.home/".mozilla/native-messaging-hosts" if adapter=="browser.firefox" else self.config/CHANNELS[adapter]/"NativeMessagingHosts")/(NAME+".json")
+        manifest = (self.home/".mozilla/native-messaging-hosts" if adapter=="browser.firefox" else self.config/("google-chrome" if adapter=="page.chrome" else CHANNELS[adapter])/"NativeMessagingHosts")/((PAGE_NAME if adapter=="page.chrome" else NAME)+".json")
         return managed, manifest
 
     def _project_digest(self):
@@ -162,7 +163,7 @@ class BrowserComponents:
                    +f"sys.path.insert(0, {str(self.root/'sdk')!r})\n"
                    +"from liquid_island.browser_components import launch\n"
                    +f"sys.exit(launch({adapter!r}, {str(self.root)!r}, sys.argv[1:]))\n").encode()
-        manifest_raw = _json({"name":NAME,"description":"Liquid Bridge local downloads",
+        manifest_raw = _json({"name":PAGE_NAME if adapter=="page.chrome" else NAME,"description":"Liquid Bridge local page preview" if adapter=="page.chrome" else "Liquid Bridge local downloads",
             "path":str(managed/"host"),"type":"stdio",("allowed_extensions" if adapter=="browser.firefox" else "allowed_origins"):[origin]})
         ledger = _json({"v":1,"adapterId":adapter,"origin":origin,
             "manifestHash":_hash(manifest_raw),"wrapperHash":_hash(wrapper),
@@ -173,7 +174,7 @@ class BrowserComponents:
         managed,manifest,wrapper,raw,ledger = self._payloads(adapter,origin)
         return {"adapterId":adapter,"origin":origin,"manifest":str(manifest),
                 "host":str(managed/"host"),"manifestData":json.loads(raw),
-                "scope":["downloads.read"],"requiresNativeVerification":True,
+                "scope":["pages.preview"] if adapter=="page.chrome" else ["downloads.read"],"requiresNativeVerification":True,
                 "createsGrant":False}
 
     @contextlib.contextmanager

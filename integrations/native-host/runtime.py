@@ -149,6 +149,10 @@ class HostRuntime:
         elif op == "close" and set(frame) == {"v", "op"}:
             self._send({"v": 1, "op": "closed"})
             self._stop()
+        elif op == "page-preview" and set(frame) == {"v","op","data"}:
+            reply=self.client.preview_page(frame["data"])
+            self._send({"v":1,"op":"page-accepted",**reply})
+            self._arm(reply["expiresInMs"])
         elif op == "snapshot" and set(frame) == {"v", "op", "data"}:
             raw=frame["data"]
             path=None

@@ -3,6 +3,7 @@ import shlex
 from pathlib import PurePosixPath
 NATIVE={
     "browser.chrome":("google-chrome","google-chrome-stable"),
+    "page.chrome":("google-chrome","google-chrome-stable"),
     "browser.chromium":("chromium","chromium-browser"),
     "browser.edge":("microsoft-edge","microsoft-edge-stable"),
     "browser.firefox":("firefox",),

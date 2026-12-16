@@ -4,7 +4,8 @@ import {DbusActivityProvider} from '../extension/island/providers/dbusActivityPr
 import {ShadowChannel} from '../extension/island/bridge/shadowChannel.js';
 const provider=new DbusActivityProvider(()=>{});
 provider.start();
-const visible=ARGV[2]==='visible';
+const page=ARGV[2]==='page';
+const visible=page||ARGV[2]==='visible';
 const evidencePath=ARGV[3]??null;
 let evidence=[];
 if(evidencePath){
@@ -17,5 +18,6 @@ const channel=new ShadowChannel({helper:ARGV[0],root:ARGV[1],owner:()=>provider.
     onChanged:()=>{
         if(visible)print(JSON.stringify(channel.reconcile(evidence,{}).cards));
     }});
-provider.setBridge(channel);channel.configure(['browser.chrome'],2000,visible?['browser.chrome']:[]);
+const adapter=page?'page.chrome':'browser.chrome';
+provider.setBridge(channel);channel.configure([adapter],2000,visible?[adapter]:[]);
 new GLib.MainLoop(null,false).run();

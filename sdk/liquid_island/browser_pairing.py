@@ -17,7 +17,7 @@ from .policy import PolicyError
 
 ORIGIN = re.compile(r"chrome-extension://[a-p]{32}/\Z")
 FIREFOX_ID = "liquid-bridge-downloads@lbg2002.github.io"
-ADAPTERS = frozenset(("browser.chrome", "browser.chromium", "browser.edge", "browser.firefox"))
+ADAPTERS = frozenset(("browser.chrome", "browser.chromium", "browser.edge", "browser.firefox", "page.chrome"))
 PENDING_TTL = 120
 MAX_PENDING = 8
 MAX_BINDINGS = 32
@@ -101,7 +101,7 @@ class BrowserPairing:
         if confirmed is not True:
             raise PolicyError("Explicit local confirmation required")
         _identity(adapter, origin)
-        if type(match) is not bool:raise PolicyError('Invalid match consent')
+        if type(match) is not bool or (adapter=='page.chrome' and match):raise PolicyError('Invalid match consent')
         code = secrets.token_hex(16)
         name = "pending-" + _digest(code, HEX32) + ".json"
         d = {"v":1, "adapterId":adapter, "origin":origin, "expiresAt":int(self.clock())+PENDING_TTL, "match":match}
@@ -132,7 +132,7 @@ class BrowserPairing:
             # Consume once before issuing any authority, including crash/retry.
             os.unlink(name, dir_fd=fd)
             os.fsync(fd)
-            grant = self.grants.issue_local(adapter, ["downloads.read","downloads.match"] if d["match"] else ["downloads.read"], confirmed=True)
+            grant = self.grants.issue_local(adapter, ["pages.preview"] if adapter=="page.chrome" else ["downloads.read","downloads.match"] if d["match"] else ["downloads.read"], confirmed=True)
             token = secrets.token_hex(32)
             binding = {"v":1,"adapterId":adapter,"origin":origin,"profileRef":grant["profileRef"],
                        "generation":grant["generation"],"expiresAt":grant["expiresAt"]}
@@ -155,7 +155,7 @@ class BrowserPairing:
             raise PolicyError("Pairing denied")
         # Independent grant check makes even a retained browser token useless
         # after the desktop revokes or rotates the generation.
-        return self.grants.authorize(b["profileRef"], adapter, b["generation"], "downloads.read")
+        return self.grants.authorize(b["profileRef"], adapter, b["generation"], "pages.preview" if adapter=="page.chrome" else "downloads.read")
 
     def status_local(self, adapter, origin=None):
         """Bounded read-only diagnostic, without exporting credentials or IDs."""
@@ -183,7 +183,7 @@ class BrowserPairing:
                     if pending:
                         result["pending"]+=1;continue
                     try:
-                        grant=self.grants.authorize(d["profileRef"],adapter,d["generation"],"downloads.read")
+                        grant=self.grants.authorize(d["profileRef"],adapter,d["generation"],"pages.preview" if adapter=="page.chrome" else "downloads.read")
                     except PolicyError:
                         result["invalid"]+=1;continue
                     result["authorized"]+=1
