@@ -86,6 +86,18 @@ export function matchesDirectWindow(request, identity) {
         /^\/com\/github\/paperhead\/BetterNotes\/window\/\d+$/.test(identity.path);
 }
 
+// Pure eligibility used both when scheduling and immediately before dispatch.
+// A second expanded window for the same note is ambiguous, not a fallback.
+export function directWindowReady(request,identity,state=null) {
+    if(!matchesDirectWindow(request,identity)||!identity.mapped||identity.hidden)return false;
+    return request.version===1||(Array.isArray(state)&&state.length===4&&
+        state[0]===request.noteId&&state[1]==='expanded'&&typeof state[2]==='boolean'&&typeof state[3]==='boolean');
+}
+export function uniqueDirectCandidate(request,candidates) {
+    const ready=candidates.filter(c=>directWindowReady(request,c.identity,c.state));
+    return ready.length===1?ready[0].key:null;
+}
+
 export function animationStart(origin, target, style) {
     if (!origin || !target || ![origin.x,origin.y,origin.width,origin.height,target.x,target.y,target.width,target.height].every(Number.isFinite) ||
         Math.min(origin.width,origin.height,target.width,target.height)<=0) return null;

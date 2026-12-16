@@ -5,7 +5,7 @@ import Clutter from 'gi://Clutter';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import {animationStart, matchesDirectWindow, resolveActivationPolicy} from './activationLogic.js';
+import {animationStart, matchesDirectWindow, resolveActivationPolicy, uniqueDirectCandidate} from './activationLogic.js';
 
 // One outstanding user click. Passive notification observation never raises
 // a window; the original notification owns the action/deep link.
@@ -55,8 +55,13 @@ export class AppActivation {
     begin(request,origin,timestamp) {
         this.cancel(); this._clearClone();
         const p={...request,origin,timestamp,direct:true,desktopId:request.desktopEntry,
-            mapId:0,focusId:0,timeout:0,idle:0,candidates:new Map()};
+            mapId:0,focusId:0,timeout:0,idle:0,candidates:new Map(),initial:global.display.focus_window};
         this._pending=p;
+        p.focusId=global.display.connect('notify::focus-window',()=>{
+            if(this._pending!==p)return;
+            const win=global.display.focus_window;
+            if(win&&win!==p.initial&&!matchesDirectWindow(p,this._identity(win)))this.cancel();
+        });
         p.mapId=global.window_manager.connect('map',(_wm,actor)=>this._consider(p,actor,true));
         this._deadline(p,1800);
         for(const actor of global.get_window_actors()) this._consider(p,actor,false);
@@ -91,18 +96,25 @@ export class AppActivation {
         c.mapped ||= mapped;
         this._checkDirect(p,actor,c);
     }
-    _checkDirect(p,actor,c) {
-        if(this._pending!==p||!actor.meta_window||!matchesDirectWindow(p,this._identity(actor.meta_window))||
-            !(c.mapped||actor.mapped)||actor.meta_window.is_hidden())return;
-        if(p.version===0) {
-            const group=c.group,action='pinplan-desktop';
-            if(!group?.has_action(action))return;
-            const state=group.get_action_state(action);
-            if(!state||state.get_type_string()!=='(ssbb)')return;
-            const [id,role]=state.deepUnpack();
-            if(id!==p.noteId||role!=='expanded')return;
+    _uniqueDirect(p) {
+        const candidates=[];
+        for(const [actor,c] of p.candidates){
+            try{
+                const win=actor.meta_window;
+                if(!win)continue;
+                let state=null;
+                if(p.version===0){
+                    const value=c.group?.has_action('pinplan-desktop')?c.group.get_action_state('pinplan-desktop'):null;
+                    if(value?.get_type_string()==='(ssbb)')state=value.deepUnpack();
+                }
+                candidates.push({key:actor,identity:{...this._identity(win),mapped:Boolean(actor.mapped),hidden:win.is_hidden()},state});
+            }catch{}
         }
-        this._schedule(p,actor,true);
+        return uniqueDirectCandidate(p,candidates);
+    }
+    _checkDirect(p,actor,_c) {
+        if(this._pending!==p)return;
+        if(this._uniqueDirect(p)===actor)this._schedule(p,actor,true);
     }
     _schedule(p,actor,direct) {
         if(p.idle)return;
@@ -113,14 +125,7 @@ export class AppActivation {
                 const win=actor.meta_window;
                 if(!win||!actor.mapped||win.is_hidden())return GLib.SOURCE_REMOVE;
                 if(direct) {
-                    if(!p.candidates.has(actor)||!matchesDirectWindow(p,this._identity(win)))return GLib.SOURCE_REMOVE;
-                    if(p.version===0){
-                        const group=p.candidates.get(actor)?.group;
-                        const state=group?.has_action('pinplan-desktop')?group.get_action_state('pinplan-desktop'):null;
-                        if(!state||state.get_type_string()!=='(ssbb)')return GLib.SOURCE_REMOVE;
-                        const [id,role]=state.deepUnpack();
-                        if(id!==p.noteId||role!=='expanded')return GLib.SOURCE_REMOVE;
-                    }
+                    if(this._uniqueDirect(p)!==actor)return GLib.SOURCE_REMOVE;
                     Main.activateWindow(win,p.timestamp);
                     win.unset_demands_attention();
                 } else if(global.display.focus_window!==win)return GLib.SOURCE_REMOVE;

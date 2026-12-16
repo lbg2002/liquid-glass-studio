@@ -1,4 +1,4 @@
-import {desktopKey,parseActivationRules,parseAppearanceRules,resolveActivationPolicy,sanitizeActivation,directActionId,matchesDirectWindow,animationStart} from '../extension/island/activationLogic.js';
+import {desktopKey,parseActivationRules,parseAppearanceRules,resolveActivationPolicy,sanitizeActivation,directActionId,matchesDirectWindow,directWindowReady,uniqueDirectCandidate,animationStart} from '../extension/island/activationLogic.js';
 function assert(v,msg){if(!v)throw Error(msg);}
 const config={islandActivationEnabled:true,islandActivationMode:'island',islandActivationStyle:'liquid',islandActivationDurationMs:900,islandActivationAppRules:['org.mozilla.firefox.desktop=system','org.gnome.Nautilus=none','bad=invalid']};
 assert(desktopKey('org.gnome.Nautilus.desktop')==='org.gnome.nautilus','canonical exact key');
@@ -27,6 +27,16 @@ assert(!matchesDirectWindow(req,{...identity,path:'/org/example/App/window/2'}),
 assert(!matchesDirectWindow(req,{...identity,wayland:false}),'legacy backend denied');
 const legacy=sanitizeActivation({desktopEntry:'com.github.paperhead.BetterNotes',directActivation:true,actions:[{id:'expand'}]},'pinplan:note:12345678-1234-1234-1234-123456789abc',':1.23');
 assert(legacy?.version===0,'PinPlan v0 compatibility');
+const note={...legacy,sender:':1.23'};
+const expanded=[note.noteId,'expanded',false,false];
+const noteWindow={appId:note.desktopEntry,sender:note.sender,wayland:true,path:'/com/github/paperhead/BetterNotes/window/1',mapped:true,hidden:false};
+const entry={key:'first',identity:noteWindow,state:expanded};
+assert(directWindowReady(note,noteWindow,expanded),'expanded exact note');
+assert(!directWindowReady(note,noteWindow,[note.noteId,'preview',false,false]),'preview never activated');
+assert(!directWindowReady(note,noteWindow,['other','expanded',false,false]),'other note');
+assert(!directWindowReady(note,{...noteWindow,hidden:true},expanded),'hidden waits');
+assert(uniqueDirectCandidate(note,[entry,{key:'second',identity:{...noteWindow,path:'/com/github/paperhead/BetterNotes/window/2'},state:expanded}])===null,'ambiguous expanded windows');
+assert(uniqueDirectCandidate(note,[entry,{key:'second',identity:noteWindow,state:[note.noteId,'preview',false,false]}])==='first','one expanded candidate');
 const o={x:-500,y:0,width:120,height:30},t={x:-900,y:50,width:800,height:600};
 for(const style of ['scale','liquid','slide','fade'])assert(animationStart(o,t,style),'valid multi monitor '+style);
 assert(animationStart(o,t,'liquid').scale_y<animationStart(o,t,'scale').scale_y,'liquid differs');
