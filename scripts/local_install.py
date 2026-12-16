@@ -160,10 +160,15 @@ def main():
     args=parser.parse_args();root=Path(__file__).resolve().parents[1];home=Path.home()
     def prepare():
         if args.action=="install":
+            # Never repair permissions in the source checkout. A mode change
+            # dirties Git and makes Maintenance.clean() refuse the next update.
+            resolved_home=home.resolve()
+            for dest,entry in desired(root,resolved_home).items():
+                if dest.parent==resolved_home/".local/bin":
+                    source=Path(entry[1])
+                    if not stat.S_ISREG(source.lstat().st_mode) or not os.access(source,os.X_OK):
+                        raise Conflict("Expected executable source; check checkout or archive: "+str(source))
             subprocess.run(["glib-compile-schemas","--strict",str(root/"extension/schemas")],check=True)
-            for p in desired(root,home.resolve()).values():
-                if p[0]=="link" and Path(p[1]).is_file():
-                    source=Path(p[1]);source.chmod(source.stat().st_mode|0o100)
         elif shutil.which("gnome-extensions"):
             listed=subprocess.run(["gnome-extensions","list","--enabled"],check=True,text=True,capture_output=True)
             if UUID in listed.stdout.splitlines():subprocess.run(["gnome-extensions","disable",UUID],check=True)
