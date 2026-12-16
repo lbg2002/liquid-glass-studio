@@ -130,23 +130,61 @@ class Maintenance:
             self.git('update-ref','refs/liquid-shell/previous',previous)
             self.git('update-ref','refs/liquid-shell/target',target)
             self._save(state);return state
+    def active_components(self,proc=Path('/proc')):
+        """One-shot, same-UID Linux process inspection; no signals or polling."""
+        entrypoints={self.root/p for p in ('app/main.py','app/drop_hub.py',
+            'bin/liquid-glass-studio','bin/liquid-shell','bin/liquid-agent','bin/liquid-ctl',
+            'sdk/liquid_island/mcp_server.py','sdk/liquid_island/mcp_lite.py')}
+        config=Path(os.environ.get('XDG_CONFIG_HOME') or Path.home()/'.config').resolve()
+        hosts=config/'liquid-shell/browser-components/v1'
+        active=set()
+        try:
+            for process in proc.iterdir():
+                if not process.name.isdecimal() or int(process.name)==os.getpid():continue
+                try:
+                    if process.stat().st_uid!=os.getuid():continue
+                    with (process/'cmdline').open('rb') as stream:raw=stream.read(131073)
+                    if len(raw)>131072:raise PolicyError('Cannot verify local component processes')
+                    args=[os.fsdecode(v) for v in raw.split(b'\\0') if v]
+                    if not args:continue
+                    # Only inspect plausible script/launcher arguments; never expose argv.
+                    for arg in args[:4]:
+                        if not arg or arg.startswith('-'):continue
+                        path=Path(arg)
+                        if not path.is_absolute():
+                            if '/' not in arg and path.name not in ('main.py','drop_hub.py','liquid-agent','liquid-ctl','host'):continue
+                            path=(process/'cwd').readlink()/path
+                        path=path.resolve()
+                        if path in entrypoints:
+                            active.add('local application or CLI');break
+                        if path.name=='host' and path.parent.parent==hosts:
+                            active.add('browser native host');break
+                except (FileNotFoundError,ProcessLookupError):continue
+                except PermissionError as exc:
+                    raise PolicyError('Cannot verify local component processes') from exc
+        except OSError as exc:
+            raise PolicyError('Cannot inspect local component processes') from exc
+        return active
+
     def require_quiet(self):
         # Do not edit live extension source. Owner must close settings, drop hub,
         # and local agent hosts before invoking the apply/rollback CLI.
         if UUID in self._run(['gnome-extensions','list','--enabled']).splitlines():raise PolicyError('Disable Liquid Glass Studio extension first')
         if AgentMonitor(self.store).sessions():raise PolicyError('Close running local MCP hosts first')
+        if self.active_components():raise PolicyError('Close Liquid Glass settings, Drop Hub, local CLI and browser hosts first')
     def compile(self):
         self._run(['glib-compile-schemas','--strict',str(self.root/'extension/schemas')])
     def switch(self,sha):
         self.git('switch','--detach','--no-overwrite-ignore',sha,timeout=60)
         self.compile()
     def apply(self,expected_target=None):
-        self.require_quiet()
         with self.lock():
+            self.require_quiet()
             state=self._state()
             if not state or state['phase']!='staged' or self.clean()!=state['previous']:raise PolicyError('No applicable staged update')
             if expected_target is not None and state['target']!=expected_target:raise PolicyError('Staged target changed; check again')
             if version(self.current_version(state['target']))!=version(state['tag']):raise PolicyError('Staged version changed')
+            self.require_quiet()
             state['phase']='applying';self._save(state)
             try:self.switch(state['target'])
             except PolicyError:
@@ -156,12 +194,13 @@ class Maintenance:
                 raise
             state['phase']='applied';self._save(state);return state
     def rollback(self,expected_target=None):
-        self.require_quiet()
         with self.lock():
+            self.require_quiet()
             state=self._state()
             if not state or state['phase'] not in ('applying','applied','rolling-back') or self.clean() not in (state['previous'],state['target']):
                 raise PolicyError('No safe rollback available')
             if expected_target is not None and state['target']!=expected_target:raise PolicyError('Rollback target changed; check again')
+            self.require_quiet()
             state['phase']='rolling-back';self._save(state)
             self.switch(state['previous'])
             state['phase']='staged';self._save(state);return state

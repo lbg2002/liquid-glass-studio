@@ -73,6 +73,6 @@
 | F1 | R01/R02/R03/R08 | 候选实现；[累计 CI pass](https://github.com/lbg2002/liquid-glass-studio/actions/runs/49773335081)、真实桌面 blocked | [F1](evidence/F1-2026-12-16.md) |
 | F2a | R04/R16（排除范围） | 候选实现；临时 HOME 回归待 CI，真实安装回滚 blocked | [F2a](evidence/F2a-2026-12-16.md) |
 | F2b | R12/R13 | 候选实现；授权父目录替换和独立包 helper 检测待 CI | [F2b](evidence/F2b-2026-12-16.md) |
-| F2c | R15/R16 证据校验 | partial：R16 候选证据绑定与默认开关检查待 CI；R15 待修复 | [F2c](evidence/F2c-2026-12-16.md) |
+| F2c | R15/R16 证据校验 | partial：R16 证据/默认值检查、R15 锁内两次已知组件检查待 CI；启动排他与真机仍 blocked | [F2c](evidence/F2c-2026-12-16.md) |
 | F3 | R05/R06/R07/R10/R11/R14 | planned | — |
 | F4 | R09/R17 | planned | — |

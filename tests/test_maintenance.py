@@ -64,6 +64,36 @@ class TestMaintenance(unittest.TestCase):
             with self.assertRaises(PolicyError):real.require_quiet()
         self.assertGreater(version('3.0.0'),version('3.0.0-rc.2'))
         self.assertGreater(version('3.0.0-rc.2'),version('3.0.0-rc.1'))
+    def test_active_component_probe(self):
+        import os
+        real=Maintenance(self.root,self.store)
+        proc=Path(self.tmp.name)/'proc';proc.mkdir()
+        p=proc/str(os.getpid()+100000);p.mkdir()
+        (p/'cmdline').write_bytes(b'/usr/bin/python3\\0'+os.fsencode(self.root/'app/drop_hub.py')+b'\\0')
+        self.assertEqual(real.active_components(proc),{'local application or CLI'})
+        config=Path(self.tmp.name)/'config'
+        with patch.dict(os.environ,{'XDG_CONFIG_HOME':str(config)}):
+            (p/'cmdline').write_bytes(b'/usr/bin/python3\\0-I\\0'+os.fsencode(config/'liquid-shell/browser-components/v1/google-chrome/host')+b'\\0')
+            self.assertEqual(real.active_components(proc),{'browser native host'})
+        (p/'cmdline').write_bytes(b'/usr/bin/python3\\0/tmp/unrelated.py\\0')
+        self.assertEqual(real.active_components(proc),set())
+    def test_quiet_failure_inside_lock_preserves_checkout(self):
+        self.m.stage()
+        import contextlib
+        held=False
+        @contextlib.contextmanager
+        def lock():
+            nonlocal held
+            held=True
+            try:yield
+            finally:held=False
+        def quiet():
+            self.assertTrue(held)
+            raise PolicyError('component still active')
+        with patch.object(self.m,'lock',lock),patch.object(self.m,'require_quiet',quiet):
+            with self.assertRaises(PolicyError):self.m.apply()
+        self.assertEqual(self.git('rev-parse','HEAD'),self.old)
+        self.assertEqual(self.m.status()['state']['phase'],'staged')
     def test_ui_preflight_and_expected_target(self):
         self.m.stage()
         with self.assertRaises(PolicyError):self.m.prepare_ui('apply','0'*40)
