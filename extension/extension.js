@@ -10,6 +10,7 @@ import { PowerMonitor } from './core/powerMonitor.js';
 import { SurfaceBinder } from './core/surfaceBinder.js';
 import { WallpaperEngine } from './core/wallpaperEngine.js';
 import { IslandController } from './island/islandController.js';
+import {isBridgePrivateKey,readBridgePreferences} from './island/bridge/preferences.js';
 import { resolveAutomationOverrides } from './island/islandLogic.js';
 import { loadPresets, resolveEffectivePowerMode } from './shared/presets.js';
 
@@ -224,6 +225,7 @@ export default class LiquidGlassStudioExtension extends Extension {
             pressRefractionBoost: s.get_double('press-refraction-boost'),
             springDurationMs: s.get_int('spring-duration-ms'),
             islandEnabled: s.get_boolean('island-enabled'),
+            bridge: readBridgePreferences(s),
             islandActivationEnabled: s.get_boolean('island-activation-enabled'),
             islandActivationMode: s.get_string('island-activation-mode'),
             islandActivationStyle: s.get_string('island-activation-style'),
@@ -377,7 +379,7 @@ export default class LiquidGlassStudioExtension extends Extension {
             const schema = this._settings.settings_schema;
             this._settings.set_string('preset', match.id);
             for (const [key, val] of Object.entries(match.values)) {
-                if (!schema?.has_key(key))
+                if (isBridgePrivateKey(key) || !schema?.has_key(key))
                     continue;
                 if (typeof val === 'boolean')
                     this._settings.set_boolean(key, val);
@@ -567,7 +569,7 @@ export default class LiquidGlassStudioExtension extends Extension {
         const out = {};
         const schema = this._settings.settings_schema;
         for (const key of schema.list_keys()) {
-            if (!SKIP_CONFIG_KEYS.has(key))
+            if (!SKIP_CONFIG_KEYS.has(key) && !isBridgePrivateKey(key))
                 out[key] = this._settings.get_value(key).recursiveUnpack();
         }
         return JSON.stringify(out, null, 2);
@@ -583,7 +585,7 @@ export default class LiquidGlassStudioExtension extends Extension {
             const schema = this._settings.settings_schema;
             const validated = [];
             for (const [key, val] of Object.entries(parsed)) {
-                if (SKIP_CONFIG_KEYS.has(key) || !schema.has_key(key))
+                if (SKIP_CONFIG_KEYS.has(key) || isBridgePrivateKey(key) || !schema.has_key(key))
                     continue;
                 const schemaKey = schema.get_key(key);
                 const typeStr = schemaKey.get_value_type().dup_string();

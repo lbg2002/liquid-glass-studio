@@ -289,6 +289,12 @@
     </key>
 
     <!-- Dynamic Island -->
+    <key type="b" name="island-bridge-enabled"><default>false</default></key>
+    <key type="as" name="island-bridge-adapters"><default>[]</default></key>
+    <key type="s" name="island-bridge-power"><choices><choice value="auto"/><choice value="balanced"/><choice value="battery"/><choice value="eco"/></choices><default>'auto'</default></key>
+    <key type="s" name="island-bridge-prefs"><default>'{}'</default></key>
+    <key type="as" name="island-activation-style-rules"><default>[]</default></key>
+    <key type="as" name="island-activation-duration-rules"><default>[]</default></key>
     <key type="b" name="island-activation-enabled"><default>true</default></key>
     <key type="s" name="island-activation-mode"><choices><choice value="island"/><choice value="system"/><choice value="none"/></choices><default>'island'</default></key>
     <key type="s" name="island-activation-style"><choices><choice value="scale"/><choice value="liquid"/><choice value="slide"/><choice value="fade"/></choices><default>'scale'</default></key>

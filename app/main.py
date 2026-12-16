@@ -1701,7 +1701,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         if hasattr(Adw, 'AlertDialog'):
             dialog = Adw.AlertDialog.new(
                 '恢复全部默认设置？',
-                '所有透明浓度、模糊程度、流光与开关都会回到最初的推荐状态。',
+                '所有透明浓度、模糊程度、流光与开关都会回到最初的推荐状态。新增联动将关闭；配对凭据需单独撤销。',
             )
             dialog.add_response('cancel', '取消')
             dialog.add_response('reset', '确认恢复')

@@ -15,6 +15,9 @@ DBUS_NAME = 'io.github.lbg2002.LiquidGlassStudio'
 DBUS_PATH = '/io/github/lbg2002/LiquidGlassStudio'
 DBUS_IFACE = 'io.github.lbg2002.LiquidGlassStudio'
 
+def is_bridge_private_key(key):
+    return isinstance(key,str) and (key.startswith('island-bridge-') or key in ('island-activation-style-rules','island-activation-duration-rules'))
+
 ROOT_DIR = Path(__file__).resolve().parent.parent
 SCHEMA_DIR = ROOT_DIR / 'extension' / 'schemas'
 PRESETS_FILE = ROOT_DIR / 'shared' / 'presets.json'
@@ -344,6 +347,8 @@ class SettingsBridge:
         }
 
     def set_value(self, key: str, value, mark_custom: bool = False):
+        if is_bridge_private_key(key):
+            raise ValueError('Use dedicated integration settings')
         if isinstance(value, bool):
             self.settings.set_boolean(key, value)
         elif isinstance(value, int):
@@ -485,6 +490,8 @@ class SettingsBridge:
         self.suppress_custom_mark = True
         try:
             for k, v in target['values'].items():
+                if is_bridge_private_key(k):
+                    continue
                 self.set_value(k, v, mark_custom=False)
             self.settings.set_string('preset', preset_id)
         finally:
@@ -494,7 +501,10 @@ class SettingsBridge:
     def reset_defaults(self):
         self.suppress_custom_mark = True
         try:
-            for key in self.schema_source.lookup(SCHEMA_ID, False).list_keys():
+            schema = self.schema_source.lookup(SCHEMA_ID, False)
+            if schema.has_key('island-bridge-enabled'):
+                self.settings.set_boolean('island-bridge-enabled', False)
+            for key in schema.list_keys():
                 if key in ('bms-backup-json', 'runtime-status-json'):
                     continue
                 self.settings.reset(key)
@@ -523,7 +533,7 @@ class SettingsBridge:
                 self.settings.set_string('preset', 'custom')
 
     def export_config_json(self) -> str:
-        return json.dumps(self.get_snapshot(), ensure_ascii=False, indent=2)
+        return json.dumps({k:v for k,v in self.get_snapshot().items() if not is_bridge_private_key(k)}, ensure_ascii=False, indent=2)
 
     def import_config_json(self, raw_json: str) -> bool:
         try:
@@ -545,7 +555,7 @@ class SettingsBridge:
         }
         validated = []
         for key, val in data.items():
-            if key in ('bms-backup-json', 'runtime-status-json') or not schema.has_key(key):
+            if key in ('bms-backup-json', 'runtime-status-json') or is_bridge_private_key(key) or not schema.has_key(key):
                 continue
             if key in choices and val not in choices[key]:
                 return False

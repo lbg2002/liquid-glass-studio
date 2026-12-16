@@ -247,7 +247,7 @@ def share_file(path, port, timeout):
 # gdbus process arguments. Existing legacy commands retain their original path.
 SCHEMA_ID = 'org.gnome.shell.extensions.liquid-glass-studio'
 ROOT = Path(__file__).resolve().parent.parent
-PRIVATE_KEYS = {'runtime-status-json', 'bms-backup-json'}
+PRIVATE_KEYS = {'runtime-status-json', 'bms-backup-json', 'island-bridge-enabled', 'island-bridge-adapters', 'island-bridge-power', 'island-bridge-prefs', 'island-activation-style-rules', 'island-activation-duration-rules'}
 CHOICES = {
     'island-idle-style': ('whale','fish','weather','signature','wave','minimal','hidden'),
     'island-expand-trigger': ('hover','click'),
