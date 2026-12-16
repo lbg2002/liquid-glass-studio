@@ -104,6 +104,7 @@ export class IslandController {
             onPrivacyChanged: state => {
                 this._privacyState = state || {micActive: false, cameraActive: false, screenShareActive: false};
                 this._view?.setPrivacyState(this._privacyState);
+                if(this._bridgeRuntime)this._scheduleRender();
             },
         });
         this._workflow = new WorkflowProvider({
@@ -282,7 +283,7 @@ export class IslandController {
         const epoch=++this._bridgeEpoch;
         this._bridgeImport=import('./bridge/runtime.js').then(({BridgeRuntime})=>{
             if(this._destroyed||epoch!==this._bridgeEpoch||!this._config?.islandEnableDbusApi||!this._config?.bridge?.enabled||!this._config.bridge.adapters?.length)return;
-            const runtime=new BridgeRuntime(()=>{}, {provider:this._dbus,extensionPath:this._extensionPath});
+            const runtime=new BridgeRuntime(()=>this._scheduleRender(), {provider:this._dbus,extensionPath:this._extensionPath});
             this._bridgeRuntime=runtime;
             runtime.configure(this._config.bridge,this._bridgePowerContext);
         }).catch(()=>{
@@ -477,7 +478,9 @@ export class IslandController {
                 n.notifActions = [];
             }
         }
+        const bridgeList = this._bridgeRuntime?.cards({locked:Main.sessionMode?.isLocked,sharing:Boolean(this._privacyState?.screenShareActive)}) ?? [];
         const extraList = [
+            ...bridgeList,
             ...this._hardware.getActivities(),
             ...this._workflow.getActivities(),
             ...this._localToolActivities(),

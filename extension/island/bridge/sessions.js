@@ -33,7 +33,7 @@ export class BridgeSessions {
     _drop(s,reason,notify=false){
         this.sessions.delete(s.id);
         if(notify){try{this.emit(s.sender,{v:1,type:'revoked',sessionId:s.id,epoch:s.epoch,reason});}catch{}}
-        try{this.invalidate(s.id);}catch{}
+        try{this.invalidate(s.id,undefined,reason);}catch{}
         s.tasks.clear();s.tombs.clear();s.replay.clear();
     }
     _prune(now){
@@ -152,7 +152,7 @@ export class BridgeSessions {
         const terminal=q.op==='end';
         if(terminal&&s.tombs.size>=128){this._drop(s,'LIMIT',true);return error('LIMIT');}
         // No private titles or controls escape this read-only shadow boundary.
-        const record={viewId:'bridge:'+ref,type:'download',state:q.state,seq:q.seq,title:'浏览器下载',
+        const record={viewId:'bridge:'+ref,adapterId:s.adapterId,type:'download',state:q.state,seq:q.seq,title:'浏览器下载',
             progress:q.progress,error:q.error,ttlMs:q.ttlMs};
         if(!this.accept(s.id,ref,record,terminal))return error('BUSY');
         const task={ref,generation:q.generation,seq:q.seq,until:now+q.ttlMs};

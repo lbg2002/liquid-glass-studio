@@ -23,13 +23,13 @@
 | LB-01 | 基线与回归入口 | implemented / CI pass / desktop blocked | A01、A12 | [采集入口与证据](evidence/LB-01-2026-12-16.md) |
 | LB-02 | 开关、偏好和授权隔离 | implemented (storage/config) / CI pass / desktop blocked | A01、A03、A11 | [证据](evidence/LB-02-2026-12-16.md) |
 | LB-03 | 内嵌注册表与生命周期 | implemented (core skeleton) / CI pass / desktop blocked | A02 | [证据](evidence/LB-03-2026-12-16.md) |
-| LB-04 | 身份、协议与定向通道 | partial (production shadow wiring core CI pass; installed-chain test pending; GNOME blocked) | A03、A10 | [证据](evidence/LB-04-2026-12-16.md) |
-| LB-05 | 供电调度、任务状态和视图 | partial (scheduler/store/projection / CI pass) / desktop blocked | A02、A05、A12 | [证据](evidence/LB-05-2026-12-16.md) |
-| LB-06 | 联动中心基础页面 | partial (lazy preferences CI pass; explicit component and pairing UI pending CI) | A11 | [证据](evidence/LB-06-2026-12-16.md) |
+| LB-04 | 身份、协议与定向通道 | partial (installed-chain CI pass; GNOME blocked) | A03、A10 | [证据](evidence/LB-04-2026-12-16.md) |
+| LB-05 | 供电调度、任务状态和视图 | partial (scheduler/store CI pass; opt-in local card projection pending CI) / desktop blocked | A02、A05、A12 | [证据](evidence/LB-05-2026-12-16.md) |
+| LB-06 | 联动中心基础页面 | partial (component/pairing UI CI pass; visible-card opt-in CI pending) | A11 | [证据](evidence/LB-06-2026-12-16.md) |
 | LB-07 | 精确激活与动画保护 | planned | A04 | — |
-| LB-08 | 临时 Host 与组件配对 | partial (paired process and native installer CI pass; real browser blocked) | A03、A06、A12 | [证据](evidence/LB-08-2026-12-16.md) |
+| LB-08 | 临时 Host 与组件配对 | partial (installed wrapper to monitored channel CI pass; real browser blocked) | A03、A06、A12 | [证据](evidence/LB-08-2026-12-16.md) |
 | LB-09 | Chrome 与 Chromium 只读下载 | partial (MV3 paired token flow CI pass); real browser blocked | A05、A06 | [证据](evidence/LB-09-2026-12-16.md) |
-| LB-10 | 下载来源仲裁与故障回退 | partial (shadow matching/fallback model and collision regression CI pass) | A05 | [证据](evidence/LB-10-2026-12-16.md) |
+| LB-10 | 下载来源仲裁与故障回退 | partial (shadow fusion CI pass; opt-in separate cards pending CI; strong match not wired) | A05 | [证据](evidence/LB-10-2026-12-16.md) |
 | LB-11 | 下载控制与已完成文件入口 | planned | A03、A06 | — |
 | LB-12 | 受限中转与菜单 | planned | A07 | — |
 | LB-13 | 包型兼容与其他浏览器 | planned | A06 | — |

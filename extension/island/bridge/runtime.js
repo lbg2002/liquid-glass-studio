@@ -17,7 +17,7 @@ function helperPath(extensionPath){
 }
 export class BridgeRuntime {
     constructor(onChanged,{provider,extensionPath}){
-        this.scope=new ProviderScope();this.provider=provider;
+        this.scope=new ProviderScope();this.provider=provider;this.onChanged=onChanged;
         this.core=new BridgeCore({newScope:()=>new ProviderScope(),
             clock:()=>GLib.get_monotonic_time()/1000,onChanged});
         this.sleeping=false;this.channel=null;this.context={};this.prefs=null;
@@ -33,7 +33,7 @@ export class BridgeRuntime {
     }
     _stopChannel(){
         if(!this.channel)return;
-        this.provider.setBridge(null);this.channel.destroy();this.channel=null;
+        this.provider.setBridge(null);this.channel.destroy();this.channel=null;this.onChanged();
     }
     _syncChannel(){
         const ids=this.prefs?.adapters??[];
@@ -41,12 +41,13 @@ export class BridgeRuntime {
         const intervals=ids.map(id=>resolveBridgeInterval({...this.context,user:this.prefs.power,app:this.prefs.prefs?.apps?.[id]?.power??'auto'}));
         if(!this.channel){
             this.channel=new ShadowChannel({helper:this.helper,owner:()=>this.provider.bridgeOwner(),
-                emit:(dest,body)=>this.provider.emitBridgeEvent(dest,body)});
+                emit:(dest,body)=>this.provider.emitBridgeEvent(dest,body),onChanged:this.onChanged});
             this.provider.setBridge(this.channel);
         }
-        this.channel.configure(ids,Math.max(...intervals));
+        this.channel.configure(ids,Math.max(...intervals),ids.filter(id=>this.prefs.prefs?.apps?.[id]?.visible===true));
     }
     configure(prefs,context={}){this.prefs=prefs;this.context=context;this.core.configure(prefs);this._syncChannel();}
+    cards(options){return this.channel?.cards(options)??[];}
     status(){return this.channel?.status()??{enabled:false,protocol:1,sessions:0,challenges:0,active:0};}
     destroy(){this._stopChannel();this.core.destroy();this.scope.destroy();}
 }

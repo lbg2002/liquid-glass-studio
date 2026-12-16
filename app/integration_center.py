@@ -69,6 +69,7 @@ class IntegrationCenter(Gtk.Box):
         self._apps={}
         self._installed={}
         self._setups={}
+        self._visibility={}
         schema=settings.props.settings_schema
         self._supported=all(schema.has_key(k) for k in KEYS)
         group=Adw.PreferencesGroup(title="应用联动")
@@ -96,7 +97,9 @@ class IntegrationCenter(Gtk.Box):
             toggle=Gtk.Switch(valign=Gtk.Align.CENTER)
             toggle.connect("notify::active",lambda w,_p,k=key:self._select(k,w.get_active()))
             row.add_suffix(toggle)
-            detail=Adw.ActionRow(title="真实下载进度",subtitle="实验影子通道 · 不替换原下载卡片")
+            detail=Adw.SwitchRow(title="显示真实下载进度（实验）",subtitle="独立卡片；未授权关联时可能与目录提示同时出现")
+            detail.connect("notify::active",lambda w,_p,k=key:self._visible(k,w.get_active()))
+            self._visibility[key]=detail
             row.add_row(detail)
             from browser_setup import BrowserSetup
             setup=BrowserSetup(self,key,name)
@@ -142,6 +145,8 @@ class IntegrationCenter(Gtk.Box):
                 cap.set_sensitive(enabled and valid and key in ids)
                 app_power=(prefs or {}).get("apps",{}).get(key,{}).get("power","auto")
                 cap.set_selected(POWER.index(app_power))
+                self._visibility[key].set_active((prefs or {}).get("apps",{}).get(key,{}).get("visible") is True)
+                self._visibility[key].set_sensitive(enabled and valid and key in ids)
                 if not self._supported:label="需更新组件"
                 elif not valid:label="配置无效 · 已阻断"
                 elif not enabled or key not in ids:label="已关闭"
@@ -179,6 +184,13 @@ class IntegrationCenter(Gtk.Box):
         index=w.get_selected()
         if not self._syncing and self._supported and index<len(POWER):
             self.settings.set_string(KEYS[2],POWER[index])
+
+    def _visible(self,key,value):
+        if self._syncing or not self._supported:return
+        prefs=self._prefs()
+        if prefs is None:return
+        prefs["apps"].setdefault(key,{})["visible"]=bool(value)
+        self.settings.set_string(KEYS[3],json.dumps(prefs,separators=(",",":")))
 
     def _app_power(self,key,index):
         if self._syncing or index>=len(POWER):return
