@@ -1,0 +1,24 @@
+import {GrantCache,decodeGrantSnapshot} from '../extension/island/bridge/grantCache.js';
+function ok(v,m){if(!v)throw Error(m);}
+const g={v:1,profileRef:'a'.repeat(32),adapterId:'browser.chrome',generation:'b'.repeat(32),key:'c'.repeat(64),scopes:['downloads.read'],expiresAt:200};
+const raw=(...grants)=>JSON.stringify({v:1,grants});
+let wall=100,reads=[],events=0;
+const c=new GrantCache({read:ids=>new Promise(resolve=>reads.push({ids,resolve})),wallClock:()=>wall,onChanged:()=>events++});
+const tick=async()=>{for(let i=0;i<10;i++)await Promise.resolve();};
+ok(reads.length===0,'disabled no reads');
+c.configure(['browser.chrome']);ok(reads.length===1,'one read');
+c.invalidate();c.invalidate();ok(reads.length===1,'single inflight');
+reads[0].resolve(raw(g));await tick();
+ok(reads.length===2&&c.get(g.adapterId,g.profileRef)===null,'stale completion rejected');
+reads[1].resolve(raw(g));await tick();
+ok(c.get(g.adapterId,g.profileRef)?.generation===g.generation,'valid grant');
+ok(!JSON.stringify(c.status()).includes(g.key),'no secret status');
+c.invalidate();ok(c.get(g.adapterId,g.profileRef)===null,'immediate revoke');
+reads[2].resolve(raw({...g,generation:'d'.repeat(32)}));await tick();
+ok(c.get(g.adapterId,g.profileRef)?.generation==='d'.repeat(32),'rotation');
+wall=201;ok(c.get(g.adapterId,g.profileRef)===null,'expiry');
+c.invalidate();c.configure([]);reads[3].resolve(raw(g));await tick();
+ok(c.status().state==='disabled'&&c.status().count===0&&reads.length===4,'disable discards inflight');
+c.destroy();c.destroy();
+let rejected=false;try{decodeGrantSnapshot(raw(g,g),new Set([g.adapterId]),100);}catch{rejected=true;}ok(rejected,'duplicate');
+print('LB_GRANT_CACHE_OK');

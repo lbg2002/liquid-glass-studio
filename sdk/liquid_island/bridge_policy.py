@@ -87,6 +87,34 @@ class BridgeGrantStore:
             return d
         except (OSError,ValueError,TypeError,KeyError) as e:raise PolicyError("Invalid or expired bridge grant") from e
 
+    def snapshot_local(self, adapters, *, limit=32):
+        """Internal trusted loader; never expose this through CLI or D-Bus.
+
+        No directory creation or lock file during reads. Atomic replacement
+        plus the runtime's event invalidation prevents stale cache publication.
+        Limit scanning even if the directory contains unrelated entries.
+        """
+        if not isinstance(adapters,(list,tuple,set,frozenset)) or not adapters or any(
+                not isinstance(a,str) or a not in ALLOWED for a in adapters):
+            raise PolicyError("Invalid adapter selection")
+        if type(limit) is not int or not 1<=limit<=32:
+            raise PolicyError("Invalid grant limit")
+        selected=set(adapters)
+        result=[]
+        with self._dir() as fd:
+            with os.scandir(fd) as entries:
+                for i,entry in enumerate(entries):
+                    if i>=128:raise PolicyError("Too many grant entries")
+                    name=entry.name
+                    if not name.endswith(".json") or not HEX32.fullmatch(name[:-5]):
+                        continue
+                    try:data=self._read(fd,name[:-5])
+                    except PolicyError:continue
+                    if data["adapterId"] not in selected:continue
+                    if len(result)>=limit:raise PolicyError("Too many bridge grants")
+                    result.append(data)
+        return sorted(result,key=lambda d:d["profileRef"])
+
     def authorize(self,p,adapter,generation,scope):
         with self._dir() as fd:d=self._read(fd,p)
         if d["adapterId"]!=adapter or d["generation"]!=generation or scope not in d["scopes"]:raise PolicyError("Denied")
