@@ -44,13 +44,14 @@ export function createWorker(api,{clock=()=>performance.now(),schedule=(ms,fn)=>
     const port=makePort(reason=>{if(!disposed)void persistOff(CODES.has(reason)?reason:'UNAVAILABLE');});
     const collector=new DownloadCollector({
         query:async q=>{if(!await authorized())throw Error('DISABLED');return api.downloads.search(q);},
-        publish:async data=>{
+        publish:async (data,filename)=>{
             if(!await authorized())throw Error('DISABLED');
             const rev=revision,info=await port.ensure();
             if(revision!==rev||!await authorized())throw Error('DISABLED');
             collector.setInterval(info.minIntervalMs);
             collector.limit=info.maxActive;
-            return port.publish(data);
+            const match=info.features?.includes('match-v1')&&typeof filename==='string'&&filename.startsWith('/')&&filename.length<=4096;
+            return port.publish(match?{...data,matchPath:filename}:data);
         },
         schedule,cancel,clock,
         onIdle:()=>{

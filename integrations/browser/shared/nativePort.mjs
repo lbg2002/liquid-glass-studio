@@ -50,11 +50,11 @@ export class NativePort {
         const token=this.credential();
         if(token!==null&&(typeof token!=='string'||!(/^[a-f0-9]{64}$/).test(token))){this.close();throw Error('FORBIDDEN');}
         const frame=token===null?{v:1,op:'connect'}:{v:1,op:'connect',token};
-        const opening=this._request(frame,v=>exact(v,['v','op','minIntervalMs','maxActive'])&&
+        const opening=this._request(frame,v=>(exact(v,['v','op','minIntervalMs','maxActive'])||(exact(v,['v','op','minIntervalMs','maxActive','features'])&&Array.isArray(v.features)&&v.features.length===1&&v.features[0]==='match-v1'))&&
             v.v===1&&v.op==='connected'&&Number.isInteger(v.minIntervalMs)&&v.minIntervalMs>=500&&v.minIntervalMs<=5000&&
             Number.isInteger(v.maxActive)&&v.maxActive>=1&&v.maxActive<=32,10000).then(v=>{
             if(this.port!==p)throw Error('UNAVAILABLE');
-            return this.ready={minIntervalMs:v.minIntervalMs,maxActive:v.maxActive};
+            return this.ready={minIntervalMs:v.minIntervalMs,maxActive:v.maxActive,...(v.features?{features:[...v.features]}:{})};
         });
         this.opening=opening;
         try{return await opening;}finally{if(this.opening===opening)this.opening=null;}

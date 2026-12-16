@@ -150,11 +150,18 @@ class HostRuntime:
             self._send({"v": 1, "op": "closed"})
             self._stop()
         elif op == "snapshot" and set(frame) == {"v", "op", "data"}:
-            value = snapshot_fields(frame["data"])
+            raw=frame["data"]
+            path=None
+            if isinstance(raw,dict) and "matchPath" in raw:
+                if "match-v1" not in self.client.features:raise TransportError("FORBIDDEN")
+                path=raw["matchPath"]
+                if not isinstance(path,str) or len(path)>4096:raise TransportError("INVALID")
+                raw={k:v for k,v in raw.items() if k!="matchPath"}
+            value = snapshot_fields(raw)
             identity, state = value["activityId"], value["state"]
             if identity not in self.tasks and state not in TERMINAL and len(self.tasks) >= self.max_active:
                 raise TransportError("LIMIT")
-            reply = self.client.submit(value)
+            reply = self.client.submit(value,path)
             if state in TERMINAL:
                 self.tasks.pop(identity, None)
             else:

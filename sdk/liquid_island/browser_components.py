@@ -25,7 +25,7 @@ SOURCES = (
     "sdk/liquid_island/policy.py", "sdk/liquid_island/bridge_policy.py",
     "sdk/liquid_island/bridge_protocol.py", "sdk/liquid_island/browser_pairing.py",
     "sdk/liquid_island/browser_components.py", "integrations/native-host/runtime.py",
-    "integrations/native-host/transport.py",
+    "integrations/native-host/transport.py", "integrations/native-host/match_path.py",
 )
 MAX_FILE = 1024*1024
 NOFOLLOW = os.O_NOFOLLOW|os.O_CLOEXEC|os.O_NONBLOCK

@@ -164,7 +164,9 @@ export class DownloadCollector {
                     if(this.inFlight.has(id))this.records.set(id,{...prior,sample});continue;
                 }
                 const seq=(prior?.seq??0)+1;
-                const ack=await this.publish({...data,seq});
+                // Filename is not in the normalized record or signature. Only the
+                // authenticated worker may conditionally forward it to the local Host.
+                const ack=await this.publish({...data,seq},item.filename);
                 if(!current())return;
                 if(!ack||ack.accepted!==true||ack.seq!==seq)throw Error('UNAVAILABLE');
                 if(!this.inFlight.has(id))continue;

@@ -86,11 +86,14 @@ export function parseRequest(raw){
         return q;
     }
     if(q.op==='register'){
-        if(!exact(q,[...COMMON,'challengeId','clientProof','requestedScopes'])||
+        const keys=[...COMMON,'challengeId','clientProof','requestedScopes'];
+        if(Object.hasOwn(q,'features'))keys.push('features');
+        if(!exact(q,keys)||
             typeof q.challengeId!=='string'||!HEX32.test(q.challengeId)||
             typeof q.clientProof!=='string'||!HEX64.test(q.clientProof)||
             !Array.isArray(q.requestedScopes)||!q.requestedScopes.length||q.requestedScopes.length>16||
             q.requestedScopes.some(s=>!SCOPES.has(s))||new Set(q.requestedScopes).size!==q.requestedScopes.length)invalid();
+        if(Object.hasOwn(q,'features')&&(!Array.isArray(q.features)||q.features.length>1||q.features.some(x=>x!=='match-v1')))invalid();
         return q;
     }
     if(typeof q.sessionId!=='string'||!HEX32.test(q.sessionId)||!safeInt(q.epoch,1))invalid();
@@ -100,7 +103,9 @@ export function parseRequest(raw){
     }
     // No controls or file transfer yet. Reject rather than silently ignore.
     if(q.op==='ack')throw new ProtocolError('UNSUPPORTED');
-    if(!exact(q,[...COMMON,...SESSION,...TASK])||
+    const keys=[...COMMON,...SESSION,...TASK];
+    if(Object.hasOwn(q,'matchTag'))keys.push('matchTag');
+    if(!exact(q,keys)||
         !['browser.chrome','browser.chromium'].includes(q.adapterId)||
         typeof q.appId!=='string'||!TOKEN.test(q.appId)||
         typeof q.activityId!=='string'||!TOKEN.test(q.activityId)||
@@ -112,6 +117,7 @@ export function parseRequest(raw){
     if(q.op==='end'?!terminal.includes(q.state):!['queued','running','paused','interrupted'].includes(q.state))invalid();
     if(q.error!==null&&(!exact(q.error,['code','retryable'])||!['NETWORK','IO','NO_SPACE','ACCESS','INTERRUPTED','SOURCE','UNKNOWN'].includes(q.error.code)||typeof q.error.retryable!=='boolean'))invalid();
     if(q.state==='failed'&&q.error===null)invalid();
+    if(Object.hasOwn(q,'matchTag')&&q.matchTag!==null&&(typeof q.matchTag!=='string'||!HEX64.test(q.matchTag)))invalid();
     validateProgress(q.progress);
     if(q.progress!==null&&q.progress.unit!=='bytes')invalid();
     return q;

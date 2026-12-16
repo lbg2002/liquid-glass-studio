@@ -13,6 +13,7 @@ import time
 
 from gi.repository import Gio, GLib
 from liquid_island.bridge_protocol import proof,equal
+from match_path import match_key,match_tag
 
 MAX_FRAME=16384
 HEADER=struct.Struct("=I")
@@ -148,6 +149,9 @@ class ReadOnlyClient:
         self.owner=None
         self.session=None
         self.closed=False
+        self.features=[]
+        self._match_key=None
+        self._match_root=None
 
     def _resolve(self):
         try:
@@ -191,21 +195,36 @@ class ReadOnlyClient:
             client=proof(g["key"],"client",h)
         except (KeyError,ValueError,TypeError) as exc:raise TransportError("FORBIDDEN") from exc
         if not valid:raise TransportError("FORBIDDEN")
-        s=self._rpc("register",dict(challengeId=h["challengeId"],clientProof=client,requestedScopes=["downloads.read"]))
+        wants_match="downloads.match" in g.get("scopes",[])
+        fields=dict(challengeId=h["challengeId"],clientProof=client,requestedScopes=["downloads.read"])
+        if wants_match:
+            fields["requestedScopes"].append("downloads.match")
+            fields["features"]=["match-v1"]
+        s=self._rpc("register",fields)
+        features=s.get("features",[])
+        if features not in ([],["match-v1"]) or (features and not wants_match):
+            raise TransportError("INVALID")
+        expected_scopes=["downloads.read","downloads.match"] if features else ["downloads.read"]
         if (not isinstance(s.get("sessionId"),str) or not HEX32.fullmatch(s["sessionId"]) or not integer(s.get("epoch"),1)
-            or s.get("scopes")!=["downloads.read"] or not integer(s.get("minIntervalMs"),500,5000)
+            or s.get("scopes")!=expected_scopes or not integer(s.get("minIntervalMs"),500,5000)
             or not integer(s.get("maxActive"),1,32) or s.get("maxFrameBytes")!=MAX_FRAME):
             raise TransportError("INVALID")
         self.session={"sessionId":s["sessionId"],"epoch":s["epoch"]}
-        return {"minIntervalMs":s["minIntervalMs"],"maxActive":s["maxActive"]}
+        self.features=features
+        if features:
+            self._match_key=match_key(g["key"],s["sessionId"])
+            self._match_root=GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)
+        return {"minIntervalMs":s["minIntervalMs"],"maxActive":s["maxActive"],**({"features":features} if features else {})}
 
-    def submit(self,value):
+    def submit(self,value,match_path=None):
         if not self.session:raise TransportError("FORBIDDEN")
         if self.grant["expiresAt"]<=time.time():raise TransportError("REVOKED")
         v=snapshot_fields(value)
         a=self.grant["adapterId"]
         op="end" if v["state"] in TERMINAL else "snapshot"
-        reply=self._rpc(op,{**self.session,**v,"adapterId":a,"appId":APPS[a],"generation":1,
+        if match_path is not None and "match-v1" not in self.features:raise TransportError("FORBIDDEN")
+        match={"matchTag":match_tag(self._match_key,self._match_root,match_path)} if self.features else {}
+        reply=self._rpc(op,{**self.session,**v,**match,"adapterId":a,"appId":APPS[a],"generation":1,
             "occurredAtMs":int(time.time()*1000),"type":"download","title":"浏览器下载",
             "actions":[],"window":None,"resourceRef":None,"ttlMs":30000})
         if reply.get("accepted") is not True or reply.get("seq")!=v["seq"]:
@@ -219,5 +238,8 @@ class ReadOnlyClient:
         except TransportError:pass
         finally:
             self.session=None
+            self.features=[]
+            self._match_key=None
+            self._match_root=None
             self.owner=None
             self.closed=True

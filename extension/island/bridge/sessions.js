@@ -11,8 +11,8 @@ class WindowBudget {
     take(now){if(now-this.start>=this.window){this.start=now;this.count=0;}return this.count<this.limit&&(++this.count>0);}
 }
 export class BridgeSessions {
-    constructor({clock,wallClock,randomHex,proof,digest,grant,owner,schedule,cancel,emit=()=>{},accept=()=>true,invalidate=()=>{},enabled=()=>true,interval=()=>2000}) {
-        Object.assign(this,{clock,wallClock,randomHex,proof,digest,grant,owner,schedule,cancel,emit,accept,invalidate,enabled,interval});
+    constructor({clock,wallClock,randomHex,proof,digest,grant,owner,schedule,cancel,emit=()=>{},accept=()=>true,invalidate=()=>{},enabled=()=>true,interval=()=>2000,allowMatch=()=>false}) {
+        Object.assign(this,{clock,wallClock,randomHex,proof,digest,grant,owner,schedule,cancel,emit,accept,invalidate,enabled,interval,allowMatch});
         this.challenges=new Map();this.sessions=new Map();this.hellos=new Map();
         this.globalHello=new WindowBudget(8,10000);
         this.globalRequests=new WindowBudget(128,1000);
@@ -28,7 +28,7 @@ export class BridgeSessions {
     }
     _current(s){
         const g=this._grant(s.adapterId,s.profileRef);
-        return g&&g.generation===s.generation&&s.serverOwner===this.owner()&&s.scopes.every(v=>g.scopes.includes(v))?g:null;
+        return g&&g.generation===s.generation&&s.serverOwner===this.owner()&&s.scopes.every(v=>g.scopes.includes(v))&&(!s.features.includes('match-v1')||this.allowMatch(s.adapterId))?g:null;
     }
     _drop(s,reason,notify=false){
         this.sessions.delete(s.id);
@@ -131,19 +131,21 @@ export class BridgeSessions {
         const g=this._grant(c.adapterId,c.profileRef);
         if(!g||g.generation!==c.grantGeneration||c.serverOwner!==this.owner()||c.until<=now||
            !fixedProofEqual(q.clientProof,this.proof(g.key,'client',c)))return error('FORBIDDEN');
-        const allowed=c.adapterId==='manager'?['bridge.inspect']:['downloads.read'];
+        const match=c.adapterId!=='manager'&&this.allowMatch(c.adapterId)&&q.features?.includes('match-v1')&&q.requestedScopes.includes('downloads.read')&&q.requestedScopes.includes('downloads.match')&&g.scopes.includes('downloads.read')&&g.scopes.includes('downloads.match');
+        const allowed=c.adapterId==='manager'?['bridge.inspect']:match?['downloads.read','downloads.match']:['downloads.read'];
         const scopes=q.requestedScopes.filter(x=>allowed.includes(x)&&g.scopes.includes(x));
         if(!scopes.length)return error('FORBIDDEN');
         if(this.sessions.size>=MAX_SESSIONS||[...this.sessions.values()].some(s=>s.profileRef===c.profileRef||s.sender===sender))return error('LIMIT');
         const id=this._id(16);if(this.sessions.has(id))return error('INTERNAL');
-        const s={id,epoch:++this.epoch,sender,serverOwner:c.serverOwner,adapterId:c.adapterId,profileRef:c.profileRef,generation:g.generation,scopes,
+        const s={id,epoch:++this.epoch,sender,serverOwner:c.serverOwner,adapterId:c.adapterId,profileRef:c.profileRef,generation:g.generation,scopes,features:match?['match-v1']:[],
             until:now+Math.max(0,(g.expiresAt-this.wallClock())*1000),idleUntil:now+10000,
             tasks:new Map(),tombs:new Map(),replay:new Map(),budget:new WindowBudget(64,1000)};
         this.sessions.set(id,s);
-        return {ok:true,sessionId:id,epoch:s.epoch,scopes:[...scopes],minIntervalMs:this.interval(),maxActive:32,maxFrameBytes:16384};
+        return {ok:true,sessionId:id,epoch:s.epoch,scopes:[...scopes],minIntervalMs:this.interval(),maxActive:32,maxFrameBytes:16384,...(Object.hasOwn(q,'features')?{features:[...s.features]}:{})};
     }
     _task(s,q,now){
         if(!s.scopes.includes('downloads.read')||q.adapterId!==s.adapterId||q.appId!==APPS[s.adapterId])return error('FORBIDDEN');
+        if(Object.hasOwn(q,'matchTag')&&!s.features.includes('match-v1'))return error('FORBIDDEN');
         const id=q.activityId;
         const old=s.tasks.get(id),tomb=s.tombs.get(id);
         if(tomb||old&&(q.generation!==old.generation||q.seq<=old.seq)||!old&&q.generation!==1)return error('STALE');
@@ -153,7 +155,7 @@ export class BridgeSessions {
         if(terminal&&s.tombs.size>=128){this._drop(s,'LIMIT',true);return error('LIMIT');}
         // No private titles or controls escape this read-only shadow boundary.
         const record={viewId:'bridge:'+ref,adapterId:s.adapterId,type:'download',state:q.state,seq:q.seq,title:'浏览器下载',
-            progress:q.progress,error:q.error,ttlMs:q.ttlMs};
+            progress:q.progress,error:q.error,ttlMs:q.ttlMs,...(s.features.includes('match-v1')?{matchTag:q.matchTag??null}:{})};
         if(!this.accept(s.id,ref,record,terminal))return error('BUSY');
         const task={ref,generation:q.generation,seq:q.seq,until:now+q.ttlMs};
         if(terminal){s.tasks.delete(id);this._tomb(s,id,task);}
