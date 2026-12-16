@@ -6,9 +6,9 @@ export class DownloadPresentation {
     constructor({clock,schedule,cancel,changed=()=>{}}){
         Object.assign(this,{clock,schedule,cancel,changed});
         this.visible=new Set();this.active=new Map();this.terminal=new Map();
-        this.timer=null;this.deadline=null;this.closed=false;
+        this.timer=null;this.deadline=null;this.closed=false;this.matchCache=null;
     }
-    _notify(){if(!this.closed)this.changed();}
+    _notify(){this.matchCache=null;if(!this.closed)this.changed();}
     configure(ids){
         const next=new Set(ids);
         if(next.size===this.visible.size&&[...next].every(id=>this.visible.has(id)))return;
@@ -52,14 +52,22 @@ export class DownloadPresentation {
     }
     reconcile(files=[],{locked=false,sharing=false}={}){
         const out=[],hidden=new Set();
-        if(this.closed||locked||sharing)return {cards:out,hidden};
+        if(this.closed||locked||sharing){this.matchCache=null;return {cards:out,hidden};}
         const now=this.clock(),entries=[];
         const add=(key,record)=>{
             if(this.visible.has(record.adapterId))entries.push({key,record,at:record.observedAt});
         };
         for(const [k,r] of this.active)add(k,r);
         for(const [k,t] of this.terminal)if(t.until>now)add(k,t.record);
-        const pairs=arbitrate(entries,files);
+        // Unrelated UI renders must not repeatedly hash the same evidence.
+        const tagged=entries.filter(e=>e.record.matchKey&&e.record.matchTag);
+        let pairs=new Map();
+        if(tagged.length&&files.length){
+            const old=this.matchCache;
+            if(old&&old.entries.length===tagged.length&&old.files.length===files.length&&
+                tagged.every((e,i)=>e.key===old.entries[i].key&&e.record===old.entries[i].record)&&files.every((e,i)=>e===old.files[i]))pairs=old.pairs;
+            else {pairs=arbitrate(tagged,files);this.matchCache={entries:tagged,files:[...files],pairs};}
+        }else this.matchCache=null;
         for(const e of entries){
             const card=projectBridgeDownload(e.record,{visible:true});
             if(!card)continue;
@@ -72,7 +80,7 @@ export class DownloadPresentation {
     cards(options){return this.reconcile([],options).cards;}
     destroy(){
         if(this.closed)return;
-        this.closed=true;this.visible.clear();this.active.clear();this.terminal.clear();
+        this.closed=true;this.matchCache=null;this.visible.clear();this.active.clear();this.terminal.clear();
         if(this.timer!==null)this.cancel(this.timer);
         this.timer=null;this.deadline=null;
     }

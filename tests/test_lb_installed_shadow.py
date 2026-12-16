@@ -48,14 +48,21 @@ def wait(predicate):
     raise AssertionError("installed shadow channel timeout")
 
 
+match='--match' in sys.argv
 with tempfile.TemporaryDirectory() as directory:
     config=Path(directory)
     env=dict(os.environ,XDG_CONFIG_HOME=directory)
     components=BrowserComponents(config,ROOT)
     installed=components.install("browser.chrome",ORIGIN,confirmed=True,native_verified=True)
     root=config/"liquid-shell/bridge-grants/v1"
+    extra=[]
+    if match:
+        downloads=config/'Downloads';downloads.mkdir()
+        observed=downloads/'sample.bin';observed.write_bytes(b'12345')
+        (config/'user-dirs.dirs').write_text(f'XDG_DOWNLOAD_DIR="{downloads}"\n')
+        extra=[str(observed)]
     server=subprocess.Popen(["gjs","-m",str(ROOT/"tests/lb_shadow_fixture.js"),
-        str(ROOT/"integrations/native-host/grant_snapshot.py"),str(root),"visible"],env=env,stdout=subprocess.PIPE,bufsize=0)
+        str(ROOT/"integrations/native-host/grant_snapshot.py"),str(root),"visible",*extra],env=env,stdout=subprocess.PIPE,bufsize=0)
     bus=Gio.DBusConnection.new_for_address_sync(os.environ["DBUS_SESSION_BUS_ADDRESS"],
         Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT|Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,None,None)
     procs=[]
@@ -64,7 +71,7 @@ with tempfile.TemporaryDirectory() as directory:
         procs.append(p);return p
     try:
         wait(lambda:not call(bus,"GetBridgeStatus")["enabled"])
-        code=components.begin_pairing("browser.chrome",confirmed=True)["code"]
+        code=components.begin_pairing("browser.chrome",confirmed=True,match=match)["code"]
         p=host();send(p,{"v":1,"op":"pair","code":code})
         paired=receive(p)
         assert paired["op"]=="paired",paired
@@ -72,14 +79,21 @@ with tempfile.TemporaryDirectory() as directory:
         assert p.wait(timeout=5)==0
         wait(lambda:call(bus,"GetBridgeStatus")["enabled"])
         p=host();send(p,{"v":1,"op":"connect","token":token})
-        assert receive(p)["op"]=="connected"
-        send(p,update(1,"running"))
+        connected=receive(p)
+        assert connected["op"]=="connected"
+        assert connected.get("features",[])==(["match-v1"] if match else [])
+        payload=update(1,"running")
+        if match:payload["data"]["matchPath"]=str(observed)
+        send(p,payload)
         assert receive(p)["seq"]==1
         assert call(bus,"GetBridgeStatus")["active"]==1
         assert call(bus,"ListActivities")==[]
         rows=wait_cards(server,lambda cards:len(cards)==1 and cards[0].get("progress")==0.5)
         assert rows[0]["actions"]==[] and rows[0]["sourceLabel"]=="Chrome"
         assert "filePath" not in rows[0]
+        if match:
+            assert rows[0]["id"]=="fixture:observed-download",rows
+            assert str(observed) not in json.dumps(rows)
         # Revoke from the trusted local owner while the real host is waiting.
         assert components.pairing.revoke_adapter_local("browser.chrome",confirmed=True)==1
         revoked=receive(p,6)

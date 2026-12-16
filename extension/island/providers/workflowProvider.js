@@ -68,6 +68,12 @@ export class WorkflowProvider {
         this._weatherIntervalMs = nextInterval;
         this._weatherAlerts = nextAlerts;
 
+        const existingDownloads=this._features.get('downloads');
+        this._downloadEvidenceEnabled=options.downloadEvidence===true;
+        if(existingDownloads){
+            if(this._downloadEvidenceEnabled)existingDownloads.evidence??=new Map();
+            else {existingDownloads.evidence?.clear();existingDownloads.evidence=null;}
+        }
         const starters = {
             downloads: scope => this._watchFiles(scope, false),
             screenshots: scope => this._watchFiles(scope, true),
@@ -119,7 +125,7 @@ export class WorkflowProvider {
     // Private existing observer evidence, not included in public activity data.
     downloadEvidence(){
         const scope=this._features.get('downloads');
-        if(!scope?.evidence)return [];
+        if(!scope?.evidence||scope.cards.size>64||scope.evidence.size!==scope.cards.size)return [];
         return [...scope.evidence.values()].filter(e=>scope.cards.has(e.id));
     }
 
@@ -148,7 +154,7 @@ export class WorkflowProvider {
             return;
         const directory = Gio.File.new_for_path(path);
         const tracked = new Map();
-        if(!screenshots)scope.evidence=new Map();
+        if(!screenshots&&this._downloadEvidenceEnabled)scope.evidence=new Map();
         let monitorScope;
         scope.defer(() => monitorScope?.destroy());
         scope.defer(() => {tracked.clear();scope.evidence?.clear();});
@@ -192,7 +198,7 @@ export class WorkflowProvider {
                 actions: entry.temporary ? [{id: 'open-folder', label: '目录'}] :
                     [{id: 'open-file', label: '打开'}, {id: 'open-folder', label: '目录'}],
             };
-            if(!screenshots){
+            if(!screenshots&&scope.evidence){
                 // Only actual regular-file observation, including actual rename target.
                 if(scope.evidence.size<65||scope.evidence.has(entry.id))scope.evidence.set(entry.id,{id:entry.id,root:path,path:fullPath,at:GLib.get_monotonic_time()/1000});
             }
