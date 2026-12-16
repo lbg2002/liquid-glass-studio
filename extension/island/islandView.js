@@ -265,7 +265,7 @@ export class IslandView {
 
         this._button.connect('clicked', (_btn, clickedBtn) => {
             if (clickedBtn === Clutter.BUTTON_MIDDLE) {
-                this._callbacks.onTogglePlay?.(this._activity?.busName);
+                this._callbacks.onTogglePlay?.(this._activity?.busName,this._activity?.owner);
                 return;
             }
             if (clickedBtn === Clutter.BUTTON_SECONDARY) {
@@ -873,19 +873,19 @@ export class IslandView {
         const [prevBtn] = makeMediaBtn(
             'media-skip-backward-symbolic',
             'ls-island-mini-ctrl',
-            () => this._callbacks.onPrevious?.(rec.activity?.busName),
+            () => this._callbacks.onPrevious?.(rec.activity?.busName,rec.activity?.owner),
             15,
         );
         const [playBtn, playIcon] = makeMediaBtn(
             'media-playback-start-symbolic',
             'ls-island-mini-play',
-            () => this._callbacks.onTogglePlay?.(rec.activity?.busName),
+            () => this._callbacks.onTogglePlay?.(rec.activity?.busName,rec.activity?.owner),
             17,
         );
         const [nextBtn] = makeMediaBtn(
             'media-skip-forward-symbolic',
             'ls-island-mini-ctrl',
-            () => this._callbacks.onNext?.(rec.activity?.busName),
+            () => this._callbacks.onNext?.(rec.activity?.busName,rec.activity?.owner),
             15,
         );
         rec.prevBtn = prevBtn;
@@ -984,6 +984,7 @@ export class IslandView {
             this._draggingCard = {
                 id: target.id,
                 busName: target.busName || '',
+                owner: target.owner || '',
                 trackId: target.trackId || '',
                 cardRec: rec,
                 button: event.get_button(),
@@ -1076,6 +1077,9 @@ export class IslandView {
 
         const canControl = Boolean(act.canControl);
         rec.mediaBox.visible = canControl;
+        rec.prevBtn.visible=act.canPrevious!==false;
+        rec.playBtn.visible=act.canPlayPause!==false;
+        rec.nextBtn.visible=act.canNext!==false;
         if (last.playing !== act.playing) {
             last.playing = act.playing;
             rec.playIcon.icon_name = act.playing
@@ -1358,7 +1362,7 @@ export class IslandView {
             return 0;
         let pos = activity.positionMs || 0;
         if (activity.playing && activity.updatedAtMs > 0)
-            pos += Math.max(0, Date.now() - activity.updatedAtMs);
+            pos += Math.max(0, Date.now() - activity.updatedAtMs)*(Number.isFinite(activity.rate)?activity.rate:1);
         if (activity.durationMs > 0)
             pos = Math.min(pos, activity.durationMs);
         return Math.max(0, pos);
@@ -1467,15 +1471,14 @@ export class IslandView {
             act &&
             act.id === drag.id &&
             (act.busName || '') === drag.busName &&
+            (act.owner || '') === drag.owner &&
             (act.trackId || '') === drag.trackId &&
             act.canSeek !== false,
         );
         const dur = sameTarget ? (act.durationMs || 0) : 0;
         if (dur > 0) {
             const targetMs = Math.round(dur * drag.frac);
-            act.positionMs = targetMs;
-            act.updatedAtMs = Date.now();
-            this._callbacks.onSeek?.(targetMs, drag.busName);
+            this._callbacks.onSeek?.(targetMs,drag.busName,drag.owner,drag.trackId);
         }
     }
 
@@ -2079,7 +2082,7 @@ export class IslandView {
                 if (this._button?.contains(targetActor)) {
                     const btn = type === Clutter.EventType.BUTTON_PRESS ? event.get_button() : Clutter.BUTTON_PRIMARY;
                     if (btn === Clutter.BUTTON_MIDDLE) {
-                        this._callbacks.onTogglePlay?.(this._activity?.busName);
+                        this._callbacks.onTogglePlay?.(this._activity?.busName,this._activity?.owner);
                         return Clutter.EVENT_STOP;
                     }
                     if (btn === Clutter.BUTTON_SECONDARY) {
@@ -2748,6 +2751,7 @@ export class IslandView {
             const sameTarget = Boolean(
                 match &&
                 (match.busName || '') === this._draggingCard.busName &&
+                (match.owner || '') === this._draggingCard.owner &&
                 (match.trackId || '') === this._draggingCard.trackId &&
                 match.canSeek !== false &&
                 match.durationMs > 0,

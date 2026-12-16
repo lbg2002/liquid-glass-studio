@@ -2,6 +2,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 import {enrichBrowserMedia} from '../islandLogic.js';
+import {estimatePosition,updateMedia,permits} from '../bridge/media.js';
 
 const MPRIS_PREFIX = 'org.mpris.MediaPlayer2.';
 const MPRIS_PATH = '/org/mpris/MediaPlayer2';
@@ -15,12 +16,14 @@ export class MprisProvider {
         this._running = false;
         this._players = new Map(); // busName -> record
         this._nameOwnerSubId = 0;
+        this._epoch=0;this._pending=new Map();
     }
 
     start() {
         if (this._running)
             return;
         this._running = true;
+        const epoch=++this._epoch;
 
         this._nameOwnerSubId = Gio.DBus.session.signal_subscribe(
             'org.freedesktop.DBus',
@@ -30,15 +33,14 @@ export class MprisProvider {
             null,
             Gio.DBusSignalFlags.NONE,
             (_conn, _sender, _path, _iface, _signal, params) => {
-                if (!this._running)
+                if (!this._running||epoch!==this._epoch)
                     return;
                 const [name, oldOwner, newOwner] = params.deepUnpack();
                 if (!name?.startsWith(MPRIS_PREFIX))
                     return;
-                if (oldOwner)
-                    this._removePlayer(name);
-                if (newOwner)
-                    this._addPlayer(name);
+                this._pending.delete(name);
+                if (oldOwner)this._removePlayer(name);
+                if (newOwner)this._addPlayer(name,newOwner);
             },
         );
 
@@ -53,14 +55,14 @@ export class MprisProvider {
             1500,
             null,
             (conn, res) => {
-                if (!this._running)
+                if (!this._running||epoch!==this._epoch)
                     return;
                 try {
                     const reply = conn.call_finish(res);
                     const [names] = reply.deepUnpack();
                     for (const name of names) {
                         if (name.startsWith(MPRIS_PREFIX))
-                            this._addPlayer(name);
+                            this._resolvePlayer(name);
                     }
                 } catch (_e) {
                     // ignore D-Bus discovery error
@@ -88,7 +90,14 @@ export class MprisProvider {
                     appId: rec.busName.slice(MPRIS_PREFIX.length),
                     desktopEntry: rec.desktopEntry,
                     trackId: rec.trackId,
-                    canSeek: rec.canSeek,
+                    owner: rec.owner,
+                    canSeek: permits(rec,'Seek',rec.owner,rec.trackId),
+                    canPlayPause: permits(rec,'PlayPause',rec.owner),
+                    canNext: permits(rec,'Next',rec.owner),
+                    canPrevious: permits(rec,'Previous',rec.owner),
+                    canRaise: rec.canRaise,
+                    album: rec.album,
+                    rate: rec.rate,
                     title: web.matched ? (web.title || rec.title) : rec.title,
                     subtitle: web.matched ? (web.subtitle || rec.artist) : rec.artist,
                     lyric: '',
@@ -104,7 +113,7 @@ export class MprisProvider {
                     durationMs: rec.durationMs,
                     updatedAtMs: rec.updatedAtMs,
                     priority: rec.playing ? 50 : 10,
-                    canControl: true,
+                    canControl: rec.canControl===true,
                 };
             });
     }
@@ -123,16 +132,28 @@ export class MprisProvider {
             this._onChanged?.();
     }
 
-    _addPlayer(busName) {
+    _resolvePlayer(busName){
+        if(!this._running||this._players.has(busName)||this._pending.has(busName))return;
+        const token={};this._pending.set(busName,token);
+        Gio.DBus.session.call('org.freedesktop.DBus','/org/freedesktop/DBus','org.freedesktop.DBus','GetNameOwner',new GLib.Variant('(s)',[busName]),null,Gio.DBusCallFlags.NO_AUTO_START,1000,null,(conn,res)=>{
+            if(!this._running||this._pending.get(busName)!==token)return;
+            this._pending.delete(busName);
+            try{const [owner]=conn.call_finish(res).deepUnpack();this._addPlayer(busName,owner);}catch{}
+        });
+    }
+
+    _addPlayer(busName,owner) {
+        if(typeof owner!=='string'||!owner.startsWith(':'))return;
         if (this._players.has(busName))
             return;
 
         const rec = {
-            busName,
+            busName,owner,
             identity: '',
             desktopEntry: '',
             trackId: '',
-            canSeek: true,
+            canSeek:false,canControl:false,canPlay:false,canPause:false,canNext:false,canPrevious:false,canRaise:false,
+            rate:1,album:'',queryPending:false,queryAgain:false,revision:0,cancellable:new Gio.Cancellable(),
             title: '',
             artist: '',
             artUrl: '',
@@ -146,21 +167,25 @@ export class MprisProvider {
         };
 
         rec.propSubId = Gio.DBus.session.signal_subscribe(
-            busName,
+            owner,
             DBUS_PROPS_IFACE,
             'PropertiesChanged',
             MPRIS_PATH,
             null,
             Gio.DBusSignalFlags.NONE,
             (_conn, _sender, _path, _iface, _signal, params) => {
-                if (!this._running || !this._players.has(busName))
+                if (!this._running || this._players.get(busName)!==rec || _sender!==rec.owner)
                     return;
-                const [ifaceName, changed] = params.recursiveUnpack();
+                const [ifaceName, changed, invalidated=[]] = params.recursiveUnpack();
                 if (ifaceName === MPRIS_PLAYER_IFACE) {
-                    this._applyChangedProps(rec, changed);
-                    this._queryPosition(rec);
+                    rec.revision++;
+                    const result=updateMedia(rec,changed,invalidated);
+                    if(result.refresh)this._queryPosition(rec);
+                    this._emit();
                 } else if (ifaceName === MPRIS_ROOT_IFACE) {
                     let dirty = false;
+                    if(invalidated.includes('CanRaise')){rec.canRaise=false;dirty=true;}
+                    if(typeof changed.CanRaise==='boolean'){rec.canRaise=changed.CanRaise;dirty=true;}
                     if (typeof changed.Identity === 'string') {
                         rec.identity = changed.Identity;
                         dirty = true;
@@ -176,14 +201,14 @@ export class MprisProvider {
         );
 
         rec.seekSubId = Gio.DBus.session.signal_subscribe(
-            busName,
+            owner,
             MPRIS_PLAYER_IFACE,
             'Seeked',
             MPRIS_PATH,
             null,
             Gio.DBusSignalFlags.NONE,
             (_conn, _sender, _path, _iface, _signal, params) => {
-                if (!this._running || !this._players.has(busName))
+                if (!this._running || this._players.get(busName)!==rec || _sender!==rec.owner)
                     return;
                 const [posUsec] = params.deepUnpack();
                 rec.positionSequence = (rec.positionSequence || 0) + 1;
@@ -201,6 +226,7 @@ export class MprisProvider {
         const rec = this._players.get(busName);
         if (!rec)
             return;
+        rec.cancellable.cancel();
         if (rec.propSubId)
             Gio.DBus.session.signal_unsubscribe(rec.propSubId);
         if (rec.seekSubId)
@@ -210,8 +236,9 @@ export class MprisProvider {
     }
 
     _fetchInitialProps(rec) {
+        const revision=rec.revision;
         Gio.DBus.session.call(
-            rec.busName,
+            rec.owner,
             MPRIS_PATH,
             DBUS_PROPS_IFACE,
             'GetAll',
@@ -219,7 +246,7 @@ export class MprisProvider {
             null,
             Gio.DBusCallFlags.NO_AUTO_START,
             1200,
-            null,
+            rec.cancellable,
             (conn, res) => {
                 if (!this._running || this._players.get(rec.busName)!==rec)
                     return;
@@ -229,6 +256,8 @@ export class MprisProvider {
                         rec.identity = props.Identity;
                     if (typeof props.DesktopEntry === 'string')
                         rec.desktopEntry = props.DesktopEntry;
+                    if(typeof props.CanRaise==='boolean')rec.canRaise=props.CanRaise;
+                    this._emit();
                 } catch (_e) {
                     // ignore optional root metadata failure
                 }
@@ -236,7 +265,7 @@ export class MprisProvider {
         );
 
         Gio.DBus.session.call(
-            rec.busName,
+            rec.owner,
             MPRIS_PATH,
             DBUS_PROPS_IFACE,
             'GetAll',
@@ -244,13 +273,14 @@ export class MprisProvider {
             null,
             Gio.DBusCallFlags.NO_AUTO_START,
             1200,
-            null,
+            rec.cancellable,
             (conn, res) => {
                 if (!this._running || this._players.get(rec.busName)!==rec)
                     return;
                 try {
                     const [props] = conn.call_finish(res).recursiveUnpack();
-                    this._applyChangedProps(rec, props);
+                    if(rec.revision!==revision)return;
+                    updateMedia(rec,props);
                     if (typeof props.Position === 'number') {
                         rec.positionMs = Math.max(0, Math.round(props.Position / 1000));
                         rec.updatedAtMs = Date.now();
@@ -264,10 +294,12 @@ export class MprisProvider {
     }
 
     _queryPosition(rec) {
+        if(rec.queryPending){rec.queryAgain=true;return;}
+        rec.queryPending=true;
         const sequence = rec.positionSequence = (rec.positionSequence || 0) + 1;
         const track = rec.trackId;
         Gio.DBus.session.call(
-            rec.busName,
+            rec.owner,
             MPRIS_PATH,
             DBUS_PROPS_IFACE,
             'Get',
@@ -275,10 +307,11 @@ export class MprisProvider {
             null,
             Gio.DBusCallFlags.NO_AUTO_START,
             1000,
-            null,
+            rec.cancellable,
             (conn, res) => {
                 if (!this._running || this._players.get(rec.busName)!==rec)
                     return;
+                rec.queryPending=false;
                 try {
                     if (sequence !== rec.positionSequence || track !== rec.trackId) return;
                     const [val] = conn.call_finish(res).deepUnpack();
@@ -287,8 +320,10 @@ export class MprisProvider {
                     rec.updatedAtMs = Date.now();
                 } catch (_e) {
                     // Some players omit Position
+                } finally {
+                    if(rec.queryAgain){rec.queryAgain=false;this._queryPosition(rec);}
+                    this._emit();
                 }
-                this._emit();
             },
         );
     }
@@ -299,113 +334,35 @@ export class MprisProvider {
             this._queryPosition(rec);
     }
 
-    _applyChangedProps(rec, props) {
-        if (!props || typeof props !== 'object')
-            return;
-        if (typeof props.PlaybackStatus === 'string')
-            rec.playing = props.PlaybackStatus === 'Playing';
-        if (typeof props.CanSeek === 'boolean')
-            rec.canSeek = props.CanSeek;
-        if (props.Metadata && typeof props.Metadata === 'object') {
-            const md = props.Metadata;
-            const title = typeof md['xesam:title'] === 'string' ? md['xesam:title'].trim() : '';
-            const artistRaw = md['xesam:artist'];
-            const artist = Array.isArray(artistRaw)
-                ? artistRaw.filter(Boolean).join(' / ')
-                : (typeof artistRaw === 'string' ? artistRaw : '');
-            const artUrl = typeof md['mpris:artUrl'] === 'string' ? md['mpris:artUrl'].trim() : '';
-            const url = typeof md['xesam:url'] === 'string' ? md['xesam:url'].trim() : '';
-            const lenUsec = Number(md['mpris:length'] || 0);
-            const trackIdRaw = md['mpris:trackid'];
-            const trackId = typeof trackIdRaw === 'string' ? trackIdRaw.trim() : '';
-            rec.title = title;
-            rec.artist = artist;
-            rec.artUrl = artUrl;
-            rec.url = url;
-            rec.trackId = trackId;
-            rec.durationMs = lenUsec > 0 ? Math.round(lenUsec / 1000) : 0;
-        }
-        rec.updatedAtMs = Date.now();
+    _callMethod(rec, iface, method, params=null) {
+        if(!this._running||this._players.get(rec.busName)!==rec)return false;
+        Gio.DBus.session.call(rec.owner,MPRIS_PATH,iface,method,params,null,Gio.DBusCallFlags.NO_AUTO_START,1500,rec.cancellable,
+            (conn,res)=>{try{conn.call_finish(res);}catch{}});
+        return true;
     }
 
-    _callMethod(busName, iface, method, params = null) {
-        if (!busName)
-            return;
-        Gio.DBus.session.call(
-            busName,
-            MPRIS_PATH,
-            iface,
-            method,
-            params,
-            null,
-            Gio.DBusCallFlags.NO_AUTO_START,
-            1500,
-            null,
-            (conn, res) => {
-                try {
-                    conn.call_finish(res);
-                } catch (_e) {
-                    // ignore transient D-Bus player errors
-                }
-            },
-        );
+    seekTo(busName,targetMs,owner,track) {
+        const rec=this._players.get(busName);
+        if(!permits(rec,'SetPosition',owner,track)||!Number.isFinite(targetMs)||rec.durationMs<=0)return false;
+        const clampedMs=Math.max(0,Math.min(rec.durationMs,Math.round(targetMs)));
+        // Don't optimistically alter source state; wait for Seeked or next query.
+        rec.positionSequence=(rec.positionSequence||0)+1;
+        return this._callMethod(rec,MPRIS_PLAYER_IFACE,'SetPosition',new GLib.Variant('(ox)',[track,clampedMs*1000]));
     }
-
-    seekTo(busName, targetMs) {
-        const rec = this._players.get(busName);
-        if (!rec)
-            return;
-        const clampedMs = Math.max(0, Math.min(rec.durationMs || targetMs, Math.round(targetMs)));
-        let curMs = rec.positionMs || 0;
-        if (rec.playing && rec.updatedAtMs > 0)
-            curMs += Math.max(0, Date.now() - rec.updatedAtMs);
-
-        rec.positionSequence = (rec.positionSequence || 0) + 1;
-        rec.positionMs = clampedMs;
-        rec.updatedAtMs = Date.now();
-        this._emit();
-
-        if (rec.trackId && rec.trackId.startsWith('/')) {
-            this._callMethod(
-                busName,
-                MPRIS_PLAYER_IFACE,
-                'SetPosition',
-                new GLib.Variant('(ox)', [rec.trackId, Math.round(clampedMs * 1000)]),
-            );
-        } else {
-            const deltaUsec = Math.round((clampedMs - curMs) * 1000);
-            this._callMethod(
-                busName,
-                MPRIS_PLAYER_IFACE,
-                'Seek',
-                new GLib.Variant('(x)', [deltaUsec]),
-            );
-        }
-    }
-
-    playPause(busName) {
-        this._callMethod(busName, MPRIS_PLAYER_IFACE, 'PlayPause');
-    }
-
-    next(busName) {
-        this._callMethod(busName, MPRIS_PLAYER_IFACE, 'Next');
-    }
-
-    previous(busName) {
-        this._callMethod(busName, MPRIS_PLAYER_IFACE, 'Previous');
-    }
-
-    raise(busName) {
-        this._callMethod(busName, MPRIS_ROOT_IFACE, 'Raise');
-    }
+    playPause(busName,owner){const rec=this._players.get(busName);return permits(rec,'PlayPause',owner)&&this._callMethod(rec,MPRIS_PLAYER_IFACE,'PlayPause');}
+    next(busName,owner){const rec=this._players.get(busName);return permits(rec,'Next',owner)&&this._callMethod(rec,MPRIS_PLAYER_IFACE,'Next');}
+    previous(busName,owner){const rec=this._players.get(busName);return permits(rec,'Previous',owner)&&this._callMethod(rec,MPRIS_PLAYER_IFACE,'Previous');}
+    raise(busName,owner){const rec=this._players.get(busName);return permits(rec,'Raise',owner)&&this._callMethod(rec,MPRIS_ROOT_IFACE,'Raise');}
 
     destroy() {
         this._running = false;
+        this._epoch++;this._pending.clear();
         if (this._nameOwnerSubId) {
             Gio.DBus.session.signal_unsubscribe(this._nameOwnerSubId);
             this._nameOwnerSubId = 0;
         }
         for (const rec of this._players.values()) {
+            rec.cancellable.cancel();
             if (rec.propSubId)
                 Gio.DBus.session.signal_unsubscribe(rec.propSubId);
             if (rec.seekSubId)

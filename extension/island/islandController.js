@@ -126,11 +126,11 @@ export class IslandController {
                 this._preferredId = this._preferredId === act.id ? null : act.id;
                 this._recompute(true);
             },
-            onTogglePlay: busName => this._togglePlay(busName),
-            onNext: busName => this._nextTrack(busName),
-            onPrevious: busName => this._prevTrack(busName),
+            onTogglePlay: (busName,owner) => this._togglePlay(busName,owner),
+            onNext: (busName,owner) => this._nextTrack(busName,owner),
+            onPrevious: (busName,owner) => this._prevTrack(busName,owner),
             onRaiseApp: (act,origin) => this._raiseApp(act,origin),
-            onSeek: (targetMs, busName) => this._seekTo(targetMs, busName),
+            onSeek: (targetMs,busName,owner,track) => this._seekTo(targetMs,busName,owner,track),
             onExpandRefresh: () => this._refreshAllMediaPositions(),
             onActivateNotification: (notifId,origin) => this._notifications.activate(notifId,origin),
             onInvokeNotifAction: (notifId, idx, origin) => this._notifications.invokeAction(notifId,idx,origin),
@@ -993,28 +993,23 @@ export class IslandController {
         }
     }
 
-    _togglePlay(busName = null) {
-        const target = busName || this._current?.busName;
-        if (target)
-            this._mpris.playPause(target);
+    _togglePlay(busName=null,owner=null) {
+        const target=busName||this._current?.busName;
+        if(target)this._mpris.playPause(target,busName?owner:this._current?.owner);
     }
 
-    _nextTrack(busName = null) {
-        const target = busName || this._current?.busName;
-        if (target)
-            this._mpris.next(target);
+    _nextTrack(busName=null,owner=null) {
+        const target=busName||this._current?.busName;
+        if(target)this._mpris.next(target,busName?owner:this._current?.owner);
     }
 
-    _prevTrack(busName = null) {
-        const target = busName || this._current?.busName;
-        if (target)
-            this._mpris.previous(target);
+    _prevTrack(busName=null,owner=null) {
+        const target=busName||this._current?.busName;
+        if(target)this._mpris.previous(target,busName?owner:this._current?.owner);
     }
 
-    _seekTo(targetMs, busName = null) {
-        const target = busName || this._current?.busName;
-        if (target)
-            this._mpris.seekTo(target, targetMs);
+    _seekTo(targetMs,busName,owner,track) {
+        if(busName)this._mpris.seekTo(busName,targetMs,owner,track);
     }
 
     _activateByDesktopEntry(desktopEntry) {
@@ -1107,7 +1102,7 @@ export class IslandController {
         if (this._catalog.launchOrActivate(target))
             return;
         if (target.busName)
-            this._mpris.raise(target.busName);
+            this._mpris.raise(target.busName,target.owner);
     }
 
     destroy() {

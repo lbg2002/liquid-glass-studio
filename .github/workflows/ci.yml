@@ -51,6 +51,7 @@ jobs:
           gjs -m tests/test_lb_match_feature.js
           gjs -m tests/test_lb_local_arbitration.js
           gjs -m tests/test_lb_calendar.js
+          gjs -m tests/test_lb_mpris.js
           /usr/bin/python3 tests/test_lb_match_path.py
           gjs -m tests/test_lb_presentation.js
           /usr/bin/python3 tests/test_lb_grants.py

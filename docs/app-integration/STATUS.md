@@ -36,7 +36,7 @@
 | LB-14 | 主动网页分享 | planned | A03、A06 | — |
 | LB-15 | 日历共享视图与提醒 | partial (opt-in shared signals + private reminders; CI pending; real GNOME blocked) | A08 | [证据](evidence/LB-15-2026-12-16.md) |
 | LB-16 | EDS 选源、编辑和日历打开 | planned | A08、A12 | — |
-| LB-17 | 媒体能力与多播放器 | planned | A09 | — |
+| LB-17 | 媒体能力与多播放器 | partial (owner-bound native controls, capabilities and rate-aware progress; CI pending) | A09 | [证据](evidence/LB-17-2026-12-16.md) |
 | LB-18 | 桌面通知与系统任务 | planned | A09 | — |
 | LB-19 | 通用任务 SDK 与研发集成 | planned | A10 | — |
 | LB-20 | 本地智能体与自研应用 | planned | A04、A10 | — |
