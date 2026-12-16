@@ -18,6 +18,7 @@ class CenterTests(unittest.TestCase):
         self.assertIsNone(decode_status('{"protocol":1,"enabled":true,"sessions":999}'))
         self.assertIsNone(decode_status('{"protocol":true,"enabled":true,"sessions":0,"challenges":0,"active":0}'))
         self.assertEqual(decode_status('{"protocol":1,"enabled":false,"sessions":0,"challenges":0,"active":0,"secret":"x"}')["active"],0)
+        self.assertEqual(decode_status('{"protocol":1,"enabled":false,"sessions":0,"challenges":0,"active":0,"reason":"helper-unavailable"}')["reason"],"helper-unavailable")
         self.assertIsNone(read_prefs('{"v":1,"apps":{"browser.chrome":{"secret":"x"}}}'))
         self.assertEqual(read_prefs("{}"),{"v":1,"apps":{}})
         self.assertEqual(browser_origin("a"*32),"chrome-extension://"+"a"*32+"/")

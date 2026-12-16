@@ -6,22 +6,19 @@ import {BridgeCore} from './core.js';
 import {resolveBridgeInterval} from './scheduler.js';
 import {ShadowChannel} from './shadowChannel.js';
 
-function helperPath(extensionPath){
-    // Installed extension is a symlink to the trusted source checkout.
-    // Resolve only this built-in sibling; no arbitrary settings/argv path.
-    const file=Gio.File.new_for_path(extensionPath);
-    const info=file.query_info('standard::symlink-target',Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS,null);
-    const target=info.get_symlink_target();
-    const ext=target?(GLib.path_is_absolute(target)?target:GLib.build_filenamev([GLib.path_get_dirname(extensionPath),target])):extensionPath;
-    return GLib.build_filenamev([GLib.path_get_dirname(ext),'integrations','native-host','grant_snapshot.py']);
-}
+import {resolveBridgeHelper} from './helperPath.js';
+
 export class BridgeRuntime {
     constructor(onChanged,{provider,extensionPath}){
         this.scope=new ProviderScope();this.provider=provider;this.onChanged=onChanged;
         this.core=new BridgeCore({newScope:()=>new ProviderScope(),
             clock:()=>GLib.get_monotonic_time()/1000,onChanged});
         this.sleeping=false;this.channel=null;this.context={};this.prefs=null;
-        this.helper=helperPath(extensionPath);
+        this.helper=null;this.helperPending=true;
+        void resolveBridgeHelper(extensionPath,this.scope.cancellable).then(path=>{
+            if(!this.scope.active)return;
+            this.helperPending=false;this.helper=path;this._syncChannel();this.onChanged();
+        });
         const sync=()=>{this.suspended=this.sleeping||Boolean(Main.sessionMode.isLocked||Main.sessionMode.isGreeter);
             this.core.setSuspended(this.suspended);this._syncChannel();};
         this.scope.connect(Main.sessionMode,'updated',sync);
@@ -32,12 +29,14 @@ export class BridgeRuntime {
         sync();
     }
     _stopChannel(){
-        if(!this.channel)return;
+        if(!this.channel){this.provider.setBridgeUnavailable(null);return;}
         this.provider.setBridge(null);this.channel.destroy();this.channel=null;this.onChanged();
     }
     _syncChannel(){
         const ids=this.prefs?.adapters??[];
         if(this.suspended||!this.prefs?.enabled||!ids.length){this._stopChannel();return;}
+        if(this.helperPending)return;
+        if(!this.helper){this.provider.setBridgeUnavailable('helper-unavailable');return;}
         const intervals=ids.map(id=>resolveBridgeInterval({...this.context,user:this.prefs.power,app:this.prefs.prefs?.apps?.[id]?.power??'auto'}));
         if(!this.channel){
             this.channel=new ShadowChannel({helper:this.helper,owner:()=>this.provider.bridgeOwner(),

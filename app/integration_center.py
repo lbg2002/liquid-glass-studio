@@ -28,7 +28,9 @@ def decode_status(raw):
     for key,maximum in (("sessions",8),("challenges",8),("active",64)):
         if type(doc.get(key)) is not int or not 0<=doc[key]<=maximum:
             return None
-    return {k:doc[k] for k in ("protocol","enabled","sessions","challenges","active")}
+    result={k:doc[k] for k in ("protocol","enabled","sessions","challenges","active")}
+    if not result["enabled"] and doc.get("reason")=="helper-unavailable":result["reason"]="helper-unavailable"
+    return result
 
 def read_prefs(raw):
     try:
@@ -237,7 +239,7 @@ class IntegrationCenter(Gtk.Box):
             elif self._status is None:
                 summary=self._online
             elif not self._status["enabled"]:
-                summary="外部通道未开放"
+                summary="外部通道未开放 · 缺少本地 Host 组件" if self._status.get("reason")=="helper-unavailable" else "外部通道未开放"
             else:
                 summary=f'通道可用 · {self._status["sessions"]} 个会话 · {self._status["active"]} 个活动（未认证的汇总）'
             self.summary.set_subtitle(summary)

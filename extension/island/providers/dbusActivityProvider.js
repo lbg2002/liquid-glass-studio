@@ -88,7 +88,7 @@ export class DbusActivityProvider {
         // Optional trusted injection; production has no credential loader yet.
         this._bridge = typeof onChangedOrOpts === 'object' ? onChangedOrOpts?.bridge ?? null : null;
         this._running = false;
-        this._bridgeOwner = false;
+        this._bridgeOwner = false;this._bridgeUnavailable=null;
         this._activities = new Map(); // appId -> record
         this._ttlTimers = new Map();  // appId -> sourceId
         this._dbusImpl = null;
@@ -155,7 +155,9 @@ export class DbusActivityProvider {
 
     bridgeOwner() {return this._running&&this._bridgeOwner?Gio.DBus.session.get_unique_name():null;}
 
+    setBridgeUnavailable(reason){this._bridgeUnavailable=reason==='helper-unavailable'?reason:null;}
     setBridge(bridge) {
+        this._bridgeUnavailable=null;
         if(this._bridge===bridge)return;
         this._bridge?.destroy();
         this._bridge=bridge;
@@ -451,7 +453,7 @@ export class DbusActivityProvider {
     }
 
     GetBridgeStatusAsync(_params, invocation) {
-        const status=this.bridgeOwner()&&this._bridge?this._bridge.status():{enabled:false,protocol:1,sessions:0,challenges:0,active:0};
+        const status=this.bridgeOwner()&&this._bridge?this._bridge.status():{enabled:false,protocol:1,sessions:0,challenges:0,active:0,...(this.bridgeOwner()&&this._bridgeUnavailable?{reason:this._bridgeUnavailable}:{})};
         invocation.return_value(new GLib.Variant('(s)',[JSON.stringify(status)]));
     }
 
@@ -583,7 +585,7 @@ export class DbusActivityProvider {
 
     destroy() {
         this._bridge?.destroy();
-        this._bridge=null;
+        this._bridge=null;this._bridgeUnavailable=null;
         this._running = false;
         this._bridgeOwner=false;
         if(this._agentResultExpiryId){GLib.source_remove(this._agentResultExpiryId);this._agentResultExpiryId=0;}

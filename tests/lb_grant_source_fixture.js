@@ -13,13 +13,19 @@ function changed(){
         try{
             const g=source.get('browser.chrome',profile),s=source.status();
             if(stage===0&&g){
-                check(s.monitors===2&&s.child===0,'loaded via private helper');
+                check(s.monitors===3&&s.child===0,'loaded via private helper');
                 stage=1;
-                // Atomic removal from the exact watched directory.
+                // Replace the parent directory inode; old root watch is stale.
+                const parent=Gio.File.new_for_path(root).get_parent();
+                parent.move(parent.get_parent().get_child('bridge-grants-old'),Gio.FileCopyFlags.NONE,null,null);
+            }else if(stage===1&&!g&&s.state!=='ready'){
+                check(s.count===0,'authority revoked after parent replacement');stage=2;
+                const parent=Gio.File.new_for_path(root).get_parent();
+                parent.get_parent().get_child('bridge-grants-old').move(parent,Gio.FileCopyFlags.NONE,null,null);
+            }else if(stage===2&&g&&s.state==='ready'){
+                stage=4;
                 Gio.File.new_for_path(root+'/'+profile+'.json').delete(null);
-            }else if(stage===1&&s.state==='loading'){
-                check(!g,'revoke before reading');stage=2;
-            }else if(stage>=1&&s.state==='ready'&&!g){
+            }else if(stage===4&&s.state==='ready'&&!g){
                 stage=3;
                 source.configure([]);
                 const off=source.status();

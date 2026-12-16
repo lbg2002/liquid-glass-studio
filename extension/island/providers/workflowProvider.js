@@ -167,7 +167,7 @@ export class WorkflowProvider {
         const queue=new FileWorkQueue({clock,
             schedule:(ms,cb)=>GLib.timeout_add(GLib.PRIORITY_DEFAULT,ms,()=>{cb();return GLib.SOURCE_REMOVE;}),
             cancel:id=>GLib.Source.remove(id),run:(p,e,j)=>settle(Gio.File.new_for_path(p),p,e,j),
-            removed:e=>this._removeCard(scope,e.id)});
+            removed:e=>{if(scope.active)this._removeCard(scope,e.id);}});
         const tracked=queue.entries;
         if(!screenshots&&this._downloadEvidenceEnabled)scope.evidence=new Map();
         let monitorScope;

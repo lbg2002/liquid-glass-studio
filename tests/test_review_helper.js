@@ -1,0 +1,10 @@
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import {resolveBridgeHelper} from '../extension/island/bridge/helperPath.js';
+const [source,missing]=ARGV;
+const c=new Gio.Cancellable();
+const a=await resolveBridgeHelper(source,c),b=await resolveBridgeHelper(missing,c);
+if(!a?.endsWith('/integrations/native-host/grant_snapshot.py')||b!==null)throw Error('source/standalone helper resolution');
+c.cancel();
+if(await resolveBridgeHelper(source,c)!==null)throw Error('cancelled probe');
+print('REVIEW_HELPER_OK');
