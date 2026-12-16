@@ -84,7 +84,7 @@ export class WorkflowProvider {
             gsconnect: scope => this._startPhone(scope),
             calendar: scope => {scope.shared=shared;scope.sourceKey=sourceKey;if(shared)this._startSharedCalendar(scope,sources);else this._startCalendar(scope);},
             weather: scope => this._startWeather(scope),
-            systemTasks: scope => observeSystemTasks(scope,{put:(card,ttl,toast)=>this._card(scope,card,ttl,toast),remove:id=>this._removeCard(scope,id)}),
+            systemTasks: scope => observeSystemTasks(scope,{put:(card,ttl,toast)=>this._card(scope,card,ttl,toast),remove:id=>this._removeCard(scope,id)},undefined,undefined,options.systemTaskInterval??2000),
             sysmon: () => {},
         };
         for (const [name, start] of Object.entries(starters)) {
@@ -101,6 +101,7 @@ export class WorkflowProvider {
                 }
             }
         }
+        this._features.get('systemTasks')?.setSystemTaskInterval?.(options.systemTaskInterval??2000);
         if (options.weather && existingWeather) {
             if (cityChanged) existingWeather.refetch?.(true);
             else if (intervalChanged) existingWeather.reschedule?.();

@@ -39,3 +39,12 @@ ok(projectBridgeDownload(r,{visible:true,sensitive:true,sharing:true})===null,'s
 ok(projectBridgeDownload(r,{visible:true,locked:true})===null,'lock');
 ok(projectBridgeDownload({...r,progress:{done:4,total:null}},{visible:true}).progress===undefined,'unknown total');
 print('LB_SCHEDULER_OK');
+
+let tick=0,serial3=0,queue3=new Map(),processed=[];
+const measured=new BridgeScheduler({clock:()=>tick,interval:500,maxPending:32,
+    schedule:(ms,cb)=>{queue3.set(++serial3,{ms,cb});return serial3;},cancel:id=>queue3.delete(id),
+    flushItem:(k,v)=>{processed.push([k,v]);tick+=1.1;}});
+for(let i=0;i<8;i++)measured.put('k'+i,i);
+let [i3,t3]=[...queue3][0];queue3.delete(i3);t3.cb();
+ok(processed.length===2&&queue3.size===1,'actual item processing time yields after budget');
+measured.destroy();ok(queue3.size===0,'item scheduler cleanup');

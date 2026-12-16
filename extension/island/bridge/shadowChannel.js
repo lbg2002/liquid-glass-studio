@@ -20,7 +20,7 @@ export class ShadowChannel {
         this.store=new BridgeStore(clock);this.pages=new Map();this.pageVisible=false;this.onChanged=onChanged;
         this.presentation=new DownloadPresentation({clock,schedule,cancel,changed:onChanged});
         this.scheduler=new BridgeScheduler({clock,schedule,cancel,interval:null,
-            flush:batch=>{for(const [key,record] of batch)if(this.keys.has(key)&&this.store.put(key,record))this.presentation.update(key,record);}});
+            flushItem:(key,record)=>{if(this.keys.has(key)&&this.store.put(key,record))this.presentation.update(key,record);}});
         const changed=()=>{
             if(this.closed)return;
             this.presentation.clearTerminal();

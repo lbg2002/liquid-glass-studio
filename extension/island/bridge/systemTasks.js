@@ -2,38 +2,42 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {ProviderScope,callBus,PROPERTIES} from '../providers/providerScope.js';
 import {systemTaskProgress,systemTaskTerminal} from './systemTaskModel.js';
+import {BridgeScheduler} from './scheduler.js';
 
 // PackageKit 1.2/1.3 public D-Bus interface. Observe existing transactions only.
 const BUS='org.freedesktop.PackageKit',ROOT='/org/freedesktop/PackageKit',TX=BUS+'.Transaction';
 const validPath=p=>typeof p==='string'&&/^\/[A-Za-z0-9_]+(?:\/[A-Za-z0-9_]+)*$/.test(p)&&p!==ROOT&&p.length<=256;
-export function observeSystemTasks(scope,{put,remove},bus=Gio.DBus.system,uid=Gio.Credentials.new().get_unix_user()){
+export function observeSystemTasks(scope,{put,remove},bus=Gio.DBus.system,uid=Gio.Credentials.new().get_unix_user(),interval=500){
     let owner=null,epoch=0,serial=0,transactions=new Map(),terminal=new Set(),finished=new Set();
+    const clock=()=>GLib.get_monotonic_time()/1000;
+    const scheduler=new BridgeScheduler({clock,interval,maxPending:32,initialDelay:true,
+        schedule:(ms,callback)=>GLib.timeout_add(GLib.PRIORITY_DEFAULT,ms,()=>{callback();return GLib.SOURCE_REMOVE;}),
+        cancel:id=>GLib.Source.remove(id),
+        flushItem:(_key,r)=>{
+            if(!scope.active||transactions.get(r.path)!==r||r.owner!==owner)return;
+            const fresh=systemTaskProgress(r.props,uid);
+            if(!fresh)return;
+            put({id:r.id,kind:'progress',title:'软件事务',subtitle:fresh.progress===undefined?'进度未知':Math.floor(fresh.progress*100)+'%',progress:fresh.progress,
+                sourceLabel:'PackageKit',iconName:'system-software-update-symbolic',priority:38,canDismiss:false,canControl:false,actions:[]},0,false);
+        }});
+    scope.setSystemTaskInterval=ms=>scheduler.setInterval(ms);
     const clear=()=>{
-        for(const rec of transactions.values()){rec.scope.destroy();remove(rec.id);}
+        for(const rec of transactions.values()){scheduler.drop(rec.path);rec.scope.destroy();remove(rec.id);}
         transactions.clear();finished.clear();for(const id of terminal){scope.clearTimer(id);remove(id);}terminal.clear();
     };
     const drop=path=>{
         const r=transactions.get(path);
-        if(!r)return;transactions.delete(path);r.scope.destroy();remove(r.id);
+        if(!r)return;transactions.delete(path);scheduler.drop(path);r.scope.destroy();remove(r.id);
     };
     const update=(r)=>{
         if(!scope.active||transactions.get(r.path)!==r||r.owner!==owner)return;
         const p=systemTaskProgress(r.props,uid);
-        if(!p){r.scope.clearTimer('render');r.renderPending=false;remove(r.id);return;}
-        // A single event-driven 500ms coalescer per currently observed object.
-        if(r.renderPending)return;
-        r.renderPending=true;
-        r.scope.timer('render',500,()=>{
-            r.renderPending=false;
-            const fresh=systemTaskProgress(r.props,uid);
-            if(!fresh||transactions.get(r.path)!==r||r.owner!==owner)return;
-            put({id:r.id,kind:'progress',title:'软件事务',subtitle:fresh.progress===undefined?'进度未知':Math.floor(fresh.progress*100)+'%',progress:fresh.progress,
-                sourceLabel:'PackageKit',iconName:'system-software-update-symbolic',priority:38,canDismiss:false,canControl:false,actions:[]},0,false);
-        });
+        if(!p){scheduler.drop(r.path);remove(r.id);return;}
+        scheduler.put(r.path,r);
     };
     const add=path=>{
         if(transactions.has(path)||finished.has(path)||!owner)return;
-        const r={path,owner,id:'system:packagekit:'+(++serial),scope:new ProviderScope(),props:{},error:false,revision:0,renderPending:false,reading:false,readAgain:false};
+        const r={path,owner,id:'system:packagekit:'+(++serial),scope:new ProviderScope(),props:{},error:false,revision:0,reading:false,readAgain:false};
         transactions.set(path,r);
         const read=async()=>{
             if(r.reading){r.readAgain=true;return;}
@@ -89,5 +93,5 @@ export function observeSystemTasks(scope,{put,remove},bus=Gio.DBus.system,uid=Gi
     const watch=Gio.bus_watch_name_on_connection(bus,BUS,Gio.BusNameWatcherFlags.NONE,
         (_b,_n,o)=>{if(!scope.active)return;clear();owner=o;void readList();},
         ()=>{owner=null;epoch++;clear();});
-    scope.defer(()=>{Gio.bus_unwatch_name(watch);owner=null;epoch++;clear();});
+    scope.defer(()=>{Gio.bus_unwatch_name(watch);owner=null;epoch++;clear();scheduler.destroy();delete scope.setSystemTaskInterval;});
 }

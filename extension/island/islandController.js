@@ -5,6 +5,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {AppCatalog} from './appCatalog.js';
 import {RenderQueue} from './renderQueue.js';
+import {resolveBridgeInterval} from './bridge/scheduler.js';
 import {ClockRelocator} from './clockRelocator.js';
 import {
     evaluateQuickCalc,
@@ -393,6 +394,7 @@ export class IslandController {
             calendarShared: Boolean(config.bridge?.enabled&&config.islandCalendarShared),
             calendarSources: config.islandCalendarSources,
             systemTasks: Boolean(config.bridge?.enabled&&config.islandSystemTasks),
+            systemTaskInterval:resolveBridgeInterval({...this._bridgePowerContext,user:config.bridge?.power}),
             weather: Boolean(config.islandEnableWeather) || config.islandIdleStyle === 'weather',
             weatherAlerts: Boolean(config.islandEnableWeather),
             weatherCity: config.islandWeatherCity || '',

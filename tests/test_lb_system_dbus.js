@@ -26,6 +26,7 @@ let failure=null;
 async function run(){
     await until(()=>rows.size===1,'initial read-only own-user card');
     ok([...rows.values()][0].progress===undefined,'unknown percentage');
+    scope.setSystemTaskInterval(1000);
     const before=updates;
     // Every 50ms for 1s: a resetting debounce never emits until the end.
     for(let i=1;i<=20;i++){
@@ -34,6 +35,7 @@ async function run(){
         await sleep(50);
     }
     ok(updates>before,'bounded coalescing during uninterrupted signals');
+    scope.setSystemTaskInterval(500);
     await until(()=>[...rows.values()][0]?.progress===.2,'latest value');
     a.obj.emit_signal('Finished',new GLib.Variant('(uu)',[1,100]));
     await until(()=>[...rows.values()][0]?.title==='软件事务完成','explicit terminal');
