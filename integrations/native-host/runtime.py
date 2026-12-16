@@ -10,7 +10,7 @@ import time
 from gi.repository import GLib
 from transport import (BUS, IFACE, PATH, HEADER, MAX_FRAME, TERMINAL,
                        TransportError, decode, encode, origin_allowed,
-                       snapshot_fields)
+                       integer, snapshot_fields)
 
 SAFE_ERRORS = frozenset(("INVALID", "TOO_LARGE", "TRUNCATED", "FORBIDDEN",
     "REVOKED", "OWNER_GONE", "DISABLED", "UNAVAILABLE", "LIMIT", "BUSY",
@@ -98,17 +98,30 @@ class HostRuntime:
             self._fail("OWNER_GONE")
 
     def _bridge_event(self, _bus, _sender, _path, _iface, _signal, params):
-        if not self.connected or self.closed:
+        if not self.connected or self.closed or _sender != self.client.owner or params.get_type_string() != "(s)":
             return
         try:
             value = decode(params.unpack()[0].encode("utf-8"))
-            session = self.client.session
-            if (session and value.get("v") == 1 and value.get("type") == "revoked"
-                    and value.get("sessionId") == session["sessionId"]
-                    and value.get("epoch") == session["epoch"]):
-                self._fail("REVOKED")
         except (TransportError, TypeError, ValueError, UnicodeError):
             return
+        session = self.client.session
+        if (not session or not integer(value.get("v"), 1, 1)
+                or value.get("sessionId") != session["sessionId"]
+                or not integer(value.get("epoch"), 1) or value["epoch"] != session["epoch"]):
+            return
+        if value.get("type") == "revoked":
+            self._fail("REVOKED")
+        elif value.get("type") == "interval" and "interval-v1" in self.client.features:
+            ms = value.get("minIntervalMs")
+            if (set(value) != {"v", "type", "sessionId", "epoch", "minIntervalMs"}
+                    or type(ms) is not int or ms not in (500, 1000, 2000, 5000)):
+                self._fail("INVALID")
+                return
+            # No session identity, extra grant, ACK or idle lease renewal.
+            try:
+                self._send({"v": 1, "op": "interval", "minIntervalMs": ms})
+            except (OSError, TransportError):
+                self._stop()
 
     def _subscribe(self):
         # The sender filter uses the unique authenticated owner, not a
@@ -129,21 +142,23 @@ class HostRuntime:
             raise TransportError("INVALID")
         op = frame.get("op")
         if not self.connected:
+            updates = False
             if self.authenticate is not None:
                 if op == "pair" and set(frame) == {"v", "op", "code"} and self.pair is not None:
                     result = self.pair(frame["code"])
                     self._send({"v": 1, "op": "paired", **result})
                     self._stop()
                     return
-                if op != "connect" or set(frame) != {"v", "op", "token"}:
+                updates = frame.get("features") == ["interval-v1"]
+                keys = {"v", "op", "token", "features"} if updates else {"v", "op", "token"}
+                if op != "connect" or set(frame) != keys:
                     raise TransportError("FORBIDDEN")
                 self.client = self.authenticate(frame["token"])
             elif set(frame) != {"v", "op"} or op != "connect":
                 raise TransportError("FORBIDDEN")
-            info = self.client.connect()
+            info = self.client.connect(interval_updates=updates, before_register=self._subscribe)
             self.connected = True
             self.max_active = info["maxActive"]
-            self._subscribe()
             self._send({"v": 1, "op": "connected", **info})
             self._arm(10000)
         elif op == "close" and set(frame) == {"v", "op"}:

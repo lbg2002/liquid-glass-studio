@@ -124,7 +124,8 @@ export class BridgeSessions {
             grantGeneration:g.generation,challengeId,clientNonce:q.clientNonce,serverNonce:this._id(32)};
         const serverProof=this.proof(g.key,'server',fields);
         this.challenges.set(challengeId,{...fields,until:now+5000});
-        return {ok:true,...fields,serverProof,expiresInMs:5000};
+        return {ok:true,...fields,serverProof,expiresInMs:5000,
+            ...(Object.hasOwn(APPS,q.adapterId)?{features:['interval-v1']}:{})};
     }
     _register(sender,q,now){
         const c=this.challenges.get(q.challengeId);
@@ -139,12 +140,14 @@ export class BridgeSessions {
         if(!scopes.length)return error('FORBIDDEN');
         if(this.sessions.size>=MAX_SESSIONS||[...this.sessions.values()].some(s=>s.profileRef===c.profileRef||s.sender===sender))return error('LIMIT');
         const id=this._id(16);if(this.sessions.has(id))return error('INTERNAL');
-        const s={id,epoch:++this.epoch,sender,serverOwner:c.serverOwner,adapterId:c.adapterId,profileRef:c.profileRef,generation:g.generation,scopes,features:match?['match-v1']:[],
+        const features=match?['match-v1']:[];
+        if(scopes.includes('downloads.read')&&q.features?.includes('interval-v1'))features.push('interval-v1');
+        const s={id,epoch:++this.epoch,sender,serverOwner:c.serverOwner,adapterId:c.adapterId,profileRef:c.profileRef,generation:g.generation,scopes,features,minIntervalMs:this.interval(),
             until:now+Math.max(0,(g.expiresAt-this.wallClock())*1000),idleUntil:now+10000,
             tasks:new Map(),tombs:new Map(),replay:new Map(),pageUsed:false,budget:new WindowBudget(64,1000)};
         this.sessions.set(id,s);
         this.onSessionsChanged();
-        return {ok:true,sessionId:id,epoch:s.epoch,scopes:[...scopes],minIntervalMs:this.interval(),maxActive:32,maxFrameBytes:16384,...(Object.hasOwn(q,'features')?{features:[...s.features]}:{})};
+        return {ok:true,sessionId:id,epoch:s.epoch,scopes:[...scopes],minIntervalMs:s.minIntervalMs,maxActive:32,maxFrameBytes:16384,...(Object.hasOwn(q,'features')?{features:[...s.features]}:{})};
     }
     _page(s,q,now){
         if(s.adapterId!=='page.chrome'||!s.scopes.includes('pages.preview')||!this.allowPage(s.adapterId))return error('FORBIDDEN');
@@ -192,6 +195,15 @@ export class BridgeSessions {
         } else {
             for(const [id,c] of this.challenges){const g=this._grant(c.adapterId,c.profileRef);if(!g||g.generation!==c.grantGeneration)this.challenges.delete(id);}
             this._prune(this.clock());
+            // ShadowChannel.configure has already updated the shared scheduler.
+            // Push only changed policy, never on an independent clock or task ACK.
+            const minIntervalMs=this.interval();
+            for(const s of this.sessions.values()){
+                if(!s.features.includes('interval-v1')||s.minIntervalMs===minIntervalMs)continue;
+                s.minIntervalMs=minIntervalMs;
+                try{this.emit(s.sender,{v:1,type:'interval',sessionId:s.id,epoch:s.epoch,minIntervalMs});}
+                catch{this._drop(s,'UNAVAILABLE',true);}
+            }
         }
         this._arm();
     }

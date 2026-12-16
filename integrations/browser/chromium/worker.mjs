@@ -40,8 +40,10 @@ export function createWorker(api,{clock=()=>performance.now(),schedule=(ms,fn)=>
         if(!allowed&&rev===revision)await persistOff('FORBIDDEN');
         return allowed&&enabled===true&&rev===revision&&!disposed;
     };
-    const makePort=onLost=>new NativePort({connect:name=>api.runtime.connectNative(name),schedule,cancel,onLost,credential:()=>token});
-    const port=makePort(reason=>{if(!disposed)void persistOff(CODES.has(reason)?reason:'UNAVAILABLE');});
+    const makePort=(onLost,onInterval=()=>{})=>new NativePort({
+        connect:name=>api.runtime.connectNative(name),schedule,cancel,onLost,onInterval,credential:()=>token});
+    const port=makePort(reason=>{if(!disposed)void persistOff(CODES.has(reason)?reason:'UNAVAILABLE');},
+        ms=>{if(enabled&&!disposed)collector.setInterval(ms);});
     const collector=new DownloadCollector({
         query:async q=>{if(!await authorized())throw Error('DISABLED');return api.downloads.search(q);},
         publish:async (data,filename)=>{

@@ -3,6 +3,8 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT/"sdk"),str(ROOT/"integrations/native-host")]
 from transport import *
+from types import SimpleNamespace
+from runtime import HostRuntime
 class Fragment(io.BytesIO):
     def read(self,n=-1):return super().read(min(n,2))
 class ShortWriter(io.BytesIO):
@@ -24,6 +26,28 @@ class HostTests(unittest.TestCase):
         self.assertTrue(origin_allowed([origin],origin))
         self.assertFalse(origin_allowed([origin,"extra"],origin))
         self.assertFalse(origin_allowed(["https://example.invalid/"],origin))
+    def test_directed_interval_only(self):
+        client=SimpleNamespace(owner=":1.5",session={"sessionId":"ab"*16,"epoch":1},features=[])
+        host=HostRuntime(client)
+        out=[]
+        host.connected=True
+        host._send=out.append
+        event=dict(v=1,type="interval",minIntervalMs=2000,**client.session)
+        def emit(sender=client.owner,**change):
+            params=GLib.Variant("(s)",(json.dumps({**event,**change}),))
+            host._bridge_event(None,sender,PATH,IFACE,"BridgeEvent",params)
+        emit()
+        client.features=["interval-v1"]
+        emit(":1.9");emit(sessionId="ba"*16);emit(epoch=2);emit(epoch=True)
+        self.assertEqual(out,[])
+        emit()
+        self.assertEqual(out,[dict(v=1,op="interval",minIntervalMs=2000)])
+        self.assertEqual(host.deadline,0)
+        emit(type="revoked")
+        self.assertEqual(out[-1],dict(v=1,op="error",code="REVOKED"))
+        emit()
+        self.assertEqual(len(out),2)
+
     def test_bus(self):
         server=subprocess.Popen(["gjs","-m",str(ROOT/"tests/lb_bus_fixture.js")])
         bus=Gio.DBusConnection.new_for_address_sync(os.environ["DBUS_SESSION_BUS_ADDRESS"],Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT|Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,None,None)

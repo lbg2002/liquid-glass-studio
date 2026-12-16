@@ -179,7 +179,7 @@ class ReadOnlyClient:
             raise TransportError(code if code in ("DISABLED","UNSUPPORTED","FORBIDDEN","REVOKED","STALE","LIMIT","RATE_LIMIT","BUSY","OWNER_GONE") else "DENIED")
         return result
 
-    def connect(self):
+    def connect(self, *, interval_updates=False, before_register=None):
         if self.session or self.closed:raise TransportError("INVALID")
         g=self.grant
         page=g.get("adapterId")=="page.chrome"
@@ -199,22 +199,31 @@ class ReadOnlyClient:
         except (KeyError,ValueError,TypeError) as exc:raise TransportError("FORBIDDEN") from exc
         if not valid:raise TransportError("FORBIDDEN")
         wants_match=not page and "downloads.match" in g.get("scopes",[])
+        if interval_updates and page:raise TransportError("FORBIDDEN")
         fields=dict(challengeId=h["challengeId"],clientProof=client,requestedScopes=[scope])
+        requested=[]
         if wants_match:
             fields["requestedScopes"].append("downloads.match")
-            fields["features"]=["match-v1"]
+            requested.append("match-v1")
+        if interval_updates and h.get("features")==["interval-v1"]:
+            requested.append("interval-v1")
+        if requested:fields["features"]=requested
+        # Subscribe on the verified unique owner before the session can exist.
+        # No post-registration gap for a revocation or power transition.
+        if before_register is not None:before_register()
         s=self._rpc("register",fields)
         features=s.get("features",[])
-        if features not in ([],["match-v1"]) or (features and not wants_match):
+        if (not isinstance(features,list) or len(features)>len(requested)
+                or any(f not in requested for f in features) or len(set(features))!=len(features)):
             raise TransportError("INVALID")
-        expected_scopes=["downloads.read","downloads.match"] if features else [scope]
+        expected_scopes=["downloads.read","downloads.match"] if "match-v1" in features else [scope]
         if (not isinstance(s.get("sessionId"),str) or not HEX32.fullmatch(s["sessionId"]) or not integer(s.get("epoch"),1)
             or s.get("scopes")!=expected_scopes or not integer(s.get("minIntervalMs"),500,5000)
             or not integer(s.get("maxActive"),1,32) or s.get("maxFrameBytes")!=MAX_FRAME):
             raise TransportError("INVALID")
         self.session={"sessionId":s["sessionId"],"epoch":s["epoch"]}
         self.features=features
-        if features:
+        if "match-v1" in features:
             self._match_key=match_key(g["key"],s["sessionId"])
             self._match_root=GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)
         return {"minIntervalMs":s["minIntervalMs"],"maxActive":s["maxActive"],**({"features":features} if features else {})}
@@ -233,7 +242,7 @@ class ReadOnlyClient:
         a=self.grant["adapterId"]
         op="end" if v["state"] in TERMINAL else "snapshot"
         if match_path is not None and "match-v1" not in self.features:raise TransportError("FORBIDDEN")
-        match={"matchTag":match_tag(self._match_key,self._match_root,match_path)} if self.features else {}
+        match={"matchTag":match_tag(self._match_key,self._match_root,match_path)} if "match-v1" in self.features else {}
         reply=self._rpc(op,{**self.session,**v,**match,"adapterId":a,"appId":APPS[a],"generation":1,
             "occurredAtMs":int(time.time()*1000),"type":"download","title":"浏览器下载",
             "actions":[],"window":None,"resourceRef":None,"ttlMs":30000})

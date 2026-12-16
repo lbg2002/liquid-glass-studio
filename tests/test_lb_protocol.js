@@ -16,6 +16,10 @@ const hello={v:1,op:'hello',requestId:'0'.repeat(32),adapterId:'browser.chrome',
 ok(parseRequest(JSON.stringify(hello)).op==='hello','hello');
 reject(()=>parseRequest(JSON.stringify({...hello,extra:true})));
 reject(()=>parseRequest(JSON.stringify({...hello,v:2})));
+const register={v:1,op:'register',requestId:hello.requestId,challengeId:fields.challengeId,clientProof:expected,requestedScopes:['downloads.read']};
+ok(parseRequest(JSON.stringify({...register,features:['match-v1','interval-v1']})).features.length===2,'independent features');
+for(const features of [['interval-v1','interval-v1'],['unknown'],['match-v1',null],'interval-v1'])
+    reject(()=>parseRequest(JSON.stringify({...register,features})));
 const snapshot={v:1,op:'snapshot',requestId:'0'.repeat(32),sessionId:'1'.repeat(32),epoch:1,adapterId:'browser.chrome',appId:'google-chrome.desktop',activityId:'d.1',generation:1,seq:1,occurredAtMs:0,type:'download',state:'running',title:'浏览器下载',progress:{unit:'bytes',done:1,total:2,ratePerSec:null,rateSource:null,etaMs:null,etaSource:null},actions:[],window:null,resourceRef:null,error:null,ttlMs:30000};
 ok(parseRequest(JSON.stringify(snapshot)).progress.total===2,'readonly snapshot');
 reject(()=>parseRequest(JSON.stringify({...snapshot,actions:['cancel']})));

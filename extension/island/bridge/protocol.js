@@ -101,7 +101,8 @@ export function parseRequest(raw){
             typeof q.clientProof!=='string'||!HEX64.test(q.clientProof)||
             !Array.isArray(q.requestedScopes)||!q.requestedScopes.length||q.requestedScopes.length>16||
             q.requestedScopes.some(s=>!SCOPES.has(s))||new Set(q.requestedScopes).size!==q.requestedScopes.length)invalid();
-        if(Object.hasOwn(q,'features')&&(!Array.isArray(q.features)||q.features.length>1||q.features.some(x=>x!=='match-v1')))invalid();
+        if(Object.hasOwn(q,'features')&&(!Array.isArray(q.features)||q.features.length>2||
+            q.features.some(x=>x!=='match-v1'&&x!=='interval-v1')||new Set(q.features).size!==q.features.length))invalid();
         return q;
     }
     if(typeof q.sessionId!=='string'||!HEX32.test(q.sessionId)||!safeInt(q.epoch,1))invalid();

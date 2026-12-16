@@ -38,7 +38,7 @@
 
 除 hello 和 register 外，每次请求都要带 v、op、requestId、sessionId、epoch。close 仅需这些字段，status 不带搜索条件或任意目标。close 返回后注销会话。请求去重在授权检查之后进行，同一 requestId 对应不同内容返回 CONFLICT。重复请求只能返回当前权限下可见的最小结果。重复的 ack 含相同 actionNonce 时不能第二次产生资源交付。
 
-当前适配器仅通过已协商 feature 增加字段。下载的 match-v1 仅允许 snapshot 和 end 中的 matchTag，具体计算见 [浏览器关联](BROWSER_BRIDGE.md)。resource-v1 仅允许已发出资源意图的 ack 中携带 resources，详见 [本地交接](SYSTEM_INTEGRATION.md)。未声明 feature 时多余字段必须被拒绝。握手的 requestedScopes 之外可按版本协商字段 features，双方先取交集。服务端绝不直接执行客户端传来的动作。
+当前适配器仅通过已协商 feature 增加字段。下载会话可协商 interval-v1，复用定向 BridgeEvent 推送有效策略变化；不得增加心跳、采样源或权限。协商、字段与混用版本限制见 [浏览器联动](BROWSER_BRIDGE.md)。下载的 match-v1 仅允许 snapshot 和 end 中的 matchTag，具体计算见 [浏览器关联](BROWSER_BRIDGE.md)。resource-v1 仅允许已发出资源意图的 ack 中携带 resources，详见 [本地交接](SYSTEM_INTEGRATION.md)。未声明 feature 时多余字段必须被拒绝。握手的 requestedScopes 之外可按版本协商字段 features，双方先取交集。服务端绝不直接执行客户端传来的动作。
 
 ### 数据示例
 

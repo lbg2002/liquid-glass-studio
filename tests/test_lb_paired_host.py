@@ -1,4 +1,4 @@
-import os,sys,tempfile,subprocess,time,unittest
+import json,os,select,sys,tempfile,subprocess,time,unittest
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT/"sdk"),str(ROOT/"integrations/native-host")]
@@ -29,7 +29,7 @@ class PairedHostTests(unittest.TestCase):
                 p=start();send(p,{"v":1,"op":"connect","token":"00"*32})
                 self.assertEqual(receive(p)["code"],"FORBIDDEN");self.assertEqual(p.wait(timeout=5),1)
                 grant_path=store.root/(g["profileRef"]+".json")
-                server=subprocess.Popen(["gjs","-m",str(ROOT/"tests/lb_bus_fixture.js"),str(grant_path)])
+                server=subprocess.Popen(["gjs","-m",str(ROOT/"tests/lb_bus_fixture.js"),str(grant_path),"power"])
                 bus=Gio.DBusConnection.new_for_address_sync(os.environ["DBUS_SESSION_BUS_ADDRESS"],
                     Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT|Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,None,None)
                 try:
@@ -44,6 +44,36 @@ class PairedHostTests(unittest.TestCase):
                 send(p,update(1,"running"));self.assertEqual(receive(p)["seq"],1)
                 send(p,update(2,"completed"));self.assertEqual(receive(p)["seq"],2)
                 self.assertEqual(p.wait(timeout=6),0)
+                p=start();send(p,{"v":1,"op":"connect","token":token,"features":["unknown"]})
+                self.assertEqual(receive(p)["code"],"FORBIDDEN")
+                self.assertEqual(p.wait(timeout=5),1)
+                # Real paired native Host + private D-Bus + GJS, with only the
+                # WebExtension API and monotonic clock simulated by Node.
+                p=start()
+                worker=subprocess.Popen(["node",str(ROOT/"tests/lb_interval_worker.mjs")],
+                    stdin=subprocess.PIPE,stdout=subprocess.PIPE,bufsize=0,env=env)
+                procs.append(worker)
+                def push(value):
+                    worker.stdin.write((json.dumps(value)+"\n").encode())
+                def exchange(op):
+                    self.assertTrue(select.select([worker.stdout],[],[],5)[0],"worker frame timeout")
+                    msg=json.loads(worker.stdout.readline())
+                    self.assertEqual(msg["op"],op)
+                    send(p,msg)
+                    push(receive(p))
+                push({"token":token})
+                exchange("connect")
+                exchange("snapshot")
+                exchange("snapshot")
+                # Neither task is advancing; no progress ACK can carry the change.
+                event=receive(p)
+                self.assertEqual(event,{"v":1,"op":"interval","minIntervalMs":2000})
+                push(event)
+                exchange("snapshot")
+                exchange("snapshot")
+                self.assertEqual(worker.wait(timeout=5),0)
+                self.assertEqual(p.wait(timeout=6),0)
+                print("LB_PAIRED_INTERVAL_WORKER_OK")
                 pairing.revoke_local(token,confirmed=True)
                 p=start();send(p,{"v":1,"op":"connect","token":token})
                 self.assertEqual(receive(p)["code"],"FORBIDDEN");self.assertEqual(p.wait(timeout=5),1)

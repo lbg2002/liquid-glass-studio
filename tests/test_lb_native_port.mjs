@@ -31,4 +31,34 @@ assert.equal(opens,3);assert.equal(timers.size,0);
 const close=client.ensure();client.close();await assert.rejects(close,/CLOSED/);
 assert.equal(timers.size,0);assert.equal(raw.onDisconnect.s.size,0);
 assert.deepEqual(lost,['INVALID','TIMEOUT','REVOKED']);
+const updates=[];
+client.credential=()=>'a'.repeat(64);
+client.onInterval=ms=>updates.push(ms);
+const connected={v:1,op:'connected',minIntervalMs:500,maxActive:32};
+const signal=ms=>({v:1,op:'interval',minIntervalMs:ms});
+const next=client.ensure();
+assert.deepEqual(raw.sent[0].features,['interval-v1']);
+raw.onMessage.emit({...connected,features:['match-v1','interval-v1']});
+raw.onMessage.emit(signal(2000));
+assert.equal((await next).minIntervalMs,2000);
+const pending=client.publish({seq:1});await tick();
+raw.onMessage.emit(signal(5000));assert.equal(timers.size,1);
+raw.onMessage.emit({v:1,op:'accepted',accepted:true,seq:1});
+assert.deepEqual(await pending,{accepted:true,seq:1});
+assert.deepEqual(updates,[2000,5000]);
+assert.equal((await client.ensure()).minIntervalMs,5000);
+const stale=[...raw.onMessage.s][0];client.close();
+for(const features of [['interval-v1','interval-v1'],['unknown']]){
+    const invalid=client.ensure();raw.onMessage.emit({...connected,features});
+    await assert.rejects(invalid,/INVALID/);
+}
+for(const frame of [signal(499),signal(501),signal('500'),{...signal(500),extra:true}]){
+    const connect=client.ensure();raw.onMessage.emit({...connected,features:['interval-v1']});await connect;
+    const count=lost.length;raw.onMessage.emit(frame);
+    assert.equal(lost.length,count+1);assert.equal(lost.at(-1),'INVALID');
+}
+const legacy=client.ensure();raw.onMessage.emit(connected);await legacy;
+stale(signal(1000));assert.equal((await client.ensure()).minIntervalMs,500);
+raw.onMessage.emit(signal(1000));assert.equal(client.port,null);
+assert.deepEqual(updates,[2000,5000]);assert.equal(timers.size,0);
 console.log('LB_NATIVE_PORT_OK');

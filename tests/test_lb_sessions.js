@@ -2,7 +2,7 @@ import {BridgeSessions} from '../extension/island/bridge/sessions.js';
 import {bridgeProof} from '../extension/island/bridge/proof.js';
 import GLib from 'gi://GLib';
 function ok(v,m){if(!v)throw Error(m);}
-let now=0,wall=100,n=0,enabled=true,owner=':1.9',timerId=0;
+let now=0,wall=100,n=0,interval=500,enabled=true,owner=':1.9',timerId=0;
 const timers=new Map(),events=[],clears=[],updates=[];
 const profile='a'.repeat(32),key='b'.repeat(64);
 let grant={adapterId:'browser.chrome',profileRef:profile,key,generation:'c'.repeat(32),scopes:['downloads.read'],expiresAt:200};
@@ -10,7 +10,7 @@ const hex=bytes=>(++n).toString(16).padStart(bytes*2,'0');
 const session=new BridgeSessions({clock:()=>now,wallClock:()=>wall,randomHex:hex,
     proof:bridgeProof,digest:v=>GLib.compute_checksum_for_data(GLib.ChecksumType.SHA256,new TextEncoder().encode(v)),
     grant:(a,p)=>a===grant?.adapterId&&p===grant?.profileRef?grant:null,
-    owner:()=>owner,enabled:()=>enabled,
+    owner:()=>owner,enabled:()=>enabled,interval:()=>interval,
     schedule:(delay,cb)=>{timers.set(++timerId,{at:now+delay,cb});return timerId;},cancel:id=>timers.delete(id),
     emit:(sender,e)=>events.push([sender,e]),invalidate:(...a)=>clears.push(a),
     accept:(sid,ref,v,terminal)=>{updates.push({sid,ref,v,terminal});return true;}});
@@ -28,6 +28,7 @@ const fields={sessionId:a.sessionId,epoch:a.epoch,adapterId:'browser.chrome',app
 ok(req(':1.1','snapshot',fields).ok,'accepted');
 ok(updates.length===1&&updates[0].v.title==='浏览器下载','redacted at gate');
 ok(!req(':1.2','snapshot',fields).ok,'other sender denied');
+interval=2000;session.revalidate();ok(!events.length,'legacy client gets no new signal');
 advance(6002);ok(clears.some(x=>x.length===2),'task expires independently');
 ok(!req(':1.1','snapshot',{...fields,seq:2}).ok,'expired task cannot resurrect');
 grant={...grant,generation:'d'.repeat(32)};session.revalidate();
@@ -38,6 +39,25 @@ h=hello(':1.2');ok(h.ok,'fresh hello');
 grant=null;session.revalidate();ok(session.status().challenges===0&&timers.size===0,'grant revoke during handshake');
 grant={adapterId:'browser.chrome',profileRef:profile,key,generation:'e'.repeat(32),scopes:['downloads.read'],expiresAt:200};
 advance(26001);h=hello(':1.3');a=register(':1.3',h);ok(a.ok,'new session');
+req(':1.3','close',{sessionId:a.sessionId,epoch:a.epoch});
+for(const adapterId of ['browser.chrome','browser.chromium','browser.edge','browser.firefox']){
+    advance(now+10001);grant={...grant,adapterId};
+    const sender=':1.'+(++n);
+    h=req(sender,'hello',{adapterId,profileRef:profile,clientNonce:hex(32)});
+    ok(h.features?.includes('interval-v1'),'download server advertises interval');
+    interval=500;
+    a=req(sender,'register',{challengeId:h.challengeId,clientProof:bridgeProof(key,'client',h),
+        requestedScopes:['downloads.read'],features:['interval-v1']});
+    ok(a.ok&&a.minIntervalMs===500&&a.scopes.join()==='downloads.read'&&a.features.join()==='interval-v1','no scope expansion');
+    const before=events.length;
+    interval=2000;session.revalidate();session.revalidate();
+    const [dest,msg]=events.at(-1);
+    ok(events.length===before+1&&dest===sender&&msg.type==='interval'&&msg.minIntervalMs===2000&&
+        msg.sessionId===a.sessionId&&msg.epoch===a.epoch,'one event to the right owner');
+    interval=1000;enabled=false;session.revalidate();
+    ok(events.length===before+2&&events.at(-1)[1].type==='revoked'&&timers.size===0,'revoke before updating policy');
+    enabled=true;
+}
 enabled=false;session.revalidate();ok(!session.status().enabled&&timers.size===0&&session.status().sessions===0,'disabled cleanup');
 session.destroy();session.destroy();ok(timers.size===0,'idempotent destroy');
 print('LB_SESSIONS_OK');
