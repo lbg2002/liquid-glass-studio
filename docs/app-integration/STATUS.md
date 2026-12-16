@@ -26,7 +26,7 @@
 | LB-04 | 身份、协议与定向通道 | partial (installed-chain CI pass; GNOME blocked) | A03、A10 | [证据](evidence/LB-04-2026-12-16.md) |
 | LB-05 | 供电调度、任务状态和视图 | partial (opt-in local card projection and installed-chain CI pass) / desktop blocked | A02、A05、A12 | [证据](evidence/LB-05-2026-12-16.md) |
 | LB-06 | 联动中心基础页面 | partial (component/pairing and visible-card opt-in CI pass) | A11 | [证据](evidence/LB-06-2026-12-16.md) |
-| LB-07 | 精确激活与动画保护 | partial (per-app style/duration and dispatch revalidation; CI pending) | A04 | [证据](evidence/LB-07-2026-12-16.md) |
+| LB-07 | 精确激活与动画保护 | partial (per-app animation CI pass; real desktop blocked) | A04 | [证据](evidence/LB-07-2026-12-16.md) |
 | LB-08 | 临时 Host 与组件配对 | partial (installed wrapper to monitored channel CI pass; real browser blocked) | A03、A06、A12 | [证据](evidence/LB-08-2026-12-16.md) |
 | LB-09 | Chrome 与 Chromium 只读下载 | partial (MV3 paired token flow CI pass); real browser blocked | A05、A06 | [证据](evidence/LB-09-2026-12-16.md) |
 | LB-10 | 下载来源仲裁与故障回退 | partial (match opt-in and installed-chain CI pass; GNOME blocked) | A05 | [证据](evidence/LB-10-2026-12-16.md) |
@@ -35,7 +35,7 @@
 | LB-13 | 包型兼容与其他浏览器 | partial (Edge/Firefox candidates and packaging CI pass; real browsers blocked) | A06 | [证据](evidence/LB-13-2026-12-16.md) |
 | LB-14 | 主动网页分享 | planned | A03、A06 | — |
 | LB-15 | 日历共享视图与提醒 | partial (shared signal/calendar model CI pass; real GNOME blocked) | A08 | [证据](evidence/LB-15-2026-12-16.md) |
-| LB-16 | EDS 选源、编辑和日历打开 | planned | A08、A12 | — |
+| LB-16 | EDS 选源、编辑和日历打开 | partial (explicit read-only source selection and native launch; CI pending; EDS write blocked) | A08、A12 | [证据](evidence/LB-16-2026-12-16.md) |
 | LB-17 | 媒体能力与多播放器 | partial (owner-bound media model CI pass; real desktop blocked) | A09 | [证据](evidence/LB-17-2026-12-16.md) |
 | LB-18 | 桌面通知与系统任务 | planned | A09 | — |
 | LB-19 | 通用任务 SDK 与研发集成 | partial (task SDK, callback coalescing and actual isolated D-Bus regression; CI pending) | A10 | [证据](evidence/LB-19-2026-12-16.md) |

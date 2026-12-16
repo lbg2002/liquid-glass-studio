@@ -125,7 +125,58 @@ class IntegrationCenter(Gtk.Box):
         self.calendar_shared=Adw.SwitchRow(title="共享日历提醒（实验）",subtitle="仅在原日历功能开启时生效 · 不修改日期菜单范围")
         self.calendar_shared.connect("notify::active",self._calendar_toggle)
         native.add(self.calendar_shared)
+        self.calendar_sources=Adw.ActionRow(title="日历来源",subtitle="未选择 · 不读取共享事件")
+        self.calendar_select=Gtk.Button(label="选择",valign=Gtk.Align.CENTER)
+        self.calendar_select.connect("clicked",self._select_calendar_sources)
+        self.calendar_sources.add_suffix(self.calendar_select);native.add(self.calendar_sources)
+        launch=Adw.ActionRow(title="原生日历")
+        button=Gtk.Button(label="打开",valign=Gtk.Align.CENTER)
+        def open_native(*_):
+            from calendar_integration import open_calendar
+            if not open_calendar():self.toast("未找到可用的原生日历")
+        button.connect("clicked",open_native);launch.add_suffix(button);native.add(launch)
+        self._calendar_cancel=None;self._calendar_dialog=None
         self._sync()
+
+    def _select_calendar_sources(self,*_):
+        if not self._active or self._calendar_cancel is not None:return
+        import threading
+        from calendar_integration import KEY,list_calendars,selected_sources
+        cancel=self._calendar_cancel=Gio.Cancellable()
+        self.calendar_select.set_sensitive(False)
+        self.calendar_sources.set_subtitle("正在读取来源")
+        def done(rows):
+            if self._calendar_cancel is not cancel:return GLib.SOURCE_REMOVE
+            self._calendar_cancel=None;self._sync()
+            if not self._active:return GLib.SOURCE_REMOVE
+            if rows is None:
+                self.toast("日历来源不可用 · 保留原设置");return GLib.SOURCE_REMOVE
+            root=self.get_root()
+            if not isinstance(root,Gtk.Window):return GLib.SOURCE_REMOVE
+            dialog=Adw.MessageDialog(transient_for=root,modal=True,heading="选择共享日历",body="仅显示选中来源的通用提醒。不修改任何日历事件。")
+            self._calendar_dialog=dialog
+            box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=6)
+            existing=set(self.settings.get_strv(KEY))
+            checks=[]
+            for row in rows:
+                check=Gtk.CheckButton(label=row["name"],active=row["uid"] in existing)
+                box.append(check);checks.append((row["uid"],check))
+            scroll=Gtk.ScrolledWindow(min_content_height=100,max_content_height=260,propagate_natural_height=True)
+            scroll.set_child(box);dialog.set_extra_child(scroll)
+            dialog.add_response("cancel","取消");dialog.add_response("save","保存")
+            dialog.set_default_response("cancel");dialog.set_close_response("cancel")
+            def response(_d,choice):
+                self._calendar_dialog=None
+                if choice=="save" and self._active:
+                    values=selected_sources(rows,[uid for uid,check in checks if check.get_active()])
+                    self.settings.set_strv(KEY,values)
+            dialog.connect("response",response);dialog.present()
+            return GLib.SOURCE_REMOVE
+        def worker():
+            try:rows=list_calendars(cancel)
+            except Exception:rows=None
+            GLib.idle_add(done,rows)
+        threading.Thread(target=worker,daemon=True).start()
 
     def _calendar_toggle(self,row,*_):
         if not self._syncing and self.settings.props.settings_schema.has_key("island-bridge-calendar-shared"):
@@ -149,6 +200,10 @@ class IntegrationCenter(Gtk.Box):
             calendar_supported=s.props.settings_schema.has_key('island-bridge-calendar-shared')
             self.calendar_shared.set_sensitive(calendar_supported and enabled)
             self.calendar_shared.set_active(calendar_supported and s.get_boolean('island-bridge-calendar-shared'))
+            sources_supported=s.props.settings_schema.has_key('island-bridge-calendar-sources')
+            n=len(s.get_strv('island-bridge-calendar-sources')) if sources_supported else 0
+            self.calendar_sources.set_subtitle(f'已选择 {n} 个来源' if n else '未选择 · 不读取共享事件')
+            self.calendar_select.set_sensitive(self._active and enabled and sources_supported and self._calendar_cancel is None)
             if self._supported:
                 value=s.get_string(KEYS[2])
                 self.power.set_selected(POWER.index(value) if value in POWER else 0)
@@ -231,6 +286,8 @@ class IntegrationCenter(Gtk.Box):
         if not active:
             self._cancel_probe()
             for setup in self._setups.values():setup.close()
+            if self._calendar_cancel is not None:self._calendar_cancel.cancel();self._calendar_cancel=None
+            if self._calendar_dialog is not None:self._calendar_dialog.close();self._calendar_dialog=None
             if self._watch:Gio.bus_unwatch_name(self._watch);self._watch=0
             if self._change:self.settings.disconnect(self._change);self._change=0
             self._owner=self._connection=self._status=None

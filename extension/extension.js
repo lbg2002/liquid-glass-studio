@@ -282,6 +282,7 @@ export default class LiquidGlassStudioExtension extends Extension {
             islandPinplan: s.get_boolean('island-pinplan'),
             islandEnableCalendar: s.get_boolean('island-enable-calendar'),
             islandCalendarShared: Boolean(s.settings_schema?.has_key('island-bridge-calendar-shared')&&s.get_boolean('island-bridge-calendar-shared')),
+            islandCalendarSources: s.settings_schema?.has_key('island-bridge-calendar-sources')?s.get_strv('island-bridge-calendar-sources'):[],
             islandEnableWeather: s.get_boolean('island-enable-weather'),
             islandWeatherCity: s.settings_schema?.has_key?.('island-weather-city')
                 ? s.get_string('island-weather-city')

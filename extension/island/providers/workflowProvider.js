@@ -5,7 +5,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {buildWeatherUrl, sanitizeWeatherCity} from '../islandLogic.js';
 import {downloadSnapshot} from '../downloadModel.js';
-import {SharedCalendar} from '../bridge/calendar.js';
+import {SharedCalendar,normalizeSources} from '../bridge/calendar.js';
 import {nmcQuery, selectNmcStation, normalizeNmc, normalizeMeteo, solarPhase, nmcForecastPage, parseNmcHourlyPage, normalizeNmcAir} from '../weatherModel.js';
 import {PROPERTIES, ProviderScope, callBus, gioAsync, property, putCard, removeCard,
     safely, watchObjects} from './providerScope.js';
@@ -76,13 +76,15 @@ export class WorkflowProvider {
             else {existingDownloads.evidence?.clear();existingDownloads.evidence=null;}
         }
         const shared=options.calendarShared===true;
+        const sources=normalizeSources(options.calendarSources);
+        const sourceKey=JSON.stringify(sources);
         const existingCalendar=this._features.get('calendar');
-        if(existingCalendar&&existingCalendar.shared!==shared){this._stop('calendar');this._changed();}
+        if(existingCalendar&&(existingCalendar.shared!==shared||(shared&&existingCalendar.sourceKey!==sourceKey))){this._stop('calendar');this._changed();}
         const starters = {
             downloads: scope => this._watchFiles(scope, false),
             screenshots: scope => this._watchFiles(scope, true),
             gsconnect: scope => this._startPhone(scope),
-            calendar: scope => {scope.shared=shared;if(shared)this._startSharedCalendar(scope);else this._startCalendar(scope);},
+            calendar: scope => {scope.shared=shared;scope.sourceKey=sourceKey;if(shared)this._startSharedCalendar(scope,sources);else this._startCalendar(scope);},
             weather: scope => this._startWeather(scope),
             sysmon: () => {},
         };
@@ -386,8 +388,10 @@ export class WorkflowProvider {
             watchSource(source);
     }
 
-    _startSharedCalendar(scope) {
-        const bus=Gio.DBus.session,model=new SharedCalendar();
+    _startSharedCalendar(scope,sources) {
+        // Explicit selection required. With no sources there are no subscriptions.
+        if(!sources.length)return;
+        const bus=Gio.DBus.session,model=new SharedCalendar(()=>Date.now(),sources);
         let owner=null,rangeSequence=0;
         const clear=()=>{scope.clearTimer('shared-next');this._removeCard(scope,'calendar:shared');};
         const render=()=>{

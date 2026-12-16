@@ -5,9 +5,15 @@ const validTime=t=>Number.isSafeInteger(t)&&t>=0&&t<=8640000000000;
 function sourceOf(id){return id.split('\n')[0];}
 function exactOrSeries(id,target){return id===target||(target.endsWith('\n')&&id.startsWith(target));}
 
+export function normalizeSources(values){
+    if(!Array.isArray(values)||values.length>64||values.some(v=>!validId(v)||v.includes('\n')))return [];
+    return [...new Set(values)].sort();
+}
+
 export class SharedCalendar {
-    constructor(clock=()=>Date.now()){
+    constructor(clock=()=>Date.now(),sources=null){
         this.clock=clock;this.owner=null;this.range=null;this.events=new Map();this.reminded=new Map();this.observed=false;
+        this.sources=sources===null?null:new Set(normalizeSources(sources));
     }
     setOwner(owner){
         if(this.owner===owner)return;
@@ -24,6 +30,7 @@ export class SharedCalendar {
         for(const row of rows){
             if(!Array.isArray(row)||!validId(row[0])||!validTime(row[2])||!validTime(row[3])||row[3]<=row[2])continue;
             const [id,_title,start,end]=row;
+            if(this.sources!==null&&(!this.sources.has(sourceOf(id))||id.split('\n').length!==3))continue;
             const a=start*1000,b=end*1000;
             // No title, description, location or account content retained.
             if(b<=now||b<=this.range[0]||a>=this.range[1])next.delete(id);
@@ -44,7 +51,7 @@ export class SharedCalendar {
         const now=this.clock();
         for(const [id,e] of this.events)if(e.end<=now)this.events.delete(id);
         for(const [key,until] of this.reminded)if(until<=now)this.reminded.delete(key);
-        if(!this.owner||!this.range||!this.observed||now<this.range[0]||now>=this.range[1])return {state:'unknown',card:null,remind:false,next:null};
+        if(this.sources?.size===0||!this.owner||!this.range||!this.observed||now<this.range[0]||now>=this.range[1])return {state:'unknown',card:null,remind:false,next:null};
         let next=this.range[1],selected=null;
         const sorted=[...this.events.values()].sort((a,b)=>a.start-b.start||a.id.localeCompare(b.id));
         for(const e of sorted){
