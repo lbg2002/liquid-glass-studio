@@ -95,6 +95,19 @@ class HostRuntime:
         if name == BUS and old == self.client.owner and new != old:
             self._fail("OWNER_GONE")
 
+    def _bridge_event(self, _bus, _sender, _path, _iface, _signal, params):
+        if not self.connected or self.closed:
+            return
+        try:
+            value = decode(params.unpack()[0].encode("utf-8"))
+            session = self.client.session
+            if (session and value.get("v") == 1 and value.get("type") == "revoked"
+                    and value.get("sessionId") == session["sessionId"]
+                    and value.get("epoch") == session["epoch"]):
+                self._fail("REVOKED")
+        except (TransportError, TypeError, ValueError, UnicodeError):
+            return
+
     def _subscribe(self):
         # The sender filter uses the unique authenticated owner, not a
         # browser-provided name. No periodic D-Bus calls while waiting.
@@ -103,6 +116,8 @@ class HostRuntime:
             "org.freedesktop.DBus", "org.freedesktop.DBus",
             "NameOwnerChanged", "/org/freedesktop/DBus", BUS,
             0, self._owner_changed))
+        self.subscriptions.append(bus.signal_subscribe(
+            self.client.owner, IFACE, "BridgeEvent", PATH, None, 0, self._bridge_event))
         # Recheck after installing the match rule to close the registration race.
         if self.client._resolve() != self.client.owner:
             raise TransportError("OWNER_GONE")
@@ -135,8 +150,9 @@ class HostRuntime:
                 self.tasks[identity] = state
             self._send({"v": 1, "op": "accepted", **reply})
             if not self.tasks:
-                # ACK precedes process exit; no resident host after the last task.
-                self._stop()
+                # Short bounded tail permits a batch containing another task.
+                # Browser closes immediately when idle; no periodic heartbeat.
+                self._arm(500)
             else:
                 self._arm(30000 if "running" in self.tasks.values() else 15000)
         else:

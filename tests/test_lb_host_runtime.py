@@ -102,6 +102,17 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(receive(p)["seq"], 2)
         self.assertEqual(p.wait(timeout=6), 0)
 
+    def test_two_short_tasks_in_one_port(self):
+        p = self.start()
+        self.connect(p)
+        send(p, update(1, "completed"))
+        self.assertEqual(receive(p)["seq"], 1)
+        other = update(1, "completed")
+        other["data"]["activityId"] = "d.43.1797379200000"
+        send(p, other)
+        self.assertEqual(receive(p)["seq"], 1)
+        self.assertEqual(p.wait(timeout=6), 0)
+
     def test_eof_and_origin(self):
         p = self.start("https://example.invalid/")
         self.assertEqual(p.wait(timeout=3), 1)
