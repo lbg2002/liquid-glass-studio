@@ -41,6 +41,11 @@ assert.equal(timers.size,1);
 await advance(1);
 assert.equal(queries.length,1);
 assert.equal(sent.length,1);
+assert.equal([...timers.values()][0].due,2001,'first ordinary sample waits one interval');
+collector.setInterval(5000);
+assert.equal([...timers.values()][0].due,5001,'stricter policy cancels earlier sample');
+collector.setInterval(2000);
+assert.equal([...timers.values()][0].due,2001,'restored policy');
 items.set(7,{...base,paused:true});
 collector.hint(7);
 await advance(1);
@@ -63,6 +68,32 @@ collector.stop();
 assert.equal(collector.records.size,0);
 assert.equal(timers.size,0);
 assert.equal(collector.hint(7),false);
+// High concurrency: one bounded bulk query, with only known task IDs projected.
+collector.start();items.clear();
+for(let id=1;id<=8;id++){items.set(id,{...base,id});collector.hint(id,'created');}
+await advance(1);await advance(1);
+assert.equal(collector.records.size,8);
+assert.equal(timers.size,1);
+const before=queries.length;
+await advance(2000);
+assert.equal(queries.length,before+1);
+assert.deepEqual(queries.at(-1),{state:'in_progress',limit:32});
+assert.equal(timers.size,1);
+collector.stop();assert.equal(timers.size,0);
+
+// An event received during an in-flight query cannot resurrect an erased item.
+let release;
+const delayed=new DownloadCollector({
+    query:()=>new Promise(r=>release=r),publish:async()=>{throw Error('late data published');},
+    clock:()=>now,wallClock:()=>0,schedule:(ms,fn)=>{timers.set(++serial,{due:now+ms,fn});return serial;},
+    cancel:id=>timers.delete(id)
+});
+delayed.start();delayed.hint(7,'created');
+const [delayedId,delayedTimer]=[...timers][0];
+timers.delete(delayedId);const pending=delayedTimer.fn();
+delayed.forget(7);release([base]);await pending;
+assert.equal(delayed.records.size,0);assert.equal(timers.size,0);
+delayed.stop();
 const listeners=()=>{const f=new Set();return {f,addListener:v=>f.add(v),removeListener:v=>f.delete(v)};};
 const api={onCreated:listeners(),onChanged:listeners(),onErased:listeners()};
 let hints=0,stops=0;

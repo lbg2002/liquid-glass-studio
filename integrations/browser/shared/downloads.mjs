@@ -72,13 +72,15 @@ export class DownloadCollector {
         this.limit=Math.min(32,Math.max(1,maxActive));
         this.records=new Map();this.hints=new Map();this.retired=new Map();
         this.timer=null;this.due=null;this.busy=false;this.inFlight=new Set();
-        this.lastPoll=-Infinity;this.enabled=false;this.epoch=0;this.idleNotified=true;
+        this.lastPoll=-Infinity;this.lastRunWasHint=false;this.enabled=false;this.epoch=0;this.idleNotified=true;
     }
     start(){if(!this.enabled){this.enabled=true;this.epoch++;this.lastPoll=-Infinity;}}
     setInterval(ms){
         if(!Number.isFinite(ms))return;
-        this.interval=Math.min(5000,Math.max(500,Math.ceil(ms)));
-        this._arm();
+        const next=Math.min(5000,Math.max(500,Math.ceil(ms)));
+        if(next===this.interval)return;
+        this.interval=next;
+        this._clear();this._arm();
     }
     hint(id,reason='changed'){
         if(!this.enabled||!uint(id)||!['created','changed','recover'].includes(reason))return false;
@@ -100,6 +102,7 @@ export class DownloadCollector {
         const due=this.hints.size?now+1:running.length?Math.max(now+1,this.lastPoll+this.interval):null;
         if(due===null){
             this._clear();
+            this.lastPoll=-Infinity;this.lastRunWasHint=false;
             if(!this.idleNotified){this.idleNotified=true;this.onIdle();}
             return;
         }
@@ -117,12 +120,16 @@ export class DownloadCollector {
         try{
             const now=this.clock();
             for(const [key,until] of this.retired)if(until<=now)this.retired.delete(key);
-            const hints=[...this.hints].slice(0,4);
-            const poll=!hints.length;
-            const ids=poll?this._running():hints.map(([id])=>id);
+            const running=this._running();
+            // Urgent hints lead, but a continuous hint stream cannot starve
+            // already-running tasks. Alternate with an overdue sample batch.
+            const poll=!this.hints.size||(running.length>0&&now>=this.lastPoll+this.interval&&this.lastRunWasHint);
+            const hints=poll?[]:[...this.hints].slice(0,4);
+            const ids=poll?running:hints.map(([id])=>id);
+            this.lastRunWasHint=!poll;
             for(const [id] of hints)this.hints.delete(id);
             this.inFlight=new Set(ids);
-            if(poll)this.lastPoll=now;
+            if(poll||!running.length||this.lastPoll===-Infinity)this.lastPoll=now;
             const reasons=new Map(hints);
             const rows=new Map();
             if(poll&&ids.length>4){
