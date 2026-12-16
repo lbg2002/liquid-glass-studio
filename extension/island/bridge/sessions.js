@@ -2,7 +2,7 @@
 // No production grant loader is installed by this module.
 import {parseRequest,ProtocolError,HEX32,HEX64,fixedProofEqual} from './protocol.js';
 
-const APPS=Object.freeze({'browser.chrome':'google-chrome.desktop','browser.chromium':'chromium.desktop'});
+const APPS=Object.freeze({'browser.chrome':'google-chrome.desktop','browser.chromium':'chromium.desktop','browser.edge':'microsoft-edge.desktop','browser.firefox':'firefox.desktop'});
 const OWNER=/^:[0-9]+\.[0-9]+$/;
 const error=code=>({ok:false,error:{code}});
 const MAX_TASKS=64,MAX_SESSIONS=8;

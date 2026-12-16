@@ -5,6 +5,8 @@ import {decodeFrame,HEX32,HEX64} from './protocol.js';
 const ALLOWED={
     'browser.chrome':new Set(['downloads.read','downloads.match','downloads.control','sensitive.show','notifications.show','files.reveal','files.open','transfer.add','transfer.auto']),
     'browser.chromium':new Set(['downloads.read','downloads.match','downloads.control','sensitive.show','notifications.show','files.reveal','files.open','transfer.add','transfer.auto']),
+    'browser.edge':new Set(['downloads.read','downloads.match','downloads.control','sensitive.show','notifications.show','files.reveal','files.open','transfer.add','transfer.auto']),
+    'browser.firefox':new Set(['downloads.read','downloads.match','downloads.control','sensitive.show','notifications.show','files.reveal','files.open','transfer.add','transfer.auto']),
     'manager':new Set(['bridge.inspect']),
 };
 const KEYS=['v','profileRef','adapterId','generation','key','scopes','expiresAt'];

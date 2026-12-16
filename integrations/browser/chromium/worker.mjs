@@ -141,4 +141,5 @@ export function createWorker(api,{clock=()=>performance.now(),schedule=(ms,fn)=>
     }};
 }
 
-if(typeof chrome!=='undefined'&&chrome.runtime?.id)createWorker(chrome);
+const browserAPI=globalThis.browser??globalThis.chrome;
+if(browserAPI?.runtime?.id)createWorker(browserAPI);

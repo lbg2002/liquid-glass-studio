@@ -80,7 +80,7 @@ export function parseRequest(raw){
     if(!OPS.has(q.op)||typeof q.requestId!=='string'||!HEX32.test(q.requestId))invalid();
     if(q.op==='hello'){
         if(!exact(q,[...COMMON,'adapterId','profileRef','clientNonce'])||
-            !['browser.chrome','browser.chromium','manager'].includes(q.adapterId)||
+            !['browser.chrome','browser.chromium','browser.edge','browser.firefox','manager'].includes(q.adapterId)||
             typeof q.profileRef!=='string'||!HEX32.test(q.profileRef)||
             typeof q.clientNonce!=='string'||!HEX64.test(q.clientNonce))invalid();
         return q;
@@ -106,7 +106,7 @@ export function parseRequest(raw){
     const keys=[...COMMON,...SESSION,...TASK];
     if(Object.hasOwn(q,'matchTag'))keys.push('matchTag');
     if(!exact(q,keys)||
-        !['browser.chrome','browser.chromium'].includes(q.adapterId)||
+        !['browser.chrome','browser.chromium','browser.edge','browser.firefox'].includes(q.adapterId)||
         typeof q.appId!=='string'||!TOKEN.test(q.appId)||
         typeof q.activityId!=='string'||!TOKEN.test(q.activityId)||
         !safeInt(q.generation,1)||!safeInt(q.seq,1)||!safeInt(q.occurredAtMs)||

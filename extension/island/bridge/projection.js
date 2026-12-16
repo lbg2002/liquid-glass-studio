@@ -19,7 +19,7 @@ export function projectBridgeDownload(record,{visible=false,locked=false,sharing
     if(record.state==='interrupted')subtitle='已中断 · '+subtitle;
     if(record.state==='queued')subtitle='等待下载';
     if(terminal)subtitle=({completed:'下载完成',failed:'下载失败',cancelled:'下载取消'})[record.state]+(size?' · '+size:'');
-    const browser=record.adapterId==='browser.chrome'?'Chrome':record.adapterId==='browser.chromium'?'Chromium':'浏览器';
+    const browser=record.adapterId==='browser.chrome'?'Chrome':record.adapterId==='browser.chromium'?'Chromium':record.adapterId==='browser.edge'?'Edge':record.adapterId==='browser.firefox'?'Firefox':'浏览器';
     return {id:record.viewId,kind:'progress',sourceLabel:browser,title:'浏览器下载',subtitle,
         iconName:'folder-download-symbolic',progress:valid&&!terminal?done/total:undefined,
         priority:terminal?38:record.state==='paused'?20:40,actions:[],canDismiss:false,canControl:false};

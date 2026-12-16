@@ -16,7 +16,8 @@ from .bridge_policy import BridgeGrantStore, HEX32, HEX64, unique
 from .policy import PolicyError
 
 ORIGIN = re.compile(r"chrome-extension://[a-p]{32}/\Z")
-ADAPTERS = frozenset(("browser.chrome", "browser.chromium"))
+FIREFOX_ID = "liquid-bridge-downloads@lbg2002.github.io"
+ADAPTERS = frozenset(("browser.chrome", "browser.chromium", "browser.edge", "browser.firefox"))
 PENDING_TTL = 120
 MAX_PENDING = 8
 MAX_BINDINGS = 32
@@ -24,7 +25,7 @@ MAX_SCAN = 128
 
 
 def _identity(adapter, origin):
-    if not isinstance(adapter, str) or adapter not in ADAPTERS or not isinstance(origin, str) or not ORIGIN.fullmatch(origin):
+    if not isinstance(adapter, str) or adapter not in ADAPTERS or not isinstance(origin, str) or not (origin == FIREFOX_ID if adapter == "browser.firefox" else ORIGIN.fullmatch(origin)):
         raise PolicyError("Invalid browser identity")
 
 

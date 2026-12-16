@@ -1,5 +1,5 @@
 // No credentials, paths or scopes in GSettings.
-export const ADAPTER_IDS=Object.freeze(['browser.chrome','browser.chromium']);
+export const ADAPTER_IDS=Object.freeze(['browser.chrome','browser.chromium','browser.edge','browser.firefox']);
 const IDS=new Set(ADAPTER_IDS);
 const POWER=new Set(['auto','balanced','battery','eco']);
 export function isBridgePrivateKey(k) {

@@ -13,13 +13,13 @@ import secrets
 import stat
 import sys
 
-from .browser_pairing import BrowserPairing, _identity
+from .browser_pairing import BrowserPairing, _identity, FIREFOX_ID
 from .policy import PolicyError
 from .bridge_policy import unique
 
 ROOT = Path(__file__).resolve().parents[2]
 NAME = "io.github.lbg2002.liquid_bridge"
-CHANNELS = {"browser.chrome":"google-chrome","browser.chromium":"chromium"}
+CHANNELS = {"browser.chrome":"google-chrome","browser.chromium":"chromium","browser.edge":"microsoft-edge","browser.firefox":"firefox"}
 SOURCES = (
     "sdk/liquid_island/__init__.py", "sdk/liquid_island/client.py",
     "sdk/liquid_island/policy.py", "sdk/liquid_island/bridge_policy.py",
@@ -114,9 +114,10 @@ def _delete(fd, name, expected):
 
 
 class BrowserComponents:
-    def __init__(self, config=None, root=ROOT, pairing=None):
+    def __init__(self, config=None, root=ROOT, pairing=None, home=None):
         self.config = Path(config if config is not None else os.environ.get("XDG_CONFIG_HOME") or Path.home()/".config")
         self.root = Path(root).resolve(strict=True)
+        self.home = Path(home if home is not None else Path.home())
         self.pairing = pairing if pairing is not None else BrowserPairing(
             self.config/"liquid-shell/browser-pairing/v1",
             grants=self._grant_store())
@@ -135,7 +136,7 @@ class BrowserComponents:
         if custom and Path(custom) != self.config:
             raise PolicyError("Custom browser configuration is not supported")
         managed = self.config/"liquid-shell/browser-components/v1"/CHANNELS[adapter]
-        manifest = self.config/CHANNELS[adapter]/"NativeMessagingHosts"/(NAME+".json")
+        manifest = (self.home/".mozilla/native-messaging-hosts" if adapter=="browser.firefox" else self.config/CHANNELS[adapter]/"NativeMessagingHosts")/(NAME+".json")
         return managed, manifest
 
     def _project_digest(self):
@@ -162,7 +163,7 @@ class BrowserComponents:
                    +"from liquid_island.browser_components import launch\n"
                    +f"sys.exit(launch({adapter!r}, {str(self.root)!r}, sys.argv[1:]))\n").encode()
         manifest_raw = _json({"name":NAME,"description":"Liquid Bridge local downloads",
-            "path":str(managed/"host"),"type":"stdio","allowed_origins":[origin]})
+            "path":str(managed/"host"),"type":"stdio",("allowed_extensions" if adapter=="browser.firefox" else "allowed_origins"):[origin]})
         ledger = _json({"v":1,"adapterId":adapter,"origin":origin,
             "manifestHash":_hash(manifest_raw),"wrapperHash":_hash(wrapper),
             "sourceHash":self._project_digest()})
@@ -261,7 +262,9 @@ def launch(adapter, root, argv):
         components=BrowserComponents(root=root)
         origin=components.verify(adapter)
         managed,_=components.paths(adapter)
-        if Path(sys.argv[0]).resolve()!=managed/"host" or argv!=[origin]:
+        _,manifest=components.paths(adapter)
+        expected=[str(manifest),FIREFOX_ID] if adapter=="browser.firefox" else [origin]
+        if Path(sys.argv[0]).resolve()!=managed/"host" or argv!=expected:
             return 1
         sys.path.insert(0,str(components.root/"integrations/native-host"))
         from runtime import run_paired_host
@@ -271,6 +274,6 @@ def launch(adapter, root, argv):
                 os.environ["DBUS_SESSION_BUS_ADDRESS"],
                 Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT|Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,None,None)
             return ReadOnlyClient(bus,grant)
-        return run_paired_host(argv,origin,adapter,components.pairing,client)
+        return run_paired_host([origin],origin,adapter,components.pairing,client)
     except Exception:
         return 1

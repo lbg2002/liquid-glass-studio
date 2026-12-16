@@ -13,6 +13,7 @@ import time
 
 from gi.repository import Gio, GLib
 from liquid_island.bridge_protocol import proof,equal
+from liquid_island.browser_pairing import FIREFOX_ID
 from match_path import match_key,match_tag
 
 MAX_FRAME=16384
@@ -20,7 +21,7 @@ HEADER=struct.Struct("=I")
 BUS="io.github.lbg2002.LiquidShell"
 PATH="/io/github/lbg2002/LiquidShell/Island"
 IFACE=BUS+".Island"
-APPS={"browser.chrome":"google-chrome.desktop","browser.chromium":"chromium.desktop"}
+APPS={"browser.chrome":"google-chrome.desktop","browser.chromium":"chromium.desktop","browser.edge":"microsoft-edge.desktop","browser.firefox":"firefox.desktop"}
 HEX32=re.compile(r"[a-f0-9]{32}\Z")
 ORIGIN=re.compile(r"chrome-extension://[a-p]{32}/\Z")
 SAFE=(1<<53)-1
@@ -32,7 +33,7 @@ class TransportError(Exception):
     """Only stable, non-sensitive error codes."""
 
 def origin_allowed(argv,allowed_origin):
-    return (isinstance(allowed_origin,str) and bool(ORIGIN.fullmatch(allowed_origin))
+    return (isinstance(allowed_origin,str) and (allowed_origin==FIREFOX_ID or bool(ORIGIN.fullmatch(allowed_origin)))
             and isinstance(argv,(list,tuple)) and len(argv)==1 and argv[0]==allowed_origin)
 
 def _unique(pairs):
