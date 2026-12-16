@@ -5,6 +5,7 @@ import Meta from 'gi://Meta';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import St from 'gi://St';
+import {resolveDropHubScript} from './dropHubPath.js';
 import {EDGE_SIZES, dockPoint, snapTarget} from './dropHubGeometry.js';
 
 const MAX_RESTARTS = 4;
@@ -44,24 +45,7 @@ export class DropHubCoordinator {
     }
 
     _resolveHubScript() {
-        const candidates = [];
-        try {
-            const extFile = Gio.File.new_for_path(this._extensionPath);
-            const info = extFile.query_info('standard::symlink-target', Gio.FileQueryInfoFlags.NONE, null);
-            const target = info?.get_symlink_target?.();
-            const realExt = target
-                ? (GLib.path_is_absolute(target)
-                    ? target
-                    : GLib.build_filenamev([GLib.path_get_dirname(this._extensionPath), target]))
-                : this._extensionPath;
-            const repoHub = GLib.build_filenamev([GLib.path_get_dirname(realExt), 'app', 'drop_hub.py']);
-            candidates.push(repoHub);
-        } catch (_e) {
-            // fallback below
-        }
-        candidates.push(GLib.build_filenamev([this._extensionPath, '..', 'app', 'drop_hub.py']));
-        candidates.push(GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'liquid-drop-hub']));
-        return candidates.find(p => p && GLib.file_test(p, GLib.FileTest.EXISTS)) || '';
+        return resolveDropHubScript(this._extensionPath);
     }
 
     update(config) {

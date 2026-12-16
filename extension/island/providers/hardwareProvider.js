@@ -584,10 +584,10 @@ export class HardwareProvider {
             ? safely(() => new Shell.CameraMonitor())
             : null;
         if (cameraMonitor) {
+            // ProviderScope tears down in reverse order. Disconnect the
+            // listener before disposing this locally owned GObject.
+            scope.defer(() => cameraMonitor.run_dispose());
             scope.connect(cameraMonitor, 'notify::cameras-in-use', () => sync());
-            scope.defer(() => safely(() => {
-                cameraMonitor.run_dispose?.();
-            }));
         }
 
         const findByIconName = pattern => {
