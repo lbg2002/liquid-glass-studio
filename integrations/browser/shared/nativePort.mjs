@@ -4,7 +4,7 @@ export const HOST='io.github.lbg2002.liquid_bridge';
 const ERRORS=new Set(['INVALID','TOO_LARGE','TRUNCATED','FORBIDDEN','REVOKED','OWNER_GONE','DISABLED','UNAVAILABLE','LIMIT','BUSY','STALE','RATE_LIMIT','DENIED','TIMEOUT','WRITE_FAILED']);
 const exact=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
 export class NativePort {
-    constructor({connect,schedule=setTimeout,cancel=clearTimeout,onLost=()=>{}}){
+    constructor({connect,schedule=(ms,fn)=>setTimeout(fn,ms),cancel=clearTimeout,onLost=()=>{}}){
         Object.assign(this,{connect,schedule,cancel,onLost});
         this.port=null;this.pending=null;this.ready=null;this.opening=null;
     }

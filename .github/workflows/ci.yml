@@ -56,6 +56,7 @@ jobs:
           dbus-run-session -- /usr/bin/python3 tests/test_lb_host_runtime.py
           node tests/test_lb_browser.mjs
           node tests/test_lb_native_port.mjs
+          node tests/test_lb_worker.mjs
           /usr/bin/python3 tests/test_lb_settings.py
           dbus-run-session -- xvfb-run -a /usr/bin/python3 tests/test_lb_center.py
           /usr/bin/python3 tests/test_hub_pins.py

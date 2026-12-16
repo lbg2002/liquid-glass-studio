@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "Liquid Bridge Downloads (Experimental)",
+  "version": "0.1.0",
+  "description": "Local read-only download integration for Liquid Glass Studio.",
+  "permissions": [
+    "downloads",
+    "storage"
+  ],
+  "optional_permissions": [
+    "nativeMessaging"
+  ],
+  "incognito": "not_allowed",
+  "background": {
+    "service_worker": "chromium/worker.mjs",
+    "type": "module"
+  },
+  "options_ui": {
+    "page": "chromium/options.html",
+    "open_in_tab": true
+  },
+  "action": {
+    "default_title": "Liquid Bridge",
+    "default_popup": "chromium/options.html"
+  }
+}
