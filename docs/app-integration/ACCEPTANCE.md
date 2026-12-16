@@ -102,6 +102,7 @@ Xvfb 验证逻辑，实际桌面验 580 px 最小宽度、920 px 断点两侧、
 2. 旧版到候选版验证清单版本协商、干净 Git、标签变更、脏树、已暂存 SHA 不一致、更新中断、schema 编译失败、应用仍开、旧 Host 未退出和恢复。更新前先停止新会话与组件并核对在用资源。维护助手只按用户明确确认执行。保持不强推、不清用户改动、不自动重启 GNOME 的行为。
 3. **正式升号前**在候选提交完成 CI 与真机证据审查。现有 main push 会发布尚不存在的版本，先以旧版本引入发布保护，再用独立升版提交。建议 publish 先判断已有 Release，再要求本次版本的验证清单、候选 SHA、各适配器默认值、CI 链接、桌面结果、性能/安全证据和回滚记录。清单缺失或关键项未通过时禁止创建 Release，旧版本文档提交正常测试。
 4. 验证发布提交与已测候选的变更仅限经批准的版本字段、发布说明和证据。运行代码、清单、依赖、安装脚本、CI 或其他内容变化需重验。新版本同步 metadata 的 version-name 和递增整数 version，生成 docs/RELEASE-版本.md。保留 test → candidate archive → publish 依赖、最小权限和串行发布。SHA256SUMS 仅校验完整性。
+   发布清单的每项 acceptance 记录必须包含 result=pass、candidate（完整候选 SHA）、evidence（候选提交中 docs/app-integration/evidence/ 下的普通 Markdown 文件）、sha256（该 Git blob 的原始字节 SHA-256）、environment（os、session、method 非空字符串）。先归档证据再确定最终候选 SHA；清单绑定该 SHA，不要求文件自引用自身提交。guard 校验候选 blob 与默认关闭的 bridge 开关、空源及适配器列表。哈希与环境字段只证明引用完整性，不证明实测真实性，仍须人工复核；禁止以合成 fixture 作为正式证据。
 5. 发布后核对标签目标、归档前缀、校验和、latest 与应用内发现。受支持的干净 Git 安装用关于页检查、暂存、复核目标、退出组件、安装、注销登录后启用。回滚同样先退出，使用原维护回滚记录并复核 schema、旧配置和 Host。归档或自定义远端按旧版支持范围手动还原，不能强行切换。保持旧标签和 Release 不可变。
 
 ## 日常诊断

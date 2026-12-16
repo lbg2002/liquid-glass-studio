@@ -1,4 +1,4 @@
-import json,subprocess,sys,tempfile,unittest
+import hashlib,json,subprocess,sys,tempfile,unittest
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
@@ -15,16 +15,31 @@ class Guard(unittest.TestCase):
                 git("add",".");git("commit","-m","test")
             git("init","-q");git("config","user.email","test@example.invalid");git("config","user.name","Test")
             write("extension/metadata.json",json.dumps(dict(version=1,**{"version-name":"3.2.2"},uuid="test")))
+            evidence="docs/app-integration/evidence/fixture.md"
+            write(evidence,"synthetic fixture")
+            defaults={"island-bridge-enabled":"false","island-bridge-calendar-shared":"false",
+                      "island-bridge-calendar-sources":"[]","island-bridge-system-tasks":"false",
+                      "island-bridge-adapters":"[]","island-bridge-prefs":"'{}'"}
+            write("extension/schemas/org.gnome.shell.extensions.liquid-glass-studio.gschema.xml",
+                  "<schemalist><schema>"+"".join(f'<key name="{k}"><default>{v}</default></key>' for k,v in defaults.items())+"</schema></schemalist>")
             write("extension/extension.js","old");commit();candidate=git("rev-parse","HEAD")
             with self.assertRaises(Blocked):validate(root,"3.3.0")
             write("extension/metadata.json",json.dumps(dict(version=2,**{"version-name":"3.3.0"},uuid="test")))
             write("docs/RELEASE-3.3.0.md","notes")
             m=dict(version="3.3.0",approved=True,candidate=candidate,ciRun=123,
-                acceptance={f"A{i:02d}":dict(result="pass",evidence="synthetic fixture") for i in range(1,14)},
+                acceptance={f"A{i:02d}":dict(result="pass",evidence=evidence,candidate=candidate,
+                    sha256=hashlib.sha256(b"synthetic fixture").hexdigest(),
+                    environment=dict(os="fixture",session="isolated",method="synthetic")) for i in range(1,14)},
                 excludedPackages=["LB-11","LB-12"],desktopVerified=True,powerVerified=True,rollbackVerified=True)
             path="docs/release-evidence/3.3.0.json"
             write(path,json.dumps(m));commit()
             self.assertEqual(validate(root,"3.3.0"),(candidate,123))
+            row=m["acceptance"]["A01"]
+            for key,value in (("evidence","docs/app-integration/evidence/missing.md"),("evidence","../outside.md"),
+                              ("sha256","0"*64),("candidate","0"*40),("environment",{})):
+                original=row[key];row[key]=value;write(path,json.dumps(m));commit()
+                with self.assertRaises(Blocked):validate(root,"3.3.0")
+                row[key]=original
             m["excludedPackages"].append("LB-14");write(path,json.dumps(m));commit()
             with self.assertRaises(Blocked):validate(root,"3.3.0")
             m["excludedPackages"].pop()

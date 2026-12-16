@@ -4,6 +4,8 @@ Evidence review is a human/owner responsibility; this enforces its explicit
 record, candidate provenance, restricted release diff, and successful CI.
 """
 import argparse
+import hashlib
+import xml.etree.ElementTree as ET
 import json
 import re
 import subprocess
@@ -22,6 +24,34 @@ def document(raw):
             result[key]=value
         return result
     return json.loads(raw,object_pairs_hook=unique)
+def verify_evidence(root,candidate,key,row):
+    require(isinstance(row,dict) and row.get("result")=="pass","blocked acceptance "+key)
+    path=row.get("evidence")
+    digest=row.get("sha256")
+    require(isinstance(path,str) and re.fullmatch(r"docs/app-integration/evidence/[A-Za-z0-9_-]+[.]md",path),"invalid evidence path "+key)
+    require(row.get("candidate")==candidate,"evidence candidate mismatch "+key)
+    require(isinstance(digest,str) and re.fullmatch(r"[a-f0-9]{64}",digest),"invalid evidence hash "+key)
+    env=row.get("environment")
+    require(isinstance(env,dict) and all(isinstance(env.get(k),str) and bool(env[k].strip()) for k in ("os","session","method")),"missing evidence environment "+key)
+    # Read the committed blob, not a symlink or a mutable worktree file.
+    entry=git(root,"ls-tree",candidate,"--",path)
+    require(entry.startswith("100644 blob ") or entry.startswith("100755 blob "),"missing regular candidate evidence "+key)
+    raw=subprocess.check_output(["git","-C",str(root),"show",candidate+":"+path])
+    require(0<len(raw)<=1048576 and hashlib.sha256(raw).hexdigest()==digest,"evidence hash mismatch "+key)
+
+def verify_defaults(root,candidate):
+    schema=ET.fromstring(git(root,"show",candidate+":extension/schemas/org.gnome.shell.extensions.liquid-glass-studio.gschema.xml"))
+    keys={k.attrib.get("name"):k.findtext("default") for k in schema.findall(".//key")}
+    for name,expected in {
+        "island-bridge-enabled":"false",
+        "island-bridge-calendar-shared":"false",
+        "island-bridge-calendar-sources":"[]",
+        "island-bridge-system-tasks":"false",
+        "island-bridge-adapters":"[]",
+        "island-bridge-prefs":"'{}'",
+    }.items():
+        require(keys.get(name)==expected,"unsafe candidate default: "+name)
+
 def validate(root,version):
     root=Path(root)
     require(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",version),"invalid version")
@@ -49,7 +79,8 @@ def validate(root,version):
     tests=data.get("acceptance")
     require(isinstance(tests,dict) and set(tests)=={f"A{i:02d}" for i in range(1,14)},"incomplete acceptance")
     for key,row in tests.items():
-        require(isinstance(row,dict) and row.get("result")=="pass" and isinstance(row.get("evidence"),str) and bool(row["evidence"].strip()),"blocked acceptance "+key)
+        verify_evidence(root,candidate,key,row)
+    verify_defaults(root,candidate)
     exclusions=data.get("excludedPackages")
     require(isinstance(exclusions,list) and all(isinstance(x,str) and re.fullmatch(r"LB-(0[1-9]|1[0-9]|2[0-2])",x) for x in exclusions) and len(exclusions)==len(set(exclusions)) and set(exclusions)=={"LB-11","LB-12"},"missing owner exclusions")
     require(data.get("desktopVerified") is True and data.get("powerVerified") is True and data.get("rollbackVerified") is True,"missing desktop/power/rollback confirmation")
@@ -68,6 +99,6 @@ def main():
         result=document(subprocess.check_output(["gh","api",f"repos/{a.repository}/actions/runs/{run}"],text=True))
         verify_run(candidate,run,result)
         print("Release guard: verified candidate "+candidate)
-    except (Blocked,OSError,ValueError,subprocess.CalledProcessError) as e:
+    except (Blocked,OSError,ValueError,ET.ParseError,subprocess.CalledProcessError) as e:
         p.exit(1,"Release blocked: "+str(e)+"\n")
 if __name__=="__main__":main()
