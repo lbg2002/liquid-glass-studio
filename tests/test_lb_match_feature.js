@@ -24,8 +24,8 @@ ok(snapshot(':1.1',s,'a'.repeat(64)).error.code==='FORBIDDEN','unnegotiated fiel
 req(':1.1','close',{sessionId:s.sessionId,epoch:s.epoch});
 allow=true;scopes=['downloads.read'];s=connect(':1.2');ok(s.ok&&s.features.length===0,'missing grant denied');
 req(':1.2','close',{sessionId:s.sessionId,epoch:s.epoch});
-scopes=['downloads.read','downloads.match'];s=connect(':1.3');ok(s.ok&&s.features[0]==='match-v1','intersection');
+scopes=['downloads.read','downloads.match'];s=connect(':1.3');ok(s.ok&&s.features[0]==='match-v1','intersection');ok(gate.matchingSessions()[0]===s.sessionId,'only negotiated live matching session enables evidence');
 ok(snapshot(':1.3',s,'bad').error.code==='INVALID','bad tag');
 ok(snapshot(':1.3',s,'a'.repeat(64)).ok&&received[0].matchTag==='a'.repeat(64),'tag accepted');
-allow=false;gate.revalidate();ok(gate.status().sessions===0,'feature removal revokes');
+allow=false;gate.revalidate();ok(gate.status().sessions===0&&gate.matchingSessions().length===0,'feature removal revokes and drops matching evidence');
 gate.destroy();print('LB_MATCH_FEATURE_OK');

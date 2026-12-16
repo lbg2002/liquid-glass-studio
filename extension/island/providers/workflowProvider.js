@@ -84,7 +84,7 @@ export class WorkflowProvider {
             gsconnect: scope => this._startPhone(scope),
             calendar: scope => {scope.shared=shared;scope.sourceKey=sourceKey;if(shared)this._startSharedCalendar(scope,sources);else this._startCalendar(scope);},
             weather: scope => this._startWeather(scope),
-            systemTasks: scope => observeSystemTasks(scope,{put:(card,ttl,toast)=>this._card(scope,card,ttl,toast),remove:id=>this._removeCard(scope,id)},undefined,undefined,options.systemTaskInterval??2000),
+            systemTasks: scope => this._startSystemTasks(scope,options.systemTaskInterval??2000),
             sysmon: () => {},
         };
         for (const [name, start] of Object.entries(starters)) {
@@ -107,6 +107,38 @@ export class WorkflowProvider {
             else if (intervalChanged) existingWeather.reschedule?.();
             if (!nextAlerts) this._removeCard(existingWeather, 'weather:alert');
         }
+    }
+
+    setSystemTaskPrivacy(sharing){
+        this._systemTaskSharing=Boolean(sharing);
+        this._features.get('systemTasks')?.syncSystemTaskPrivacy?.();
+    }
+
+    _startSystemTasks(scope,initialInterval){
+        let inner=null,sleeping=false,interval=initialInterval;
+        const stop=()=>{
+            if(inner){const old=inner;inner=null;old.destroy();}
+            for(const id of [...scope.cards.keys()])this._removeCard(scope,id);
+        };
+        const sync=()=>{
+            if(!scope.active||sleeping||this._systemTaskSharing||Main.sessionMode?.isLocked||Main.sessionMode?.isGreeter){stop();return;}
+            if(inner)return;
+            inner=new ProviderScope();
+            try{
+                observeSystemTasks(inner,{put:(card,ttl,toast)=>this._card(scope,card,ttl,toast),
+                    remove:id=>this._removeCard(scope,id)},undefined,undefined,interval);
+            }catch{stop();}
+        };
+        scope.syncSystemTaskPrivacy=sync;
+        scope.setSystemTaskInterval=ms=>{interval=ms;inner?.setSystemTaskInterval?.(ms);};
+        scope.connect(Main.sessionMode,'updated',sync);
+        try{
+            scope.subscribe(Gio.DBus.system,'org.freedesktop.login1','org.freedesktop.login1.Manager',
+                'PrepareForSleep','/org/freedesktop/login1',null,
+                (_b,_s,_p,_i,_sig,params)=>{sleeping=Boolean(params.deepUnpack()[0]);sync();});
+        }catch{}
+        scope.defer(()=>{delete scope.syncSystemTaskPrivacy;delete scope.setSystemTaskInterval;stop();});
+        sync();
     }
 
     _stop(name) {

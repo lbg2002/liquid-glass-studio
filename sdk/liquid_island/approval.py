@@ -77,8 +77,11 @@ class ApprovalRelay:
                 if self._polling:return {"status":"pending","approved":False}
                 self._polling=True;handle=self.handle
                 remaining=self.deadline-self.clock()
+            else:
+                # Invalidate atomically before another poll can consume a reply.
+                self.closed=True;self.handle=None
         if reason:
-            self.close();return {"status":reason,"approved":False}
+            self.session.close();return {"status":reason,"approved":False}
         try:
             # A bounded RPC, outside the relay lock. Reserve time for the reply.
             budget=max(.05,min(5,remaining))

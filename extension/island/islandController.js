@@ -113,7 +113,8 @@ export class IslandController {
                 this._privacyState = state || {micActive: false, cameraActive: false, screenShareActive: false};
                 this._view?.setPrivacyState(this._privacyState);
                 this._syncDownloadEvidence();
-                if(this._bridgeRuntime)this._scheduleRender();
+                this._workflow?.setSystemTaskPrivacy(this._privacyState.screenShareActive);
+                if(this._bridgeRuntime||this._config?.islandSystemTasks)this._scheduleRender();
             },
         });
         this._workflow = new WorkflowProvider({
@@ -385,6 +386,7 @@ export class IslandController {
             privacy: config.islandEnablePrivacy !== false || config.islandPrivateSharing,
         });
 
+        this._workflow.setSystemTaskPrivacy(this._privacyState.screenShareActive);
         this._workflow.configure({
             downloads: config.islandEnableDownloads !== false,
             downloadEvidence: this._matchingSessionKey(),

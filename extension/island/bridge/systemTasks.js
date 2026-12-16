@@ -11,8 +11,8 @@ export function observeSystemTasks(scope,{put,remove},bus=Gio.DBus.system,uid=Gi
     let owner=null,epoch=0,serial=0,transactions=new Map(),terminal=new Set(),finished=new Set();
     const clock=()=>GLib.get_monotonic_time()/1000;
     const scheduler=new BridgeScheduler({clock,interval,maxPending:32,initialDelay:true,
-        schedule:(ms,callback)=>GLib.timeout_add(GLib.PRIORITY_DEFAULT,ms,()=>{callback();return GLib.SOURCE_REMOVE;}),
-        cancel:id=>GLib.Source.remove(id),
+        schedule:(ms,callback)=>{scope.timer('system-progress',ms,callback);return 'system-progress';},
+        cancel:key=>scope.clearTimer(key),
         flushItem:(_key,r)=>{
             if(!scope.active||transactions.get(r.path)!==r||r.owner!==owner)return;
             const fresh=systemTaskProgress(r.props,uid);

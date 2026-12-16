@@ -17,6 +17,7 @@ export class MprisProvider {
         this._running = false;
         this._players = new Map(); // busName -> record
         this._nameOwnerSubId = 0;
+        this._sleepSubId=0;
         this._epoch=0;this._pending=new Map();
     }
 
@@ -25,6 +26,17 @@ export class MprisProvider {
             return;
         this._running = true;
         const epoch=++this._epoch;
+        // CLOCK_MONOTONIC may exclude suspend time; query authoritative
+        // position once on resume rather than extrapolating across sleep.
+        try{
+            this._sleepSubId=Gio.DBus.system.signal_subscribe(
+                'org.freedesktop.login1','org.freedesktop.login1.Manager','PrepareForSleep',
+                '/org/freedesktop/login1',null,Gio.DBusSignalFlags.NONE,
+                (_b,_s,_p,_i,_sig,params)=>{
+                    if(!this._running||epoch!==this._epoch||params.deepUnpack()[0])return;
+                    for(const rec of this._players.values())this._queryPosition(rec);
+                });
+        }catch{this._sleepSubId=0;}
 
         this._nameOwnerSubId = Gio.DBus.session.signal_subscribe(
             'org.freedesktop.DBus',
@@ -343,6 +355,7 @@ export class MprisProvider {
     destroy() {
         this._running = false;
         this._epoch++;this._pending.clear();
+        if(this._sleepSubId){try{Gio.DBus.system.signal_unsubscribe(this._sleepSubId);}catch{}this._sleepSubId=0;}
         if (this._nameOwnerSubId) {
             Gio.DBus.session.signal_unsubscribe(this._nameOwnerSubId);
             this._nameOwnerSubId = 0;
