@@ -48,3 +48,6 @@ assert(resolveActivationPolicy(override,'org.example.App').duration===180,'local
 assert(resolveActivationPolicy({...override,batteryAnimation:true},'org.example.App').duration===140,'power precedence');
 assert(!resolveActivationPolicy(override,'org.example.App','paused').animate,'paused precedence');
 print('ACTIVATION_LOGIC_OK');
+
+assert(uniqueDirectCandidate(note,[entry,{key:'unknown',identity:{...noteWindow,path:'/com/github/paperhead/BetterNotes/window/2'},state:null}])===null,'unknown state cannot prove uniqueness');
+assert(uniqueDirectCandidate(note,[entry,{key:'other',identity:{...noteWindow,path:'/com/github/paperhead/BetterNotes/window/2'},state:['other','expanded',false,false]}])==='first','resolved other note permits exact target');

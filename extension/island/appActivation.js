@@ -60,11 +60,18 @@ export class AppActivation {
         p.focusId=global.display.connect('notify::focus-window',()=>{
             if(this._pending!==p)return;
             const win=global.display.focus_window;
-            if(win&&win!==p.initial&&!matchesDirectWindow(p,this._identity(win)))this.cancel();
+            if(win&&win!==p.initial){
+                const actor=win.get_compositor_private();
+                if(!matchesDirectWindow(p,this._identity(win))||
+                    (p.version===0&&this._uniqueDirect(p)!==actor))this.cancel();
+            }
         });
         p.mapId=global.window_manager.connect('map',(_wm,actor)=>this._consider(p,actor,true));
         this._deadline(p,1800);
+        p.enumerating=true;
         for(const actor of global.get_window_actors()) this._consider(p,actor,false);
+        p.enumerating=false;
+        this._checkDirect(p);
     }
     _deadline(p,ms) {
         p.timeout=GLib.timeout_add(GLib.PRIORITY_DEFAULT,ms,()=>{
@@ -90,6 +97,7 @@ export class AppActivation {
                 c.group=Gio.DBusActionGroup.get(Gio.DBus.session,p.sender,ident.path);
                 c.ids.push(c.group.connect('action-added',check));
                 c.ids.push(c.group.connect('action-state-changed',check));
+                c.ids.push(c.group.connect('action-removed',check));
                 c.group.list_actions();
             }
         }
@@ -113,14 +121,18 @@ export class AppActivation {
         return uniqueDirectCandidate(p,candidates);
     }
     _checkDirect(p,actor,_c) {
-        if(this._pending!==p)return;
-        if(this._uniqueDirect(p)===actor)this._schedule(p,actor,true);
+        if(this._pending!==p||p.enumerating)return;
+        const unique=this._uniqueDirect(p);
+        if(unique)this._schedule(p,unique,true);
     }
     _schedule(p,actor,direct) {
         if(p.idle)return;
         p.idle=GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE,()=>{
             p.idle=0;
             if(this._pending!==p)return GLib.SOURCE_REMOVE;
+            // A new matching actor or unknown action state may have appeared.
+            // Leave the bounded request alive until another signal or deadline.
+            if(direct&&this._uniqueDirect(p)!==actor){this._checkDirect(p);return GLib.SOURCE_REMOVE;}
             try {
                 const win=actor.meta_window;
                 if(!win||!actor.mapped||win.is_hidden())return GLib.SOURCE_REMOVE;
@@ -163,8 +175,9 @@ export class AppActivation {
     _drop(p,actor) {
         const c=p.candidates.get(actor); if(!c)return;
         p.candidates.delete(actor);
-        for(const id of c.ids)c.group.disconnect(id);
+        for(const id of c.ids){try{c.group.disconnect(id);}catch{}}
         for(const id of c.actorIds){try{actor.disconnect(id);}catch{}}
+        if(this._pending===p)this._checkDirect(p);
     }
     cancel() {
         const p=this._pending;this._pending=null;if(!p)return;

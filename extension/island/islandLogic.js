@@ -457,6 +457,9 @@ export function mergeActivities(mprisActivities = [], dbusActivities = [], notif
                 matched.positionMs = dbusItem.positionMs;
                 matched.durationMs = dbusItem.durationMs;
                 matched.updatedAtMs = dbusItem.updatedAtMs || matched.updatedAtMs;
+                // Legacy external position reports use wall time; do not mix
+                // their timestamp with the native MPRIS monotonic anchor.
+                delete matched.positionAnchorMs;
             }
             if (typeof dbusItem.priority === 'number')
                 matched.priority = Math.max(matched.priority || 0, dbusItem.priority);

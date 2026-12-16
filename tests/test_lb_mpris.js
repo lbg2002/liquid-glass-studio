@@ -22,3 +22,7 @@ const rr={canRaise:true,identity:'old'};updateRoot(rr,{},['CanRaise','Identity']
 updateRoot(rr,root.merge({CanRaise:true,Identity:'old',DesktopEntry:'music'}));
 ok(!rr.canRaise&&!rr.identity&&rr.desktopEntry==='music','root invalidation');
 print('LB_MPRIS_OK');
+
+const adjusted={positionMs:1000,positionAnchorMs:1000,updatedAtMs:900000,playing:true,rate:1,durationMs:10000};
+updateMedia(adjusted,{Rate:2},[],2000,100);ok(adjusted.positionMs===2000&&adjusted.updatedAtMs===100&&estimatePosition(adjusted,3000)===4000,'backward wall-clock jump leaves media position continuous');
+updateMedia(adjusted,{PlaybackStatus:'Paused'},[],3000,9000000);ok(estimatePosition(adjusted,4000)===4000,'forward wall-clock jump leaves paused position continuous');

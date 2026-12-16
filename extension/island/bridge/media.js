@@ -25,10 +25,11 @@ export function updateRoot(rec,props={},invalidated=[]){
 export function estimatePosition(rec,now){
     const base=Number.isFinite(rec.positionMs)?rec.positionMs:0;
     const rate=Number.isFinite(rec.rate)?rec.rate:1;
-    const pos=base+(rec.playing&&rec.updatedAtMs>0?Math.max(0,now-rec.updatedAtMs)*rate:0);
+    const anchor=rec.positionAnchorMs??rec.updatedAtMs;
+    const pos=base+(rec.playing&&Number.isFinite(anchor)&&anchor>=0?Math.max(0,now-anchor)*rate:0);
     return Math.max(0,rec.durationMs>0?Math.min(rec.durationMs,pos):pos);
 }
-export function updateMedia(rec,props={},invalidated=[],now=Date.now()){
+export function updateMedia(rec,props={},invalidated=[],now,wallNow=now){
     const wasPlaying=rec.playing,oldTrack=rec.trackId,oldRate=rec.rate;
     const anchor=estimatePosition(rec,now);
     for(const [key,local] of Object.entries(BOOLS)){
@@ -53,7 +54,8 @@ export function updateMedia(rec,props={},invalidated=[],now=Date.now()){
     const trackChanged=oldTrack!==rec.trackId;
     const pos=props.Position;
     rec.positionMs=typeof pos==='number'&&Number.isFinite(pos)&&pos>=0?Math.round(pos/1000):trackChanged?0:anchor;
-    rec.updatedAtMs=now;
+    rec.positionAnchorMs=now;
+    rec.updatedAtMs=wallNow;
     return {trackChanged,refresh:!Number.isFinite(pos)&&(trackChanged||wasPlaying!==rec.playing||oldRate!==rec.rate||invalidated.includes('Position'))};
 }
 export function permits(rec,method,owner,track){

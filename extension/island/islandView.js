@@ -1362,7 +1362,10 @@ export class IslandView {
         if (!activity)
             return 0;
         let pos = activity.positionMs || 0;
-        if (activity.playing && activity.updatedAtMs > 0)
+        const nativeAnchor=activity.positionAnchorMs;
+        if(activity.playing&&Number.isFinite(nativeAnchor)&&nativeAnchor>=0)
+            pos+=Math.max(0,GLib.get_monotonic_time()/1000-nativeAnchor)*(Number.isFinite(activity.rate)?activity.rate:1);
+        else if (activity.playing && activity.updatedAtMs > 0)
             pos += Math.max(0, Date.now() - activity.updatedAtMs)*(Number.isFinite(activity.rate)?activity.rate:1);
         if (activity.durationMs > 0)
             pos = Math.min(pos, activity.durationMs);

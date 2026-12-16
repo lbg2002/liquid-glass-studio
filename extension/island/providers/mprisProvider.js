@@ -4,6 +4,7 @@ import GLib from 'gi://GLib';
 import {enrichBrowserMedia} from '../islandLogic.js';
 import {updateMedia,permits,InitialMediaProperties,updateRoot} from '../bridge/media.js';
 
+const monotonicMs=()=>GLib.get_monotonic_time()/1000;
 const MPRIS_PREFIX = 'org.mpris.MediaPlayer2.';
 const MPRIS_PATH = '/org/mpris/MediaPlayer2';
 const MPRIS_ROOT_IFACE = 'org.mpris.MediaPlayer2';
@@ -112,6 +113,7 @@ export class MprisProvider {
                     positionMs: rec.positionMs,
                     durationMs: rec.durationMs,
                     updatedAtMs: rec.updatedAtMs,
+                    positionAnchorMs: rec.positionAnchorMs,
                     priority: rec.playing ? 50 : 10,
                     canControl: rec.canControl===true,
                 };
@@ -161,7 +163,7 @@ export class MprisProvider {
             playing: false,
             positionMs: 0,
             durationMs: 0,
-            updatedAtMs: Date.now(),
+            updatedAtMs: Date.now(),positionAnchorMs:monotonicMs(),
             propSubId: 0,
             seekSubId: 0,
         };
@@ -180,7 +182,7 @@ export class MprisProvider {
                 if (ifaceName === MPRIS_PLAYER_IFACE) {
                     rec.revision++;rec.initialPlayer.note(changed,invalidated);
                     if(['Metadata','PlaybackStatus','Rate','Position'].some(k=>Object.hasOwn(changed,k)||invalidated.includes(k)))rec.positionSequence=(rec.positionSequence??0)+1;
-                    const result=updateMedia(rec,changed,invalidated);
+                    const result=updateMedia(rec,changed,invalidated,monotonicMs(),Date.now());
                     if(result.refresh)this._queryPosition(rec);
                     this._emit();
                 } else if (ifaceName === MPRIS_ROOT_IFACE) {
@@ -205,6 +207,7 @@ export class MprisProvider {
                 rec.positionSequence = (rec.positionSequence || 0) + 1;
                 rec.positionMs = Math.max(0, Math.round(Number(posUsec || 0) / 1000));
                 rec.updatedAtMs = Date.now();
+                 rec.positionAnchorMs=monotonicMs();
                 this._emit();
             },
         );
@@ -265,7 +268,7 @@ export class MprisProvider {
                     return;
                 try {
                     const [props] = conn.call_finish(res).recursiveUnpack();
-                    const result=updateMedia(rec,rec.initialPlayer.merge(props));
+                    const result=updateMedia(rec,rec.initialPlayer.merge(props),[],monotonicMs(),Date.now());
                     if(result.refresh)this._queryPosition(rec);
                     this._emit();
                 } catch (_e) {
@@ -300,6 +303,7 @@ export class MprisProvider {
                     const usec = val?.deepUnpack ? val.deepUnpack() : val;
                     rec.positionMs = Math.max(0, Math.round(Number(usec || 0) / 1000));
                     rec.updatedAtMs = Date.now();
+                 rec.positionAnchorMs=monotonicMs();
                 } catch (_e) {
                     // Some players omit Position
                 } finally {

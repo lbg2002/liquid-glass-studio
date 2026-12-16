@@ -94,6 +94,11 @@ export function directWindowReady(request,identity,state=null) {
         state[0]===request.noteId&&state[1]==='expanded'&&typeof state[2]==='boolean'&&typeof state[3]==='boolean');
 }
 export function uniqueDirectCandidate(request,candidates) {
+    // An unresolved legacy ActionGroup might belong to the same note.
+    // Never interpret missing/malformed state as a proven non-match.
+    if(request.version===0&&candidates.some(c=>matchesDirectWindow(request,c.identity)&&
+        (!Array.isArray(c.state)||c.state.length!==4||typeof c.state[0]!=='string'||
+         typeof c.state[1]!=='string'||typeof c.state[2]!=='boolean'||typeof c.state[3]!=='boolean')))return null;
     const ready=candidates.filter(c=>directWindowReady(request,c.identity,c.state));
     return ready.length===1?ready[0].key:null;
 }
