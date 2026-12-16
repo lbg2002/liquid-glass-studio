@@ -1,0 +1,241 @@
+"""Opt-in integration preferences. No credentials or persistent probes in the UI."""
+import json
+from gi.repository import Adw, Gio, GLib, Gtk
+
+BUS="io.github.lbg2002.LiquidShell"
+PATH="/io/github/lbg2002/LiquidShell/Island"
+IFACE=BUS+".Island"
+KEYS=("island-bridge-enabled","island-bridge-adapters","island-bridge-power","island-bridge-prefs")
+APPS=(
+    ("browser.chrome","Google Chrome",("google-chrome.desktop",)),
+    ("browser.chromium","Chromium",("chromium.desktop","chromium-browser.desktop","chromium_chromium.desktop")),
+)
+POWER=("auto","balanced","battery","eco")
+LABELS=("跟随系统","均衡","电池优先","极致省电")
+
+def decode_status(raw):
+    if not isinstance(raw,str) or len(raw.encode("utf-8"))>16384:
+        return None
+    try:
+        doc=json.loads(raw)
+    except (ValueError,TypeError):
+        return None
+    if not isinstance(doc,dict) or type(doc.get("protocol")) is not int or doc["protocol"]!=1 or type(doc.get("enabled")) is not bool:
+        return None
+    for key,maximum in (("sessions",8),("challenges",8),("active",64)):
+        if type(doc.get(key)) is not int or not 0<=doc[key]<=maximum:
+            return None
+    return {k:doc[k] for k in ("protocol","enabled","sessions","challenges","active")}
+
+def read_prefs(raw):
+    try:
+        if len(raw.encode("utf-8"))>16384:return None
+        doc=json.loads(raw)
+        if doc=={}:return {"v":1,"apps":{}}
+        if not isinstance(doc,dict) or set(doc)!={"v","apps"} or type(doc["v"]) is not int or doc["v"]!=1 or not isinstance(doc["apps"],dict):return None
+        for key,p in doc["apps"].items():
+            if key not in {a[0] for a in APPS} or not isinstance(p,dict):return None
+            for k,v in p.items():
+                if not (k in ("visible","notify") and type(v) is bool) and not (k=="power" and v in POWER):return None
+        return doc
+    except (ValueError,TypeError,AttributeError):
+        return None
+
+class IntegrationCenter(Gtk.Box):
+    def __init__(self,settings,toast=lambda _:None):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL,spacing=18)
+        self.settings=settings
+        self.toast=toast
+        self._active=False
+        self._syncing=False
+        self._watch=0
+        self._change=0
+        self._cancel=None
+        self._revision=0
+        self._owner=None
+        self._connection=None
+        self._status=None
+        self._online="未检测"
+        self._apps={}
+        self._installed={}
+        schema=settings.props.settings_schema
+        self._supported=all(schema.has_key(k) for k in KEYS)
+        group=Adw.PreferencesGroup(title="应用联动")
+        self.append(group)
+        self.master=Adw.SwitchRow(title="启用应用联动",subtitle="仅控制新增联动，不改变原生通知和下载监控")
+        self.master.connect("notify::active",self._toggle_master)
+        group.add(self.master)
+        self.summary=Adw.ActionRow(title="连接状态",subtitle="未检测")
+        self.refresh_button=Gtk.Button(icon_name="view-refresh-symbolic",valign=Gtk.Align.CENTER,tooltip_text="刷新桌面状态")
+        self.refresh_button.connect("clicked",lambda *_:self.refresh())
+        self.summary.add_suffix(self.refresh_button)
+        group.add(self.summary)
+        self.power=Adw.ComboRow(title="更新策略",model=Gtk.StringList.new(LABELS))
+        self.power.connect("notify::selected",self._change_power)
+        group.add(self.power)
+        self.search=Gtk.SearchEntry(placeholder_text="搜索应用")
+        self.search.connect("search-changed",self._filter)
+        self.append(self.search)
+        browsers=Adw.PreferencesGroup(title="浏览器")
+        self.append(browsers)
+        for key,name,desktop_ids in APPS:
+            row=Adw.ExpanderRow(title=name,subtitle="未检测")
+            icon=Gtk.Image.new_from_icon_name("web-browser-symbolic")
+            row.add_prefix(icon)
+            toggle=Gtk.Switch(valign=Gtk.Align.CENTER)
+            toggle.connect("notify::active",lambda w,_p,k=key:self._select(k,w.get_active()))
+            row.add_suffix(toggle)
+            detail=Adw.ActionRow(title="真实下载进度",subtitle="组件配对与来源仲裁尚未开放")
+            row.add_row(detail)
+            cap=Adw.ComboRow(title="应用更新策略",model=Gtk.StringList.new(LABELS))
+            cap.connect("notify::selected",lambda w,_p,k=key:self._app_power(k,w.get_selected()))
+            row.add_row(cap)
+            browsers.add(row)
+            self._apps[key]=(row,toggle,cap,icon,desktop_ids)
+        native=Adw.PreferencesGroup(title="系统原生联动")
+        self.append(native)
+        for title,subtitle in (
+            ("系统通知","沿用通知管理设置"),
+            ("媒体播放","沿用 MPRIS 功能设置"),
+            ("系统日历","沿用现有日历功能设置"),
+            ("文件中转站","沿用现有文件中转站设置"),
+        ):
+            native.add(Adw.ActionRow(title=title,subtitle=subtitle))
+        self._sync()
+
+    def _prefs(self):
+        return read_prefs(self.settings.get_string(KEYS[3])) if self._supported else None
+
+    def _sync(self,*_):
+        self._syncing=True
+        try:
+            s=self.settings
+            prefs=self._prefs()
+            enabled=self._supported and s.get_boolean(KEYS[0])
+            ids=list(s.get_strv(KEYS[1])) if self._supported else []
+            valid=prefs is not None and len(ids)<=32 and all(k in self._apps for k in ids)
+            self.master.set_sensitive(self._supported and (valid or enabled))
+            self.master.set_active(enabled)
+            self.power.set_sensitive(enabled and valid)
+            self.refresh_button.set_sensitive(self._active)
+            if self._supported:
+                value=s.get_string(KEYS[2])
+                self.power.set_selected(POWER.index(value) if value in POWER else 0)
+            for key,(row,toggle,cap,icon,desktop_ids) in self._apps.items():
+                toggle.set_active(key in ids)
+                toggle.set_sensitive(enabled and valid)
+                cap.set_sensitive(enabled and valid and key in ids)
+                app_power=(prefs or {}).get("apps",{}).get(key,{}).get("power","auto")
+                cap.set_selected(POWER.index(app_power))
+                if not self._supported:label="需更新组件"
+                elif not valid:label="配置无效 · 已阻断"
+                elif not enabled or key not in ids:label="已关闭"
+                elif not self._installed.get(key):label="未发现原生桌面入口"
+                else:label="待配对 · 尚未开放"
+                row.set_subtitle(label)
+            if not self._supported:
+                summary="需更新组件"
+            elif not valid:
+                summary="配置无效 · 新联动已阻断"
+            elif self._status is None:
+                summary=self._online
+            elif not self._status["enabled"]:
+                summary="外部通道未开放"
+            else:
+                summary=f'通道可用 · {self._status["sessions"]} 个会话 · {self._status["active"]} 个活动（未认证的汇总）'
+            self.summary.set_subtitle(summary)
+        finally:self._syncing=False
+
+    def _toggle_master(self,w,*_):
+        if not self._syncing and self._supported:
+            self.settings.set_boolean(KEYS[0],w.get_active())
+
+    def _select(self,key,active):
+        if self._syncing or not self._supported or self._prefs() is None:return
+        ids=self.settings.get_strv(KEYS[1])
+        if any(k not in self._apps for k in ids):return
+        ids=set(ids)
+        if active:ids.add(key)
+        else:ids.discard(key)
+        self.settings.set_strv(KEYS[1],sorted(ids))
+
+    def _change_power(self,w,*_):
+        index=w.get_selected()
+        if not self._syncing and self._supported and index<len(POWER):
+            self.settings.set_string(KEYS[2],POWER[index])
+
+    def _app_power(self,key,index):
+        if self._syncing or index>=len(POWER):return
+        prefs=self._prefs()
+        if prefs is None:return
+        prefs["apps"].setdefault(key,{})["power"]=POWER[index]
+        self.settings.set_string(KEYS[3],json.dumps(prefs,separators=(",",":")))
+
+    def _filter(self,*_):
+        query=self.search.get_text().casefold().strip()
+        for key,(row,_toggle,_cap,_icon,ids) in self._apps.items():
+            row.set_visible(not query or query in (row.get_title()+" "+key+" "+" ".join(ids)+" 浏览器").casefold())
+
+    def _cancel_probe(self):
+        self._revision+=1
+        if self._cancel is not None:
+            self._cancel.cancel()
+            self._cancel=None
+
+    def set_active(self,active):
+        active=bool(active)
+        if self._active==active:return
+        self._active=active
+        if not active:
+            self._cancel_probe()
+            if self._watch:Gio.bus_unwatch_name(self._watch);self._watch=0
+            if self._change:self.settings.disconnect(self._change);self._change=0
+            self._owner=self._connection=self._status=None
+            self._online="未检测"
+            self._sync()
+            return
+        for key,(_row,_toggle,_cap,icon,ids) in self._apps.items():
+            app=next((v for id_ in ids if (v:=Gio.DesktopAppInfo.new(id_)) is not None),None)
+            self._installed[key]=app is not None
+            if app and app.get_icon():icon.set_from_gicon(app.get_icon())
+        self._change=self.settings.connect("changed",self._sync)
+        self._watch=Gio.bus_watch_name(Gio.BusType.SESSION,BUS,Gio.BusNameWatcherFlags.NONE,self._appeared,self._vanished)
+        self._sync()
+
+    def _appeared(self,connection,_name,owner):
+        if not self._active:return
+        self._connection,self._owner=connection,owner
+        self.refresh()
+
+    def _vanished(self,*_):
+        if not self._active:return
+        self._cancel_probe()
+        self._owner=self._connection=self._status=None
+        self._online="灵动岛未运行"
+        self._sync()
+
+    def refresh(self):
+        if not self._active:return
+        self._cancel_probe()
+        self._status=None
+        if not self._owner or self._connection is None:
+            self._online="灵动岛未运行"
+            self._sync()
+            return
+        self._online="正在检测"
+        self._sync()
+        revision=self._revision
+        cancel=self._cancel=Gio.Cancellable()
+        def done(connection,result):
+            if not self._active or self._revision!=revision:return
+            self._cancel=None
+            try:
+                raw=connection.call_finish(result).unpack()[0]
+                self._status=decode_status(raw)
+                self._online="协议不可用" if self._status is None else "已检测"
+            except GLib.Error:
+                self._status=None
+                self._online="状态不可用 · 可保留原下载监控"
+            self._sync()
+        self._connection.call(self._owner,PATH,IFACE,"GetBridgeStatus",None,GLib.VariantType.new("(s)"),
+                              Gio.DBusCallFlags.NO_AUTO_START,5000,cancel,done)

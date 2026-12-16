@@ -49,6 +49,7 @@ jobs:
           /usr/bin/python3 tests/test_lb_proof.py
           dbus-run-session -- /usr/bin/python3 tests/test_lb_bus.py
           /usr/bin/python3 tests/test_lb_settings.py
+          dbus-run-session -- xvfb-run -a /usr/bin/python3 tests/test_lb_center.py
           /usr/bin/python3 tests/test_hub_pins.py
           /usr/bin/python3 tests/test_pinplan_reader.py
           /usr/bin/python3 tests/test_agent_sdk.py

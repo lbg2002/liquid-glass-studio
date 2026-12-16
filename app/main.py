@@ -18,6 +18,10 @@ from nmc_locations import add_nmc_location_rows
 from agent_center import AgentCenter
 from maintenance_page import MaintenancePage
 
+# One ordered navigation model for both compact and wide layouts.
+PAGE_NAMES = ('quickstart','island','notifications','modules','hub','weather','appearance','surfaces','power','integrations','agents','about')
+PAGE_LABELS = ('概览','灵动岛','通知管理','功能组件','中转站','天气','外观调节','生效位置','性能与维护','应用联动','智能体','关于')
+
 APP_CSS = """
 .lgs-preview-dock {
     background-color: alpha(@headerbar_bg_color, 0.55);
@@ -154,8 +158,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         header.pack_start(self._preview_toggle)
 
         self._stack = Adw.ViewStack()
-        navigation = Gtk.DropDown.new_from_strings([
-            '概览', '灵动岛', '通知管理', '功能组件', '中转站', '天气', '外观调节', '生效位置', '性能与维护', '智能体', '关于'])
+        navigation = Gtk.DropDown.new_from_strings(PAGE_LABELS)
         navigation.set_enable_search(True)
         header.set_title_widget(navigation)
 
@@ -229,8 +232,9 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         self._build_surfaces_page()
         self._build_power_page()
         self._agent_center = None
+        self._integration_center = None
         self._lazy_pages = {}
-        for name, title, icon in [('agents','智能体','system-users-symbolic'),('about','关于','help-about-symbolic')]:
+        for name, title, icon in [('integrations','应用联动','applications-system-symbolic'),('agents','智能体','system-users-symbolic'),('about','关于','help-about-symbolic')]:
             holder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             self._lazy_pages[name] = holder
             self._stack.add_titled(self._wrap_page(holder), name, title).set_icon_name(icon)
@@ -250,12 +254,11 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         self.add_breakpoint(breakpoint)
         layout.prepend(sidebar)
         def navigate(widget, *_args):
-            pages = self._stack.get_pages()
             index = widget.get_selected()
-            if index >= pages.get_n_items():
+            if index >= len(PAGE_NAMES):
                 return
             sidebar.select_row(sidebar.get_row_at_index(index))
-            self._stack.set_visible_child(pages.get_item(index).get_child())
+            self._stack.set_visible_child_name(PAGE_NAMES[index])
             self._preview_toggle.set_active(self._stack.get_visible_child_name() in ('quickstart','island','appearance','surfaces') and self.get_height() >= 720)
         navigation.connect('notify::selected', navigate)
         self._stack.connect('notify::visible-child-name', self._on_agent_page_changed)
@@ -274,6 +277,8 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
 
     def _on_close_request(self, _win):
         self._closing = True
+        if self._integration_center is not None:
+            self._integration_center.set_active(False)
         if self._refresh_id:
             GLib.source_remove(self._refresh_id)
             self._refresh_id = 0
@@ -301,8 +306,14 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             if page == 'agents':
                 self._agent_center = AgentCenter(self._show_toast)
                 holder.append(self._agent_center)
+            elif page == 'integrations':
+                from integration_center import IntegrationCenter
+                self._integration_center = IntegrationCenter(self.bridge.settings,self._show_toast)
+                holder.append(self._integration_center)
             else:
                 holder.append(MaintenancePage(self._show_toast))
+        if self._integration_center is not None:
+            self._integration_center.set_active(page == 'integrations')
         if page == 'agents':
             self._agent_center.refresh()
 

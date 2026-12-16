@@ -1,0 +1,52 @@
+import os,sys,unittest
+from pathlib import Path
+os.environ["GSETTINGS_BACKEND"]="memory"
+ROOT=Path(__file__).resolve().parents[1]
+sys.path[:0]=[str(ROOT/"app"),str(ROOT/"sdk")]
+import gi
+gi.require_version("Gtk","4.0")
+gi.require_version("Adw","1")
+from gi.repository import Adw,Gtk
+from settings_bridge import SettingsBridge
+from integration_center import IntegrationCenter,decode_status,read_prefs,KEYS
+from main import PAGE_NAMES,PAGE_LABELS
+
+class CenterTests(unittest.TestCase):
+    def test_parsers(self):
+        self.assertIsNone(decode_status('{"protocol":1,"enabled":true,"sessions":999}'))
+        self.assertIsNone(decode_status('{"protocol":true,"enabled":true,"sessions":0,"challenges":0,"active":0}'))
+        self.assertEqual(decode_status('{"protocol":1,"enabled":false,"sessions":0,"challenges":0,"active":0,"secret":"x"}')["active"],0)
+        self.assertIsNone(read_prefs('{"v":1,"apps":{"browser.chrome":{"secret":"x"}}}'))
+        self.assertEqual(read_prefs("{}"),{"v":1,"apps":{}})
+    def test_page(self):
+        self.assertEqual(len(PAGE_NAMES),len(PAGE_LABELS))
+        self.assertEqual(PAGE_NAMES[-3:],("integrations","agents","about"))
+        settings=SettingsBridge().settings
+        for key in KEYS:settings.reset(key)
+        center=IntegrationCenter(settings)
+        self.assertFalse(center.master.get_active())
+        center.master.set_active(True)
+        self.assertTrue(settings.get_boolean(KEYS[0]))
+        row,toggle,cap,*_=center._apps["browser.chrome"]
+        toggle.set_active(True)
+        self.assertEqual(list(settings.get_strv(KEYS[1])),["browser.chrome"])
+        self.assertNotIn("已连接",row.get_subtitle())
+        cap.set_selected(3)
+        self.assertEqual(read_prefs(settings.get_string(KEYS[3]))["apps"]["browser.chrome"]["power"],"eco")
+        center.search.set_text("Chromium")
+        center._filter()
+        self.assertFalse(row.get_visible())
+        center.set_active(True)
+        self.assertTrue(center._watch)
+        center.set_active(False)
+        self.assertEqual(center._watch,0)
+        self.assertEqual(center._change,0)
+        self.assertIsNone(center._cancel)
+        center.set_active(False)
+        center.master.set_active(False)
+        self.assertFalse(settings.get_boolean(KEYS[0]))
+
+if __name__=="__main__":
+    Gtk.init()
+    Adw.init()
+    unittest.main()
