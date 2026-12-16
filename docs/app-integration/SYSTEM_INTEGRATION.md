@@ -79,3 +79,7 @@ Nautilus 可选 MenuProvider 的 get_file_items 仅根据选择生成“加入�
 保留 `liquid-agent`、`liquid-ctl`、AgentSession、标准与 Lite stdio、ask/result、卡片和运行监测。ZCode、Codex、DSH 按已授权本地会话主动触发。DSH 的真实 profile 适配未验证前仅给现有配置片段。禁止默认打开 hooks 或推断所有会话。每个用户选择、输入或审批绑定当前任务和代次。只有明确答复并匹配具体动作才进入上层流程。IntentOS 仍由原 Broker/Policy/账本校验和执行，卡片确认不能代替操作系统授权。
 
 普通 MCP handle 对应现有活动。clear 仅移除展示，业务取消由合作方动作执行并回报。文件输出必须经过独立资源授权和可信本地应用引用，不能给模型开放任意本地路径读取、打开、执行或窗口选择。任务掉线、拒绝、过期或用户关闭卡片均不默认为批准。
+
+### 合作 Broker 的单次用户意图（LB-20 候选）
+
+`from liquid_island.approval import ApprovalIntent, ApprovalRelay`，使用已明确授权的 `intentos` profile 和 `interact` scope。Broker 自己生成 request_id、generation 和不可变请求摘要 SHA-256，并提供用户可读操作说明；不能用摘要代替具体说明。`relay.start(intent, ttl=60)` 只创建审批卡，现有事件循环按需 `relay.poll(current_intent, wait_seconds=0)`；可选择最多5秒的单次有界等待。无新线程/轮询服务。只有明确 `answered/action/approve` 才返回 approved，其他状态均不批准，结果只消费一次。关闭或异常释放句柄。示例 `sdk/examples/broker_approval.py`。执行前必须由原 Broker/Policy/账本重新验证同一请求、有效期、操作风险和原有 OS 权限；此接口不执行命令、不替代授权、不修改 IntentOS 仓库。示例及隔离 D-Bus fixture 不是实际 IntentOS 宿主验收。

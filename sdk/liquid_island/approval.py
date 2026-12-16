@@ -8,6 +8,8 @@ No background thread, automatic retry, or approval on timeout.
 from dataclasses import dataclass
 import re
 import time
+import threading
+from functools import wraps
 
 from .client import AgentSession, DirectTransport, IslandError, bounded_text
 from .policy import PolicyError
@@ -36,11 +38,20 @@ class ApprovalIntent:
                 raise ValueError("Invalid approval description")
             bounded_text(value,limit)
 
+def _serialized(method):
+    @wraps(method)
+    def guarded(self,*args,**kwargs):
+        with self._lock:
+            return method(self,*args,**kwargs)
+    return guarded
+
 class ApprovalRelay:
     def __init__(self, *, profile="intentos", store=None, transport=None, clock=time.monotonic):
         self.clock=clock
+        self._lock=threading.RLock()
         self.session=AgentSession(profile,store=store,transport=transport if transport is not None else DirectTransport(),clock=clock)
         self.intent=None;self.handle=None;self.deadline=0;self.closed=False
+    @_serialized
     def start(self,intent,ttl=60):
         if self.closed or self.intent is not None:raise RuntimeError("Single-use approval relay")
         if not isinstance(intent,ApprovalIntent) or type(ttl) is not int or not 1<=ttl<=120:
@@ -54,6 +65,7 @@ class ApprovalRelay:
             self.close()
             raise
         return {"status":"pending","request_id":intent.request_id,"generation":intent.generation}
+    @_serialized
     def poll(self,current,wait_seconds=0):
         if self.closed or self.intent is None or not self.handle:
             return {"status":"unavailable","approved":False}
@@ -76,6 +88,7 @@ class ApprovalRelay:
         self.close()
         return {"status":"approved" if approved else status if status in ("denied","dismissed","timed_out","cancelled","unavailable") else "unavailable",
                 "approved":approved,"request_id":intent.request_id,"generation":intent.generation,"digest":intent.digest}
+    @_serialized
     def close(self):
         if self.closed:return
         self.closed=True

@@ -29,6 +29,18 @@ class TestRelay(unittest.TestCase):
         self.assertTrue(r.poll(self.intent)["approved"])
         self.assertFalse(r.poll(self.intent)["approved"])
         with self.assertRaises(RuntimeError):r.start(self.intent)
+    def test_concurrent_consumers(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        r=self.relay();r.start(self.intent)
+        self.t.reply={"ok":True,"status":"answered","type":"action","action":"approve"}
+        barrier=Barrier(2)
+        def consume():
+            barrier.wait(timeout=2)
+            return r.poll(self.intent)["approved"]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            a,b=[pool.submit(consume) for _ in range(2)]
+            self.assertEqual(sum([a.result(timeout=3),b.result(timeout=3)]),1)
     def test_other_response_never_approved(self):
         for reply in [{"ok":True,"status":"denied","type":"action","action":"deny"},{"ok":True,"status":"answered","type":"reply","text":"approve"},{"ok":True,"status":"answered","type":"action","action":"confirm"},{"ok":True,"status":"dismissed"},{"ok":False,"status":"answered","type":"action","action":"approve"}]:
             r=self.relay();r.start(self.intent);self.t.reply=reply

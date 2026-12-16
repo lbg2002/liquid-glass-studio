@@ -5,7 +5,13 @@ const seen=new Set();
 // Test-only simulated view callbacks, never exported as D-Bus methods.
 const p=new DbusActivityProvider(activities=>{
     for(const rec of activities){
-        if(!rec.appId?.startsWith('agent:qa:')||seen.has(rec.appId)||!rec.agentGeneration)continue;
+        if(seen.has(rec.appId)||!rec.agentGeneration)continue;
+        if(ARGV.includes('--approval')&&rec.appId?.startsWith('agent:intentos:')&&['操作确认 · Broker fixture approve','操作确认 · Broker fixture deny'].includes(rec.title)){
+            seen.add(rec.appId);
+            GLib.timeout_add(GLib.PRIORITY_DEFAULT,350,()=>{p.emitAction(rec.appId,rec.title.endsWith('approve')?'approve':'deny',rec.agentGeneration);return GLib.SOURCE_REMOVE;});
+            continue;
+        }
+        if(!rec.appId?.startsWith('agent:qa:'))continue;
         const id=rec.appId;
         if(!['agent:qa:choice','agent:qa:input','agent:qa:deny','agent:qa:card','agent:qa:dismiss'].includes(id)&&rec.title!=='接下来做什么？')continue;
         seen.add(id);
