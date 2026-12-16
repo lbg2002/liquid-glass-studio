@@ -57,6 +57,7 @@ jobs:
           gjs -m tests/test_lb_system.js
           dbus-run-session -- gjs -m tests/test_lb_system_dbus.js
           node tests/test_lb_page.mjs
+          gjs -m tests/test_lb_page_gate.js
           /usr/bin/python3 tests/test_lb_match_path.py
           gjs -m tests/test_lb_presentation.js
           /usr/bin/python3 tests/test_lb_grants.py

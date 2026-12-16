@@ -31,6 +31,14 @@ class SnapshotTests(unittest.TestCase):
             self.assertEqual(store.snapshot_local(["browser.chrome"]),[])
             for i in range(129):(root/f"unrelated-{i}").touch()
             with self.assertRaises(PolicyError):store.snapshot_local(["browser.chrome"])
+    def test_page_scope_is_independent(self):
+        with tempfile.TemporaryDirectory() as d:
+            store=BridgeGrantStore(Path(d)/"v1",clock=lambda:100)
+            with self.assertRaises(PolicyError):store.issue_local("browser.chrome",["pages.preview"],confirmed=True)
+            with self.assertRaises(PolicyError):store.issue_local("page.chrome",["downloads.read"],confirmed=True)
+            a=store.issue_local("page.chrome",["pages.preview"],confirmed=True)
+            self.assertEqual(store.authorize(a["profileRef"],"page.chrome",a["generation"],"pages.preview")["scopes"],["pages.preview"])
+            self.assertEqual(store.snapshot_local(["browser.chrome"]),[])
     def test_private_reader(self):
         with tempfile.TemporaryDirectory() as d:
             env=dict(os.environ,XDG_CONFIG_HOME=d)

@@ -8,6 +8,7 @@ const ALLOWED={
     'browser.edge':new Set(['downloads.read','downloads.match','downloads.control','sensitive.show','notifications.show','files.reveal','files.open','transfer.add','transfer.auto']),
     'browser.firefox':new Set(['downloads.read','downloads.match','downloads.control','sensitive.show','notifications.show','files.reveal','files.open','transfer.add','transfer.auto']),
     'manager':new Set(['bridge.inspect']),
+    'page.chrome':new Set(['pages.preview']),
 };
 const KEYS=['v','profileRef','adapterId','generation','key','scopes','expiresAt'];
 function exact(o,keys){return o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));}

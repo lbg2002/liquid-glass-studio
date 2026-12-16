@@ -11,7 +11,7 @@ import time
 from .policy import PolicyError
 
 BROWSER=frozenset(("downloads.read","downloads.match","downloads.control","sensitive.show","notifications.show","files.reveal","files.open","transfer.add","transfer.auto"))
-ALLOWED={"browser.chrome":BROWSER,"browser.chromium":BROWSER,"browser.edge":BROWSER,"browser.firefox":BROWSER,"manager":frozenset(("bridge.inspect",))}
+ALLOWED={"browser.chrome":BROWSER,"browser.chromium":BROWSER,"browser.edge":BROWSER,"browser.firefox":BROWSER,"manager":frozenset(("bridge.inspect",)),"page.chrome":frozenset(("pages.preview",))}
 HEX32=re.compile(r"[a-f0-9]{32}\Z")
 HEX64=re.compile(r"[a-f0-9]{64}\Z")
 FLAGS=os.O_NOFOLLOW|os.O_CLOEXEC|os.O_NONBLOCK

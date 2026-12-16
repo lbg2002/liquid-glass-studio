@@ -11,8 +11,8 @@ class WindowBudget {
     take(now){if(now-this.start>=this.window){this.start=now;this.count=0;}return this.count<this.limit&&(++this.count>0);}
 }
 export class BridgeSessions {
-    constructor({clock,wallClock,randomHex,proof,digest,grant,owner,schedule,cancel,emit=()=>{},accept=()=>true,invalidate=()=>{},enabled=()=>true,interval=()=>2000,allowMatch=()=>false,deriveMatch=()=>null}) {
-        Object.assign(this,{clock,wallClock,randomHex,proof,digest,grant,owner,schedule,cancel,emit,accept,invalidate,enabled,interval,allowMatch,deriveMatch});
+    constructor({clock,wallClock,randomHex,proof,digest,grant,owner,schedule,cancel,emit=()=>{},accept=()=>true,invalidate=()=>{},enabled=()=>true,interval=()=>2000,allowMatch=()=>false,deriveMatch=()=>null,allowPage=()=>false,acceptPage=()=>false}) {
+        Object.assign(this,{clock,wallClock,randomHex,proof,digest,grant,owner,schedule,cancel,emit,accept,invalidate,enabled,interval,allowMatch,deriveMatch,allowPage,acceptPage});
         this.challenges=new Map();this.sessions=new Map();this.hellos=new Map();
         this.globalHello=new WindowBudget(8,10000);
         this.globalRequests=new WindowBudget(128,1000);
@@ -28,7 +28,7 @@ export class BridgeSessions {
     }
     _current(s){
         const g=this._grant(s.adapterId,s.profileRef);
-        return g&&g.generation===s.generation&&s.serverOwner===this.owner()&&s.scopes.every(v=>g.scopes.includes(v))&&(!s.features.includes('match-v1')||this.allowMatch(s.adapterId))?g:null;
+        return g&&g.generation===s.generation&&s.serverOwner===this.owner()&&s.scopes.every(v=>g.scopes.includes(v))&&(!s.features.includes('match-v1')||this.allowMatch(s.adapterId))&&(!s.scopes.includes('pages.preview')||this.allowPage(s.adapterId))?g:null;
     }
     _drop(s,reason,notify=false){
         this.sessions.delete(s.id);
@@ -97,7 +97,8 @@ export class BridgeSessions {
             if(q.op==='close'){this._drop(s,'CLOSED');return {ok:true};}
             if(q.op==='status'){
                 result=s.scopes.includes('bridge.inspect')?{ok:true,...this.status()}:error('FORBIDDEN');
-            }else result=this._task(s,q,now);
+            }else if(q.op==='page-preview'||q.op==='page-clear')result=this._page(s,q,now);
+            else result=this._task(s,q,now);
             if(this.sessions.has(s.id)){
                 if(s.replay.size>=128)s.replay.delete(s.replay.keys().next().value);
                 s.replay.set(q.requestId,{fingerprint,result});
@@ -131,17 +132,31 @@ export class BridgeSessions {
         const g=this._grant(c.adapterId,c.profileRef);
         if(!g||g.generation!==c.grantGeneration||c.serverOwner!==this.owner()||c.until<=now||
            !fixedProofEqual(q.clientProof,this.proof(g.key,'client',c)))return error('FORBIDDEN');
-        const match=c.adapterId!=='manager'&&this.allowMatch(c.adapterId)&&q.features?.includes('match-v1')&&q.requestedScopes.includes('downloads.read')&&q.requestedScopes.includes('downloads.match')&&g.scopes.includes('downloads.read')&&g.scopes.includes('downloads.match');
-        const allowed=c.adapterId==='manager'?['bridge.inspect']:match?['downloads.read','downloads.match']:['downloads.read'];
+        const match=Object.hasOwn(APPS,c.adapterId)&&this.allowMatch(c.adapterId)&&q.features?.includes('match-v1')&&q.requestedScopes.includes('downloads.read')&&q.requestedScopes.includes('downloads.match')&&g.scopes.includes('downloads.read')&&g.scopes.includes('downloads.match');
+        const allowed=c.adapterId==='manager'?['bridge.inspect']:c.adapterId==='page.chrome'?(this.allowPage(c.adapterId)?['pages.preview']:[]):match?['downloads.read','downloads.match']:['downloads.read'];
         const scopes=q.requestedScopes.filter(x=>allowed.includes(x)&&g.scopes.includes(x));
         if(!scopes.length)return error('FORBIDDEN');
         if(this.sessions.size>=MAX_SESSIONS||[...this.sessions.values()].some(s=>s.profileRef===c.profileRef||s.sender===sender))return error('LIMIT');
         const id=this._id(16);if(this.sessions.has(id))return error('INTERNAL');
         const s={id,epoch:++this.epoch,sender,serverOwner:c.serverOwner,adapterId:c.adapterId,profileRef:c.profileRef,generation:g.generation,scopes,features:match?['match-v1']:[],
             until:now+Math.max(0,(g.expiresAt-this.wallClock())*1000),idleUntil:now+10000,
-            tasks:new Map(),tombs:new Map(),replay:new Map(),budget:new WindowBudget(64,1000)};
+            tasks:new Map(),tombs:new Map(),replay:new Map(),pageUsed:false,budget:new WindowBudget(64,1000)};
         this.sessions.set(id,s);
         return {ok:true,sessionId:id,epoch:s.epoch,scopes:[...scopes],minIntervalMs:this.interval(),maxActive:32,maxFrameBytes:16384,...(Object.hasOwn(q,'features')?{features:[...s.features]}:{})};
+    }
+    _page(s,q,now){
+        if(s.adapterId!=='page.chrome'||!s.scopes.includes('pages.preview')||!this.allowPage(s.adapterId))return error('FORBIDDEN');
+        if(q.op==='page-clear'){this._drop(s,'CLOSED');return {ok:true};}
+        // One user gesture per authenticated session. Cannot renew or silently
+        // extend a lease. No arbitrary URL/action enters the presentation.
+        if(s.pageUsed)return error('STALE');
+        if([...this.sessions.values()].reduce((n,x)=>n+x.tasks.size,0)>=MAX_TASKS)return error('LIMIT');
+        const ref=this._id(16);
+        const ttl=Math.min(q.ttlMs,15000,Math.max(0,s.until-now));
+        if(ttl<=0)return error('REVOKED');
+        if(!this.acceptPage(s.id,ref,{viewId:'page:'+ref,adapterId:s.adapterId,title:q.title,origin:q.origin,ttlMs:ttl}))return error('BUSY');
+        s.pageUsed=true;s.tasks.set('page',{ref,generation:1,seq:1,until:now+ttl});s.idleUntil=now+ttl;
+        return {ok:true,accepted:true,taskRef:ref,expiresInMs:ttl};
     }
     _task(s,q,now){
         if(!s.scopes.includes('downloads.read')||q.adapterId!==s.adapterId||q.appId!==APPS[s.adapterId])return error('FORBIDDEN');

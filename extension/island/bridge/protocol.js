@@ -5,11 +5,11 @@ export const HEX64=/^[0-9a-f]{64}$/;
 const OWNER=/^:[0-9]+\.[0-9]+$/;
 const TOKEN=/^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/;
 const FORBIDDEN=new Set(['__proto__','prototype','constructor']);
-const OPS=new Set(['hello','register','snapshot','end','ack','close','status']);
+const OPS=new Set(['hello','register','snapshot','end','ack','close','status','page-preview','page-clear']);
 const COMMON=['v','op','requestId'];
 const SESSION=['sessionId','epoch'];
 const TASK=['adapterId','appId','activityId','generation','seq','occurredAtMs','type','state','title','progress','actions','window','resourceRef','error','ttlMs'];
-const SCOPES=new Set(['downloads.read','downloads.match','downloads.control','sensitive.show','notifications.show','files.reveal','files.open','transfer.add','transfer.auto','bridge.inspect']);
+const SCOPES=new Set(['downloads.read','downloads.match','downloads.control','sensitive.show','notifications.show','files.reveal','files.open','transfer.add','transfer.auto','bridge.inspect','pages.preview']);
 export class ProtocolError extends Error {constructor(code){super(code);this.code=code;}}
 const invalid=()=>{throw new ProtocolError('INVALID');};
 const safeInt=(n,min=0)=>Number.isSafeInteger(n)&&n>=min;
@@ -73,6 +73,14 @@ export function validateProgress(v){
         else if(typeof v[number]!=='number'||!Number.isFinite(v[number])||v[number]<0||!allowed.includes(v[source]))invalid();
     }
 }
+// Conservative ASCII HTTP(S) origin only, never a path, credentials, query,
+// fragment, local file or arbitrary link. This is display text, not a URI action.
+function pageOrigin(value){
+    if(typeof value!=='string'||value.length>253)return false;
+    const m=/^https?:\/\/([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::([0-9]{1,5}))?$/.exec(value);
+    if(!m||m[1].split('.').some(part=>!part||part.length>63||part.startsWith('-')||part.endsWith('-')))return false;
+    return m[2]===undefined||(Number(m[2])>=1&&Number(m[2])<=65535);
+}
 export function parseRequest(raw){
     const q=decodeFrame(raw);
     if(!obj(q))invalid();
@@ -80,7 +88,7 @@ export function parseRequest(raw){
     if(!OPS.has(q.op)||typeof q.requestId!=='string'||!HEX32.test(q.requestId))invalid();
     if(q.op==='hello'){
         if(!exact(q,[...COMMON,'adapterId','profileRef','clientNonce'])||
-            !['browser.chrome','browser.chromium','browser.edge','browser.firefox','manager'].includes(q.adapterId)||
+            !['browser.chrome','browser.chromium','browser.edge','browser.firefox','page.chrome','manager'].includes(q.adapterId)||
             typeof q.profileRef!=='string'||!HEX32.test(q.profileRef)||
             typeof q.clientNonce!=='string'||!HEX64.test(q.clientNonce))invalid();
         return q;
@@ -98,6 +106,14 @@ export function parseRequest(raw){
     }
     if(typeof q.sessionId!=='string'||!HEX32.test(q.sessionId)||!safeInt(q.epoch,1))invalid();
     if(q.op==='close'||q.op==='status'){
+        if(!exact(q,[...COMMON,...SESSION]))invalid();
+        return q;
+    }
+    if(q.op==='page-preview'){
+        if(!exact(q,[...COMMON,...SESSION,'title','origin','ttlMs'])||!shortText(q.title,120)||!q.title.trim()||!pageOrigin(q.origin)||!safeInt(q.ttlMs,1)||q.ttlMs>15000)invalid();
+        return q;
+    }
+    if(q.op==='page-clear'){
         if(!exact(q,[...COMMON,...SESSION]))invalid();
         return q;
     }
