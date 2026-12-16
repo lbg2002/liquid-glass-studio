@@ -4,11 +4,15 @@
   "version": "0.1.0",
   "description": "User-initiated local preview only; no download or history access.",
   "permissions": [
-    "activeTab"
+    "activeTab",
+    "storage"
   ],
   "incognito": "not_allowed",
   "action": {
     "default_popup": "popup.html",
     "default_title": "预览当前网页"
-  }
+  },
+  "optional_permissions": [
+    "nativeMessaging"
+  ]
 }

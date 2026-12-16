@@ -33,7 +33,7 @@
 | LB-11 | 下载控制与已完成文件入口 | excluded by owner (2026-12-16) | 不纳入发布 | [范围变更](evidence/SCOPE-2026-12-16.md) |
 | LB-12 | 受限中转与菜单 | excluded by owner (2026-12-16) | 保留原 Hub，不新增交接 | [范围变更](evidence/SCOPE-2026-12-16.md) |
 | LB-13 | 包型兼容与其他浏览器 | partial (Edge/Firefox candidates and packaging CI pass; real browsers blocked) | A06 | [证据](evidence/LB-13-2026-12-16.md) |
-| LB-14 | 主动网页分享 | partial (page gate CI pass; installed independent Host and local projection pending CI; browser popup transport pending) | A03、A06 | [证据](evidence/LB-14-2026-12-16.md) |
+| LB-14 | 主动网页分享 | partial (page gate CI pass; independent installed Host, popup and local card chain pending CI; real Chrome blocked) | A03、A06 | [证据](evidence/LB-14-2026-12-16.md) |
 | LB-15 | 日历共享视图与提醒 | partial (shared signal/calendar model CI pass; real GNOME blocked) | A08 | [证据](evidence/LB-15-2026-12-16.md) |
 | LB-16 | EDS 选源、编辑和日历打开 | partial (production observer isolated bus CI pass; EDS write blocked) | A08、A12 | [证据](evidence/LB-16-2026-12-16.md) |
 | LB-17 | 媒体能力与多播放器 | partial (owner-bound media model CI pass; real desktop blocked) | A09 | [证据](evidence/LB-17-2026-12-16.md) |

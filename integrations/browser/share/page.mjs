@@ -48,5 +48,6 @@ export class PageLease{
         }
         return snapshot;
     }
+    remaining(){return this.value?Math.max(0,this.value.deadline-this.clock()):0;}
     clear(){this.value=null;}
 }
