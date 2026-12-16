@@ -17,7 +17,8 @@ export function observeSystemTasks(scope,{put,remove},bus=Gio.DBus.system,uid=Gi
             if(!scope.active||transactions.get(r.path)!==r||r.owner!==owner)return;
             const fresh=systemTaskProgress(r.props,uid);
             if(!fresh)return;
-            put({id:r.id,kind:'progress',title:'软件事务',subtitle:fresh.progress===undefined?'进度未知':Math.floor(fresh.progress*100)+'%',progress:fresh.progress,
+            r.shown=fresh.progress;
+            put({id:r.id,kind:'progress',title:'软件事务',subtitle:fresh.subtitle,progress:fresh.progress,
                 sourceLabel:'PackageKit',iconName:'system-software-update-symbolic',priority:38,canDismiss:false,canControl:false,actions:[]},0,false);
         }});
     scope.setSystemTaskInterval=ms=>scheduler.setInterval(ms);
@@ -32,12 +33,19 @@ export function observeSystemTasks(scope,{put,remove},bus=Gio.DBus.system,uid=Gi
     const update=(r)=>{
         if(!scope.active||transactions.get(r.path)!==r||r.owner!==owner)return;
         const p=systemTaskProgress(r.props,uid);
-        if(!p){scheduler.drop(r.path);remove(r.id);return;}
+        if(!p){
+            scheduler.drop(r.path);
+            if(r.shown!==null){r.shown=null;remove(r.id);}
+            return;
+        }
+        // null = no rendered card; undefined = rendered with unknown progress.
+        // If a burst returns to the displayed value, cancel the queued redraw.
+        if(r.shown===p.progress){scheduler.drop(r.path);return;}
         scheduler.put(r.path,r);
     };
     const add=path=>{
         if(transactions.has(path)||finished.has(path)||!owner)return;
-        const r={path,owner,id:'system:packagekit:'+(++serial),scope:new ProviderScope(),props:{},error:false,revision:0,reading:false,readAgain:false};
+        const r={path,owner,id:'system:packagekit:'+(++serial),scope:new ProviderScope(),props:{},shown:null,error:false,revision:0,reading:false,readAgain:false};
         transactions.set(path,r);
         const read=async()=>{
             if(r.reading){r.readAgain=true;return;}

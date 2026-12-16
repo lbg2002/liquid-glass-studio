@@ -37,6 +37,25 @@ async function run(){
     ok(updates>before,'bounded coalescing during uninterrupted signals');
     scope.setSystemTaskInterval(500);
     await until(()=>[...rows.values()][0]?.progress===.2,'latest value');
+    const change=(key,n)=>{
+        a.props[key]=n;
+        a.obj.emit_property_changed(key,new GLib.Variant('u',n));
+    };
+    change('Percentage',29);
+    await until(()=>[...rows.values()][0]?.subtitle==='29%','exact integer subtitle');
+    const unchanged=updates;
+    change('Percentage',29);
+    await sleep(100);
+    ok(!scope._timers.has('system-progress')&&updates===unchanged,'same projection stays idle');
+    change('Percentage',57);
+    await until(()=>scope._timers.has('system-progress'),'changed value is queued');
+    change('Percentage',29);
+    await until(()=>!scope._timers.has('system-progress'),'old projection cancels queued work');
+    ok(updates===unchanged,'cancelled pending value never rendered');
+    change('Uid',999);
+    await until(()=>!rows.size,'foreign user removes even identical progress');
+    change('Uid',ownUid);
+    await until(()=>[...rows.values()][0]?.subtitle==='29%','re-eligible projection shown again');
     a.obj.emit_signal('Finished',new GLib.Variant('(uu)',[1,100]));
     await until(()=>[...rows.values()][0]?.title==='软件事务完成','explicit terminal');
     const finalCount=updates;
