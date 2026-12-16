@@ -42,6 +42,27 @@ class ComponentTests(unittest.TestCase):
         self.assertTrue(self.c.remove("browser.chrome",confirmed=True))
         self.assertFalse(host.exists());self.assertFalse(manifest.exists())
         with self.assertRaises(PolicyError):self.c.pairing.authorize("browser.chrome",ORIGIN,token)
+    def test_safe_repair(self):
+        p=self.install()
+        managed,manifest=self.c.paths("browser.chrome")
+        ledger=managed/"owned.json"
+        code=self.c.begin_pairing("browser.chrome",confirmed=True)["code"]
+        token=self.c.pairing.redeem("browser.chrome",ORIGIN,code)["token"]
+        self.assertEqual(self.c.repair("browser.chrome",confirmed=True),{"changed":False,"requiresPairing":False})
+        self.c.pairing.authorize("browser.chrome",ORIGIN,token)
+        data=json.loads(ledger.read_text())
+        data["sourceHash"]="0"*64
+        ledger.write_text(json.dumps(data))
+        with self.assertRaises(PolicyError):self.c.verify("browser.chrome")
+        with self.assertRaises(PolicyError):self.c.repair("browser.chrome")
+        before=manifest.read_bytes()
+        self.assertEqual(self.c.repair("browser.chrome",confirmed=True),{"changed":True,"requiresPairing":True})
+        self.assertEqual(self.c.verify("browser.chrome"),ORIGIN)
+        self.assertEqual(manifest.read_bytes(),before)
+        with self.assertRaises(PolicyError):self.c.pairing.authorize("browser.chrome",ORIGIN,token)
+        manifest.write_text("foreign")
+        with self.assertRaises(PolicyError):self.c.repair("browser.chrome",confirmed=True)
+        self.assertEqual(manifest.read_text(),"foreign")
     def test_foreign_and_changed_file(self):
         managed,manifest=self.c.paths("browser.chrome")
         manifest.parent.mkdir(parents=True)

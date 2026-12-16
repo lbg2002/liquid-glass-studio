@@ -138,3 +138,13 @@ onHint 必须在异步返回时再次核对开关、profileRef、任务代次与
 
 ## 9. LB-13 实施候选（2026-12-16）
 Edge Stable 用户清单与 Firefox 固定 Gecko ID/双启动参数分别接入，构建命令 `python3 integrations/browser/build_browser.py firefox /absolute/new-directory`（亦支持 chrome/chromium/edge）。Firefox 候选非签名商店包，需开发测试加载，实际 API 与后台行为待真机。依据 [Microsoft Native Messaging](https://learn.microsoft.com/en-us/microsoft-edge/extensions/developer-guide/native-messaging) 与 [MDN Native Messaging](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Native_messaging)。桌面入口只作包型提示，原生候选不等于验证。Snap/Flatpak 不写代理或权限，保留目录模式。LB-11/12 已按用户要求排除，不新增控制与交接。
+
+## 10. LB-14 独立主动网页分享（候选）
+
+1. 在原生 Chrome 的扩展管理页面开启开发者模式，单独加载本仓库 `integrations/browser/share`（不是下载扩展目录）。核对其真实扩展 ID。
+2. 在灵动岛管理器的应用联动页面启用 `Chrome 网页分享`，开启其独立预览显示开关，原生组件菜单选择安装，输入上述 ID 并确认原生安装渠道。仅写用户级 `io.github.lbg2002.liquid_page.json` 与自有 Host，不改下载 Host。
+3. 管理器生成配对码，在分享扩展弹窗中输入并点击配对，按浏览器提示允许 nativeMessaging。授权仅 `pages.preview`，有效期八小时。无下载权限、无访问网页历史权限。
+4. 在普通 HTTP(S) 网页点击扩展按钮，再点击读取预览、分享至灵动岛。仅标题和 origin 发往本机，最长15秒；关闭弹窗、导航、切页、撤权或到期清除。当前不支持精确返回标签、收藏或中转。浏览器本地保存配对 token，不保存页面内容。
+5. 管理器可单独检查、撤权、卸载。升级后若源码校验变化且原 Host/manifest 完好，使用显式修复并重新配对；若自有文件被修改或路径变化，修复拒绝，需核对原组件再处理。不可强制覆盖第三方文件。
+
+此为候选功能操作说明，未经过真实 Chrome/GNOME 50 测试。新增功能默认关闭，非正式 Release。

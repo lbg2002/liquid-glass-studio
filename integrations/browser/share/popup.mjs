@@ -26,7 +26,7 @@ document.querySelector('#preview').addEventListener('click',async()=>{
         const [tab]=await api.tabs.query({active:true,currentWindow:true});
         if(rev!==revision)return;
         if(lease.start(tab)){
-            const fresh=await api.tabs.get(tab.id);
+            const [fresh]=await api.tabs.query({active:true,currentWindow:true});
             if(rev!==revision)return;
             if(lease.verify(fresh))timer=setTimeout(clear,lease.remaining());
         }
@@ -55,7 +55,8 @@ pair.addEventListener('click',async()=>{
 });
 document.querySelector('#forget').addEventListener('click',async()=>{
     clear();
-    try{await api.storage.local.remove(TOKEN);render('已清除本地配对 · 桌面授权请在管理器撤销');}catch{render('清除失败');}
+    const rev=revision;
+    try{await api.storage.local.remove(TOKEN);if(rev===revision)render('已清除本地配对 · 桌面授权请在管理器撤销');}catch{if(rev===revision)render('清除失败');}
 });
 share.addEventListener('click',async()=>{
     if(busy||shared||!lease.preview())return;

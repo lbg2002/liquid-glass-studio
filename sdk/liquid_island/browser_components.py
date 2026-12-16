@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import re
 import stat
 import sys
 
@@ -242,6 +243,38 @@ class BrowserComponents:
         if confirmed is not True:
             raise PolicyError("Explicit pairing confirmation required")
         return self.pairing.begin_local(adapter,self.verify(adapter),confirmed=True,match=match)
+
+    def repair(self, adapter, *, confirmed=False):
+        """Refresh source integrity only, never rewrite an altered Host/manifest.
+
+        Existing credentials are revoked before trusting the new project source.
+        Re-pairing is required. File replacement stays within the locked
+        user-owned managed directory, and only touches our ownership ledger.
+        """
+        if confirmed is not True:
+            raise PolicyError("Explicit repair confirmation required")
+        managed,manifest=self.paths(adapter)
+        with self._lock(managed) as fd,_directory(manifest.parent) as md:
+            d,entry,wrapper,native=self._owned(fd,md,manifest,adapter)
+            _,_,expected_wrapper,expected_manifest,expected_ledger=self._payloads(adapter,d["origin"])
+            if wrapper!=(expected_wrapper,0o700) or native!=(expected_manifest,0o600):
+                raise PolicyError("Component paths or format changed; explicit removal required")
+            if not isinstance(d["sourceHash"],str) or not re.fullmatch(r"[a-f0-9]{64}",d["sourceHash"]):
+                raise PolicyError("Invalid ownership record")
+            if entry[0]==expected_ledger:
+                return {"changed":False,"requiresPairing":False}
+            self.pairing.revoke_adapter_local(adapter,d["origin"],confirmed=True)
+            temp=".repair-"+secrets.token_hex(16)
+            try:
+                _create(fd,temp,expected_ledger,0o600)
+                if _read(fd,"owned.json")!=entry or _read(fd,"host")!=wrapper or _read(md,manifest.name)!=native:
+                    raise PolicyError("Component changed during repair")
+                os.replace(temp,"owned.json",src_dir_fd=fd,dst_dir_fd=fd)
+                os.fsync(fd)
+            finally:
+                try:os.unlink(temp,dir_fd=fd)
+                except FileNotFoundError:pass
+            return {"changed":True,"requiresPairing":True}
 
     def remove(self, adapter, *, confirmed=False):
         if confirmed is not True:

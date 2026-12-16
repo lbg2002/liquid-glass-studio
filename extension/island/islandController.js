@@ -377,7 +377,7 @@ export class IslandController {
 
         this._workflow.configure({
             downloads: config.islandEnableDownloads !== false,
-            downloadEvidence: Boolean(config.islandEnableDbusApi&&config.bridge?.enabled&&config.bridge.adapters?.some(id=>config.bridge.prefs?.apps?.[id]?.visible===true)),
+            downloadEvidence: Boolean(config.islandEnableDbusApi&&config.bridge?.enabled&&config.bridge.adapters?.some(id=>id.startsWith('browser.')&&config.bridge.prefs?.apps?.[id]?.visible===true)),
             screenshots: config.islandEnableScreenshotCard !== false,
             gsconnect: config.islandEnableGsconnect !== false,
             calendar: Boolean(config.islandEnableCalendar),

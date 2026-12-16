@@ -36,7 +36,7 @@ class BrowserSetup:
         self.row=Adw.ActionRow(title="本地组件",subtitle="仅原生安装 · 实验接入")
         box=Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL,spacing=6,valign=Gtk.Align.CENTER)
         self.buttons={}
-        for key,label in (("install","安装"),("pair","配对"),("check","检查"),("revoke","撤权"),("remove","卸载")):
+        for key,label in (("install","安装"),("pair","配对"),("check","检查"),("repair","修复"),("revoke","撤权"),("remove","卸载")):
             # Keep the narrow settings layout compact: actions in a popover.
             self.buttons[key]=Gtk.Button(label=label,hexpand=True)
         menu=Gtk.MenuButton(icon_name="view-more-symbolic",valign=Gtk.Align.CENTER,tooltip_text="组件操作")
@@ -87,6 +87,8 @@ class BrowserSetup:
                         try:status=c.pairing.status_local(self.adapter,origin)
                         except (OSError,ValueError,RuntimeError):status=None
                         result={"component":component,"authorization":status}
+                    elif action=="repair":
+                        result=c.repair(self.adapter,confirmed=True)
                     elif action=="remove":
                         result=c.remove(self.adapter,confirmed=True)
                     else:raise ValueError()
@@ -106,6 +108,8 @@ class BrowserSetup:
             self.row.set_subtitle("操作受阻 · 检查原生组件或现有文件")
         elif action=="revoke":
             self.row.set_subtitle("本地撤权已保存 · 运行端待确认")
+        elif action=="repair":
+            self.row.set_subtitle("组件校验已更新 · 请重新配对" if result["changed"] else "组件无需修复 · 授权未改变")
         elif action=="remove":
             self.row.set_subtitle("组件已移除 · 本地授权已撤销")
         elif action=="install":
@@ -161,6 +165,7 @@ class BrowserSetup:
         text={
             "pair":("生成一次性配对码","核对已安装组件的浏览器及扩展来源。代码两分钟有效；默认只读下载状态，授权八小时。可选去重会将完整路径传给本机 Host，转换为会话标记；不会上传网络或授予文件操作权限。"),
             "revoke":("撤销 "+self.name+" 的联动授权？","撤销该浏览器所有配置的配对与待用配对码。不删除下载文件或浏览器扩展。"),
+            "repair":("修复 "+self.name+" 本地组件？","仅在 Host 与原清单均完好时更新源码校验记录；如需更新，将撤销旧配对，请重新授权。不会覆盖修改过的文件。"),
             "remove":("移除 "+self.name+" 本地组件？","撤销授权并移除本项目拥有的清单和 Host。保留其他应用文件；被修改的组件不会强制删除。"),
         }
         title,body=text[action]

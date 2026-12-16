@@ -40,7 +40,7 @@
 | LB-18 | 桌面通知与系统任务 | partial (production observer isolated bus CI pass; real backend blocked) | A09 | [证据](evidence/LB-18-2026-12-16.md) |
 | LB-19 | 通用任务 SDK 与研发集成 | partial (SDK and isolated D-Bus CI pass; real applications blocked) | A10 | [证据](evidence/LB-19-2026-12-16.md) |
 | LB-20 | 本地智能体与自研应用 | partial (concurrent stdio isolation CI pass; real hosts blocked) | A04、A10 | [证据](evidence/LB-20-2026-12-16.md) |
-| LB-21 | 联动中心完整管理 | partial (pairing diagnostics CI pass; true desktop blocked) | A11、A13 | [证据](evidence/LB-21-2026-12-16.md) |
+| LB-21 | 联动中心完整管理 | partial (diagnostics CI pass; explicit integrity repair pending CI; true desktop blocked) | A11、A13 | [证据](evidence/LB-21-2026-12-16.md) |
 | LB-22 | 综合验收与发布保护 | partial (release preflight CI pass; actual acceptance blocked) | A01–A13 | [证据](evidence/LB-22-2026-12-16.md) |
 
 ## 每包记录模板
