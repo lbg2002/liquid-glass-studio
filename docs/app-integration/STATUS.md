@@ -1,0 +1,67 @@
+# Liquid Bridge 进度表
+
+**截至 2026-12-16，仅工程指南已完成。** 审查以 [6af8e236](https://github.com/lbg2002/liquid-glass-studio/commit/6af8e236862a1bf3aeafbed508ea032487d67360) 和 [v3.2.2](https://github.com/lbg2002/liquid-glass-studio/releases/tag/v3.2.2) 为基线。未修改运行时代码、原设置、CI、标签及 Release。下表跟踪未来实现，不能将本文档提交填为功能实现提交。
+
+## 审查证据
+
+| 层级 | 状态 | 证据与局限 |
+|---|---|---|
+| 版本、代码和流程 | 已核对 | 146 个原 Git 文件逐一校验，基线 [Actions 49688686597](https://github.com/lbg2002/liquid-glass-studio/actions/runs/49688686597) 成功。详见 [CURRENT_STATE](CURRENT_STATE.md) |
+| 静态检查 | pass，仅原始快照 | Debian 13，47 个 JS/MJS 用 Node 语法检查，52 个 Python/入口用 AST 解析，JSON、XML、SVG 解析，Shell 脚本语法，严格 schema 编译 |
+| 原有纯逻辑 | pass，非 GJS | Node 24.24.0，映射 print 到 console.log。island_logic、download_model、activation_logic、agent_protocol、agent_cards、weather_model、banner_guard 共 7 个原测试脚本 |
+| 原有 Python | pass，限所列 | 系统 Python 3.13.5。test_app_bridge、test_liquid_ctl、test_agent_cli、test_agent_sdk、test_maintenance、test_local_integrations、test_agent_hooks、test_mcp_lite、test_hub_pins、test_pinplan_reader 共 10 个脚本。临时 HOME，memory GSettings。先前的自定义 CODEX_HOME 和镜像无执行位导致的错误，分别在隔离环境及还原 Git 模式后重跑通过 |
+| 进程模型 | 已测有限样本 | [五轮微基准与复现脚本](POWER_BUDGET.md) 只比较合成标准输入输出负载，不是实际 Host 或桌面基线 |
+| 本地 GJS / GTK | blocked | 当前执行环境缺 gjs、GTK4 GI 与真实桌面。test_nmc_locations 在 Gtk 4.0 加载时受阻。本地未完成全套总线 / Xvfb / MCP CI。基线远端结果另列 |
+| 真实浏览器与桌面 | blocked | 当前环境的 Chromium 包装器找不到实际二进制，缺目标 Ubuntu、GNOME 50 Wayland、已配对浏览器、混合显示器与硬件功率计量。实际 Host、Snap/Flatpak、EDS、功耗、长稳、桌面升级回滚均待验证 |
+
+## 工作包台账
+
+优先从 LB-01 建立真机对照和 CI 检查入口。planned 表示尚未开始功能实现，blocked 针对已识别的执行条件，二者可并存。A 编号对应 [ACCEPTANCE](ACCEPTANCE.md)。详细依赖在 [BACKLOG](BACKLOG.md)。
+
+| ID | 内容 | 状态 | 验收范围 | 实现提交 / 证据 |
+|---|---|---|---|---|
+| LB-01 | 基线与回归入口 | planned | A01、A12 | — |
+| LB-02 | 开关、偏好和授权隔离 | planned | A01、A03、A11 | — |
+| LB-03 | 内嵌注册表与生命周期 | planned | A02 | — |
+| LB-04 | 身份、协议与定向通道 | planned | A03、A10 | — |
+| LB-05 | 供电调度、任务状态和视图 | planned | A02、A05、A12 | — |
+| LB-06 | 联动中心基础页面 | planned | A11 | — |
+| LB-07 | 精确激活与动画保护 | planned | A04 | — |
+| LB-08 | 临时 Host 与组件配对 | planned | A03、A06、A12 | — |
+| LB-09 | Chrome 与 Chromium 只读下载 | planned | A05、A06 | — |
+| LB-10 | 下载来源仲裁与故障回退 | planned | A05 | — |
+| LB-11 | 下载控制与已完成文件入口 | planned | A03、A06 | — |
+| LB-12 | 受限中转与菜单 | planned | A07 | — |
+| LB-13 | 包型兼容与其他浏览器 | planned | A06 | — |
+| LB-14 | 主动网页分享 | planned | A03、A06 | — |
+| LB-15 | 日历共享视图与提醒 | planned | A08 | — |
+| LB-16 | EDS 选源、编辑和日历打开 | planned | A08、A12 | — |
+| LB-17 | 媒体能力与多播放器 | planned | A09 | — |
+| LB-18 | 桌面通知与系统任务 | planned | A09 | — |
+| LB-19 | 通用任务 SDK 与研发集成 | planned | A10 | — |
+| LB-20 | 本地智能体与自研应用 | planned | A04、A10 | — |
+| LB-21 | 联动中心完整管理 | planned | A11、A13 | — |
+| LB-22 | 综合验收与发布保护 | planned | A01–A13 | — |
+
+## 每包记录模板
+
+复制下节补写。实现提交可由下一次证据提交回填 SHA，不自引用未生成的提交。每次变更保留原始失败和复测结果。可在 `docs/app-integration/evidence/` 按日期和工作包存脱敏报告，敏感材料不得入库。
+
+### LB-XX · 日期 · 负责人
+
+| 项目 | 填写内容 |
+|---|---|
+| 基线和候选 | 分支、完整 SHA、版本号、工作树是否干净、与前一验收的差异 |
+| 依赖与范围 | 依赖提交、开启条件、用户可见改动、权限变更、兼容路径 |
+| 环境 | 发行版、内核、GNOME/Mutter、Wayland、GPU、输出与缩放、应用版本/包型、供电和其他扩展 |
+| 自动验证 | 测试编号、命令、输入、期望、实际、退出码、CI 链接 |
+| 真机与安全 | 验证人、时间、复现步骤、每项结果、脱敏证据 |
+| 性能 | A/B/C/D/E/F 组原始记录、CPU、PSS、进程、唤醒、网络、功率、P95、长稳低点、误差 |
+| 限制 | fail / blocked / inconclusive、具体原因、影响能力、恢复条件与下一步 |
+| 发布决定 | 关闭 / 实验 / 可发布范围、默认启用依据、回滚命令或入口、回滚实测 |
+
+## 包型记录模板
+
+| 浏览器与版本 | 渠道 / 包型 | Host / 扩展版本 | 握手 | 下载与控制 | 退出清理 | 权限撤销 | 证据与结论 |
+|---|---|---|---|---|---|---|---|
+| 待测 | DEB、Snap、Flatpak 分行 | — | planned | planned | planned | planned | 不宣告支持 |
