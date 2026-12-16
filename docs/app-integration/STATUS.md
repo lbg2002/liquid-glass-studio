@@ -35,7 +35,7 @@
 | LB-13 | 包型兼容与其他浏览器 | partial (Edge/Firefox candidates and packaging CI pass; real browsers blocked) | A06 | [证据](evidence/LB-13-2026-12-16.md) |
 | LB-14 | 主动网页分享 | partial (isolated activeTab preview; desktop transport and actions blocked) | A03、A06 | [证据](evidence/LB-14-2026-12-16.md) |
 | LB-15 | 日历共享视图与提醒 | partial (shared signal/calendar model CI pass; real GNOME blocked) | A08 | [证据](evidence/LB-15-2026-12-16.md) |
-| LB-16 | EDS 选源、编辑和日历打开 | partial (source selection CI pass; EDS write blocked) | A08、A12 | [证据](evidence/LB-16-2026-12-16.md) |
+| LB-16 | EDS 选源、编辑和日历打开 | partial (source selection CI pass; production observer fixture pending; EDS write blocked) | A08、A12 | [证据](evidence/LB-16-2026-12-16.md) |
 | LB-17 | 媒体能力与多播放器 | partial (owner-bound media model CI pass; real desktop blocked) | A09 | [证据](evidence/LB-17-2026-12-16.md) |
 | LB-18 | 桌面通知与系统任务 | partial (model CI pass; isolated system bus fixture pending CI; real backend blocked) | A09 | [证据](evidence/LB-18-2026-12-16.md) |
 | LB-19 | 通用任务 SDK 与研发集成 | partial (SDK and isolated D-Bus CI pass; real applications blocked) | A10 | [证据](evidence/LB-19-2026-12-16.md) |

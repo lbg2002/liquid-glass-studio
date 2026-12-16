@@ -60,7 +60,7 @@ export class SharedCalendar {
             next=Math.min(next,e.end);
             if(!selected||e.start<=now&&selected.start>now)selected=e;
         }
-        if(!selected)return {state:'observed',card:null,remind:false,next};
+        if(!selected)return {state:'observed',card:null,remind:false,next:this.events.size?next:null};
         const key=selected.id+':'+selected.start;
         const upcoming=selected.start>now;
         let remind=false;
