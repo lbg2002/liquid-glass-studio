@@ -1,0 +1,174 @@
+// Read-only session gate. Dependencies are trusted, cached and local.
+// No production grant loader is installed by this module.
+import {parseRequest,ProtocolError,HEX32,HEX64,fixedProofEqual} from './protocol.js';
+
+const APPS=Object.freeze({'browser.chrome':'google-chrome.desktop','browser.chromium':'chromium.desktop'});
+const OWNER=/^:[0-9]+\.[0-9]+$/;
+const error=code=>({ok:false,error:{code}});
+const MAX_TASKS=64,MAX_SESSIONS=8;
+class WindowBudget {
+    constructor(limit,window){this.limit=limit;this.window=window;this.start=-Infinity;this.count=0;}
+    take(now){if(now-this.start>=this.window){this.start=now;this.count=0;}return this.count<this.limit&&(++this.count>0);}
+}
+export class BridgeSessions {
+    constructor({clock,wallClock,randomHex,proof,digest,grant,owner,schedule,cancel,emit=()=>{},accept=()=>true,invalidate=()=>{},enabled=()=>true,interval=()=>2000}) {
+        Object.assign(this,{clock,wallClock,randomHex,proof,digest,grant,owner,schedule,cancel,emit,accept,invalidate,enabled,interval});
+        this.challenges=new Map();this.sessions=new Map();this.hellos=new Map();
+        this.globalHello=new WindowBudget(8,10000);
+        this.globalRequests=new WindowBudget(128,1000);
+        this.timer=null;this.deadline=null;this.epoch=0;this.closed=false;
+    }
+    _id(n){const id=this.randomHex(n);if(!(n===16?HEX32:HEX64).test(id))throw Error('entropy unavailable');return id;}
+    _grant(adapter,profile){
+        const g=this.grant(adapter,profile);
+        if(!g||g.adapterId!==adapter||g.profileRef!==profile||typeof g.key!=='string'||!HEX64.test(g.key)||
+           typeof g.generation!=='string'||!HEX32.test(g.generation)||!Number.isSafeInteger(g.expiresAt)||
+           g.expiresAt<=this.wallClock()||!Array.isArray(g.scopes))return null;
+        return g;
+    }
+    _current(s){
+        const g=this._grant(s.adapterId,s.profileRef);
+        return g&&g.generation===s.generation&&s.serverOwner===this.owner()&&s.scopes.every(v=>g.scopes.includes(v))?g:null;
+    }
+    _drop(s,reason,notify=false){
+        this.sessions.delete(s.id);
+        if(notify){try{this.emit(s.sender,{v:1,type:'revoked',sessionId:s.id,epoch:s.epoch,reason});}catch{}}
+        try{this.invalidate(s.id);}catch{}
+        s.tasks.clear();s.tombs.clear();s.replay.clear();
+    }
+    _prune(now){
+        for(const [id,c] of this.challenges)if(c.until<=now||c.serverOwner!==this.owner())this.challenges.delete(id);
+        for(const [sender,b] of this.hellos)if(now-b.start>=10000)this.hellos.delete(sender);
+        for(const s of this.sessions.values()){
+            if(s.until<=now||!this._current(s)){this._drop(s,'REVOKED',true);continue;}
+            for(const [id,t] of s.tasks)if(t.until<=now){
+                s.tasks.delete(id);this._tomb(s,id,t);
+                try{this.invalidate(s.id,t.ref);}catch{}
+            }
+            for(const [id,t] of s.tombs)if(t.until<=now)s.tombs.delete(id);
+            if(!s.tasks.size&&s.idleUntil<=now)this._drop(s,'IDLE',true);
+        }
+    }
+    _tomb(s,id,t){
+        // Do not evict live tombstones to allow a late packet to resurrect a task.
+        if(s.tombs.size>=128){this._drop(s,'LIMIT',true);return false;}
+        s.tombs.set(id,{seq:t.seq,generation:t.generation,until:this.clock()+120000});return true;
+    }
+    _arm(){
+        let at=Infinity;
+        for(const c of this.challenges.values())at=Math.min(at,c.until);
+        for(const s of this.sessions.values()){
+            at=Math.min(at,s.until,s.tasks.size?Infinity:s.idleUntil);
+            for(const t of s.tasks.values())at=Math.min(at,t.until);
+            for(const t of s.tombs.values())at=Math.min(at,t.until);
+        }
+        if(at===this.deadline)return;
+        if(this.timer!==null)this.cancel(this.timer);
+        this.timer=null;this.deadline=null;
+        if(!this.closed&&Number.isFinite(at)){
+            this.deadline=at;
+            this.timer=this.schedule(Math.max(1,Math.ceil(at-this.clock())),()=>{
+                this.timer=null;this.deadline=null;this._prune(this.clock());this._arm();
+            });
+        }
+    }
+    request(sender,raw){
+        if(this.closed||!this.enabled())return error('DISABLED');
+        if(typeof sender!=='string'||!OWNER.test(sender)||!OWNER.test(this.owner()||''))return error('OWNER_GONE');
+        const now=this.clock();
+        // Rate-limit before parsing any untrusted frame; no unbounded sender map.
+        if(!this.globalRequests.take(now))return error('RATE_LIMIT');
+        try{
+            this._prune(now);
+            const q=parseRequest(raw);
+            if(q.op==='hello')return this._hello(sender,q,now);
+            if(q.op==='register')return this._register(sender,q,now);
+            const s=this.sessions.get(q.sessionId);
+            if(!s||s.sender!==sender||s.epoch!==q.epoch)return error('FORBIDDEN');
+            if(!this._current(s)){this._drop(s,'REVOKED',true);return error('REVOKED');}
+            if(!s.budget.take(now))return error('RATE_LIMIT');
+            // Cache a digest and minimal response, not original private frames.
+            const fingerprint=this.digest(raw);
+            const old=s.replay.get(q.requestId);
+            if(old)return old.fingerprint===fingerprint?{...old.result}:error('CONFLICT');
+            let result;
+            if(q.op==='close'){this._drop(s,'CLOSED');return {ok:true};}
+            if(q.op==='status'){
+                result=s.scopes.includes('bridge.inspect')?{ok:true,...this.status()}:error('FORBIDDEN');
+            }else result=this._task(s,q,now);
+            if(this.sessions.has(s.id)){
+                if(s.replay.size>=128)s.replay.delete(s.replay.keys().next().value);
+                s.replay.set(q.requestId,{fingerprint,result});
+            }
+            return result;
+        }catch(e){return error(e instanceof ProtocolError?e.code:'INTERNAL');}
+        finally{this._arm();}
+    }
+    _hello(sender,q,now){
+        if(!this.globalHello.take(now))return error('RATE_LIMIT');
+        if(!this.hellos.has(sender)){
+            if(this.hellos.size>=8)return error('RATE_LIMIT');
+            this.hellos.set(sender,new WindowBudget(2,10000));
+        }
+        if(!this.hellos.get(sender).take(now))return error('RATE_LIMIT');
+        const g=this._grant(q.adapterId,q.profileRef);
+        if(!g)return error('FORBIDDEN');
+        if(this.challenges.size>=8)return error('LIMIT');
+        const challengeId=this._id(16);
+        if(this.challenges.has(challengeId))return error('INTERNAL');
+        const fields={clientOwner:sender,serverOwner:this.owner(),adapterId:q.adapterId,profileRef:q.profileRef,
+            grantGeneration:g.generation,challengeId,clientNonce:q.clientNonce,serverNonce:this._id(32)};
+        const serverProof=this.proof(g.key,'server',fields);
+        this.challenges.set(challengeId,{...fields,until:now+5000});
+        return {ok:true,...fields,serverProof,expiresInMs:5000};
+    }
+    _register(sender,q,now){
+        const c=this.challenges.get(q.challengeId);
+        if(!c||c.clientOwner!==sender)return error('FORBIDDEN');
+        this.challenges.delete(q.challengeId); // Single use even for wrong proof.
+        const g=this._grant(c.adapterId,c.profileRef);
+        if(!g||g.generation!==c.grantGeneration||c.serverOwner!==this.owner()||c.until<=now||
+           !fixedProofEqual(q.clientProof,this.proof(g.key,'client',c)))return error('FORBIDDEN');
+        const allowed=c.adapterId==='manager'?['bridge.inspect']:['downloads.read'];
+        const scopes=q.requestedScopes.filter(x=>allowed.includes(x)&&g.scopes.includes(x));
+        if(!scopes.length)return error('FORBIDDEN');
+        if(this.sessions.size>=MAX_SESSIONS||[...this.sessions.values()].some(s=>s.profileRef===c.profileRef||s.sender===sender))return error('LIMIT');
+        const id=this._id(16);if(this.sessions.has(id))return error('INTERNAL');
+        const s={id,epoch:++this.epoch,sender,serverOwner:c.serverOwner,adapterId:c.adapterId,profileRef:c.profileRef,generation:g.generation,scopes,
+            until:now+Math.max(0,(g.expiresAt-this.wallClock())*1000),idleUntil:now+10000,
+            tasks:new Map(),tombs:new Map(),replay:new Map(),budget:new WindowBudget(64,1000)};
+        this.sessions.set(id,s);
+        return {ok:true,sessionId:id,epoch:s.epoch,scopes:[...scopes],minIntervalMs:this.interval(),maxActive:32,maxFrameBytes:16384};
+    }
+    _task(s,q,now){
+        if(!s.scopes.includes('downloads.read')||q.adapterId!==s.adapterId||q.appId!==APPS[s.adapterId])return error('FORBIDDEN');
+        const id=q.activityId;
+        const old=s.tasks.get(id),tomb=s.tombs.get(id);
+        if(tomb||old&&(q.generation!==old.generation||q.seq<=old.seq)||!old&&q.generation!==1)return error('STALE');
+        if(!old&&(s.tasks.size>=32||[...this.sessions.values()].reduce((n,x)=>n+x.tasks.size,0)>=MAX_TASKS))return error('LIMIT');
+        const ref=old?.ref??this._id(16);
+        const terminal=q.op==='end';
+        if(terminal&&s.tombs.size>=128){this._drop(s,'LIMIT',true);return error('LIMIT');}
+        // No private titles or controls escape this read-only shadow boundary.
+        const record={viewId:'bridge:'+ref,type:'download',state:q.state,seq:q.seq,title:'浏览器下载',
+            progress:q.progress,error:q.error,ttlMs:q.ttlMs};
+        if(!this.accept(s.id,ref,record,terminal))return error('BUSY');
+        const task={ref,generation:q.generation,seq:q.seq,until:now+q.ttlMs};
+        if(terminal){s.tasks.delete(id);this._tomb(s,id,task);}
+        else s.tasks.set(id,task);
+        s.idleUntil=now+(terminal?2000:10000);
+        return {ok:true,accepted:true,seq:q.seq,taskRef:ref};
+    }
+    ownerGone(sender){
+        for(const [id,c] of this.challenges)if(c.clientOwner===sender||c.serverOwner===sender)this.challenges.delete(id);
+        for(const s of this.sessions.values())if(s.sender===sender||s.serverOwner===sender)this._drop(s,'OWNER_GONE');
+        this.hellos.delete(sender);this._arm();
+    }
+    revalidate(){this._prune(this.clock());this._arm();}
+    status(){return {enabled:!this.closed&&this.enabled(),protocol:1,sessions:this.sessions.size,challenges:this.challenges.size,active:[...this.sessions.values()].reduce((n,s)=>n+s.tasks.size,0)};}
+    destroy(){
+        this.closed=true;
+        for(const s of this.sessions.values())this._drop(s,'DISABLED',true);
+        this.challenges.clear();this.hellos.clear();this._arm();
+    }
+}

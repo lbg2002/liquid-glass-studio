@@ -1,6 +1,6 @@
 # Liquid Bridge 进度表
 
-**截至 2026-12-16，仅工程指南已完成。** 审查以 [6af8e236](https://github.com/lbg2002/liquid-glass-studio/commit/6af8e236862a1bf3aeafbed508ea032487d67360) 和 [v3.2.2](https://github.com/lbg2002/liquid-glass-studio/releases/tag/v3.2.2) 为基线。未修改运行时代码、原设置、CI、标签及 Release。下表跟踪未来实现，不能将本文档提交填为功能实现提交。
+**2026-12-16：首轮实现进行中，新增路径仍默认关闭。** 审查以 [6af8e236](https://github.com/lbg2002/liquid-glass-studio/commit/6af8e236862a1bf3aeafbed508ea032487d67360) 和 [v3.2.2](https://github.com/lbg2002/liquid-glass-studio/releases/tag/v3.2.2) 为基线。以下审查证据针对原始基线；后续实现与 CI 在工作包记录中单列。正式标签及 Release 不变。
 
 ## 审查证据
 
@@ -23,8 +23,8 @@
 | LB-01 | 基线与回归入口 | implemented / CI pass / desktop blocked | A01、A12 | [采集入口与证据](evidence/LB-01-2026-12-16.md) |
 | LB-02 | 开关、偏好和授权隔离 | implemented (storage/config) / CI pass / desktop blocked | A01、A03、A11 | [证据](evidence/LB-02-2026-12-16.md) |
 | LB-03 | 内嵌注册表与生命周期 | implemented (core skeleton) / CI pass / desktop blocked | A02 | [证据](evidence/LB-03-2026-12-16.md) |
-| LB-04 | 身份、协议与定向通道 | partial (strict parser/proof) / CI pending | A03、A10 | [证据](evidence/LB-04-2026-12-16.md) |
-| LB-05 | 供电调度、任务状态和视图 | partial (scheduler/store/projection) / CI pending / desktop blocked | A02、A05、A12 | [证据](evidence/LB-05-2026-12-16.md) |
+| LB-04 | 身份、协议与定向通道 | partial (strict parser/proof CI pass; isolated session gate CI pending) | A03、A10 | [证据](evidence/LB-04-2026-12-16.md) |
+| LB-05 | 供电调度、任务状态和视图 | partial (scheduler/store/projection) / CI pass / desktop blocked | A02、A05、A12 | [证据](evidence/LB-05-2026-12-16.md) |
 | LB-06 | 联动中心基础页面 | planned | A11 | — |
 | LB-07 | 精确激活与动画保护 | planned | A04 | — |
 | LB-08 | 临时 Host 与组件配对 | planned | A03、A06、A12 | — |

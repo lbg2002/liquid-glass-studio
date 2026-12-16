@@ -14,6 +14,14 @@ const ISLAND_IFACE_XML = `
     <method name="GetApiInfo">
       <arg type="s" direction="out" name="infoJson"/>
     </method>
+    <method name="BridgeRequest">
+      <arg type="s" direction="in" name="requestJson"/>
+      <arg type="s" direction="out" name="resultJson"/>
+    </method>
+    <method name="GetBridgeStatus">
+      <arg type="s" direction="out" name="statusJson"/>
+    </method>
+    <signal name="BridgeEvent"><arg type="s" name="eventJson"/></signal>
     <method name="UpsertActivity">
       <arg type="s" direction="in" name="appId"/>
       <arg type="s" direction="in" name="payloadJson"/>
@@ -77,6 +85,8 @@ export class DbusActivityProvider {
             this._onChanged = onChangedOrOpts?.onChanged ?? null;
             this._onToastActivity = onChangedOrOpts?.onToastActivity ?? null;
         }
+        // Optional trusted injection; production has no credential loader yet.
+        this._bridge = typeof onChangedOrOpts === 'object' ? onChangedOrOpts?.bridge ?? null : null;
         this._running = false;
         this._activities = new Map(); // appId -> record
         this._ttlTimers = new Map();  // appId -> sourceId
@@ -120,7 +130,10 @@ export class DbusActivityProvider {
                 if (!this._running)
                     return;
                 const [name, _oldOwner, newOwner] = params.deepUnpack();
+                if (name===ISLAND_BUS_NAME && _oldOwner && _oldOwner!==newOwner)
+                    this._bridge?.ownerGone(_oldOwner);
                 if (!newOwner && name?.startsWith(':')) {
+                    this._bridge?.ownerGone(name);
                     for(const [id,w] of this._agentWaiters)
                         if(w.sender===name)this._endAgentWait(id,null);
                     let removed = false;
@@ -405,9 +418,24 @@ export class DbusActivityProvider {
                 'agent-config-cli',
                 'weather-control',
                 'island-control',
+                ...(this._bridge?.status().enabled?['app-bridge-v1']:[]),
             ],
         });
         invocation.return_value(new GLib.Variant('(s)', [info]));
+    }
+
+    BridgeRequestAsync(params, invocation) {
+        let result={ok:false,error:{code:'DISABLED'}};
+        try {
+            if(this._running && this._bridge)
+                result=this._bridge.request(invocation.get_sender(),params[0]);
+        } catch { result={ok:false,error:{code:'INTERNAL'}}; }
+        invocation.return_value(new GLib.Variant('(s)',[JSON.stringify(result)]));
+    }
+
+    GetBridgeStatusAsync(_params, invocation) {
+        const status=this._running&&this._bridge?this._bridge.status():{enabled:false,protocol:1,sessions:0,challenges:0,active:0};
+        invocation.return_value(new GLib.Variant('(s)',[JSON.stringify(status)]));
     }
 
     UpsertActivityAsync(params, invocation) {
@@ -537,6 +565,8 @@ export class DbusActivityProvider {
     }
 
     destroy() {
+        this._bridge?.destroy();
+        this._bridge=null;
         this._running = false;
         if(this._agentResultExpiryId){GLib.source_remove(this._agentResultExpiryId);this._agentResultExpiryId=0;}
         for(const id of [...this._agentWaiters.keys()])

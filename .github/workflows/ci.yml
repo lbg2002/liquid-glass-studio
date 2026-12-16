@@ -46,6 +46,7 @@ jobs:
           gjs -m tests/test_lb_scheduler.js
           gjs -m tests/test_lb_protocol.js
           /usr/bin/python3 tests/test_lb_proof.py
+          dbus-run-session -- /usr/bin/python3 tests/test_lb_bus.py
           /usr/bin/python3 tests/test_lb_settings.py
           /usr/bin/python3 tests/test_hub_pins.py
           /usr/bin/python3 tests/test_pinplan_reader.py
