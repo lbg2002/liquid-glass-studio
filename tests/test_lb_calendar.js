@@ -1,0 +1,20 @@
+import {SharedCalendar} from '../extension/island/bridge/calendar.js';
+function ok(v,m){if(!v)throw Error(m);}
+let now=1000000;
+const c=new SharedCalendar(()=>now);
+ok(c.snapshot().state==='unknown','cold start');
+c.setOwner(':1.2');c.setRange(900,3600);
+ok(c.snapshot().state==='unknown','range alone not snapshot');
+c.upsert([['source\nuid\none','PRIVATE',1100,1300],['source\nuid\ntwo','PRIVATE2',1600,1800],['source2\nuid\n','Other',2000,2500]]);
+let s=c.snapshot();
+ok(s.remind&&s.card.title==='会议即将开始'&&!JSON.stringify(s).includes('PRIVATE'),'private reminder');
+ok(!c.snapshot().remind,'once');
+now=1100001;ok(c.snapshot().card.title==='日程进行中','ongoing');
+c.remove(['source\nuid\none']);ok(c.events.size===2,'one recurrence removed');
+now=1300001;ok(c.snapshot().remind,'other occurrence reminder');
+c.removeSource('source');ok(c.events.size===1,'exact source');
+c.setRange(1800,3600);ok(c.snapshot().state==='unknown','range invalidates');
+c.setOwner(':1.3');ok(c.snapshot().card===null&&c.events.size===0,'owner turnover');
+c.setRange(900,3600);c.upsert(Array.from({length:257},(_,i)=>['x'+i,'',1400,1500]));
+ok(c.snapshot().state==='unknown','bounded batch');
+print('LB_CALENDAR_OK');

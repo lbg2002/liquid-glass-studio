@@ -5,6 +5,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {buildWeatherUrl, sanitizeWeatherCity} from '../islandLogic.js';
 import {downloadSnapshot} from '../downloadModel.js';
+import {SharedCalendar} from '../bridge/calendar.js';
 import {nmcQuery, selectNmcStation, normalizeNmc, normalizeMeteo, solarPhase, nmcForecastPage, parseNmcHourlyPage, normalizeNmcAir} from '../weatherModel.js';
 import {PROPERTIES, ProviderScope, callBus, gioAsync, property, putCard, removeCard,
     safely, watchObjects} from './providerScope.js';
@@ -74,11 +75,14 @@ export class WorkflowProvider {
             if(this._downloadEvidenceEnabled)existingDownloads.evidence??=new Map();
             else {existingDownloads.evidence?.clear();existingDownloads.evidence=null;}
         }
+        const shared=options.calendarShared===true;
+        const existingCalendar=this._features.get('calendar');
+        if(existingCalendar&&existingCalendar.shared!==shared){this._stop('calendar');this._changed();}
         const starters = {
             downloads: scope => this._watchFiles(scope, false),
             screenshots: scope => this._watchFiles(scope, true),
             gsconnect: scope => this._startPhone(scope),
-            calendar: scope => this._startCalendar(scope),
+            calendar: scope => {scope.shared=shared;if(shared)this._startSharedCalendar(scope);else this._startCalendar(scope);},
             weather: scope => this._startWeather(scope),
             sysmon: () => {},
         };
@@ -380,6 +384,62 @@ export class WorkflowProvider {
         scope.connect(tray, 'source-added', (_tray, source) => watchSource(source));
         for (const source of tray?.getSources?.() ?? [])
             watchSource(source);
+    }
+
+    _startSharedCalendar(scope) {
+        const bus=Gio.DBus.session,model=new SharedCalendar();
+        let owner=null,rangeSequence=0;
+        const clear=()=>{scope.clearTimer('shared-next');this._removeCard(scope,'calendar:shared');};
+        const render=()=>{
+            scope.clearTimer('shared-next');
+            const snap=model.snapshot();
+            if(snap.card){
+                const previous=scope.cards.get(snap.card.id);
+                if(!previous||previous.title!==snap.card.title||previous.subtitle!==snap.card.subtitle)
+                    this._card(scope,snap.card,0,snap.remind);
+                else if(snap.remind)this._onToastActivity?.(snap.card);
+            }else this._removeCard(scope,'calendar:shared');
+            if(snap.next!==null)scope.timer('shared-next',Math.max(1,Math.min(2147483000,snap.next-Date.now())),render);
+        };
+        const setRange=props=>{
+            if(typeof props.Since==='number'&&typeof props.Until==='number'){
+                model.setRange(props.Since,props.Until);render();
+            }
+        };
+        const readRange=async()=>{
+            if(!owner)return;
+            const current=owner,seq=++rangeSequence;
+            try{
+                const [props]=await callBus(bus,current,CALENDAR_PATH,PROPERTIES,'GetAll',new GLib.Variant('(s)',[CALENDAR]),scope);
+                if(scope.active&&owner===current&&seq===rangeSequence)setRange(props);
+            }catch{}
+        };
+        scope.subscribe(bus,CALENDAR,CALENDAR,'EventsAddedOrUpdated',CALENDAR_PATH,null,
+            (_b,s,_p,_i,_sig,params)=>{if(s!==owner)return;model.upsert(params.recursiveUnpack()[0]);render();});
+        scope.subscribe(bus,CALENDAR,CALENDAR,'EventsRemoved',CALENDAR_PATH,null,
+            (_b,s,_p,_i,_sig,params)=>{if(s!==owner)return;model.remove(params.recursiveUnpack()[0]);render();});
+        scope.subscribe(bus,CALENDAR,CALENDAR,'ClientDisappeared',CALENDAR_PATH,null,
+            (_b,s,_p,_i,_sig,params)=>{if(s!==owner)return;model.removeSource(params.recursiveUnpack()[0]);render();});
+        scope.subscribe(bus,CALENDAR,PROPERTIES,'PropertiesChanged',CALENDAR_PATH,CALENDAR,
+            (_b,s,_p,_i,_sig,params)=>{
+                if(s!==owner)return;
+                const [iface,changed,invalidated]=params.recursiveUnpack();
+                if(iface!==CALENDAR)return;
+                if(Object.hasOwn(changed,'Since')||Object.hasOwn(changed,'Until')||invalidated.some(x=>x==='Since'||x==='Until')){
+                    rangeSequence++;model.setRange(null,null);render();
+                    if(Object.hasOwn(changed,'Since')&&Object.hasOwn(changed,'Until'))setRange(changed);
+                    else void readRange();
+                }
+            });
+        // Do not start a calendar service or call SetTimeRange.
+        const watch=Gio.bus_watch_name_on_connection(bus,CALENDAR,Gio.BusNameWatcherFlags.NONE,
+            (_b,_n,current)=>{if(!scope.active)return;owner=current;rangeSequence++;model.setOwner(current);clear();void readRange();},
+            ()=>{owner=null;rangeSequence++;model.setOwner(null);clear();});
+        scope.defer(()=>{Gio.bus_unwatch_name(watch);owner=null;rangeSequence++;model.setOwner(null);});
+        // Resume/time-zone signals are event driven. No timer when no evidence.
+        scope.subscribe(Gio.DBus.system,'org.freedesktop.login1','org.freedesktop.login1.Manager','PrepareForSleep','/org/freedesktop/login1',null,
+            (_b,_s,_p,_i,_sig,params)=>{if(!params.deepUnpack()[0])render();});
+        scope.subscribe(Gio.DBus.system,'org.freedesktop.timedate1',PROPERTIES,'PropertiesChanged','/org/freedesktop/timedate1','org.freedesktop.timedate1',()=>render());
     }
 
     _startCalendar(scope) {

@@ -122,7 +122,14 @@ class IntegrationCenter(Gtk.Box):
             ("文件中转站","沿用现有文件中转站设置"),
         ):
             native.add(Adw.ActionRow(title=title,subtitle=subtitle))
+        self.calendar_shared=Adw.SwitchRow(title="共享日历提醒（实验）",subtitle="仅在原日历功能开启时生效 · 不修改日期菜单范围")
+        self.calendar_shared.connect("notify::active",self._calendar_toggle)
+        native.add(self.calendar_shared)
         self._sync()
+
+    def _calendar_toggle(self,row,*_):
+        if not self._syncing and self.settings.props.settings_schema.has_key("island-bridge-calendar-shared"):
+            self.settings.set_boolean("island-bridge-calendar-shared",row.get_active())
 
     def _prefs(self):
         return read_prefs(self.settings.get_string(KEYS[3])) if self._supported else None
@@ -139,6 +146,9 @@ class IntegrationCenter(Gtk.Box):
             self.master.set_active(enabled)
             self.power.set_sensitive(enabled and valid)
             self.refresh_button.set_sensitive(self._active)
+            calendar_supported=s.props.settings_schema.has_key('island-bridge-calendar-shared')
+            self.calendar_shared.set_sensitive(calendar_supported)
+            self.calendar_shared.set_active(calendar_supported and s.get_boolean('island-bridge-calendar-shared'))
             if self._supported:
                 value=s.get_string(KEYS[2])
                 self.power.set_selected(POWER.index(value) if value in POWER else 0)
