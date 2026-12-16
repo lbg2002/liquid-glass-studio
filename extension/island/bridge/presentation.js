@@ -1,5 +1,6 @@
 // Only the local controller may read these projections; no public D-Bus list.
 import {projectBridgeDownload} from './projection.js';
+import {arbitrate} from './localArbitration.js';
 const MAX_TERMINAL=128, DISPLAY_MS=12000;
 export class DownloadPresentation {
     constructor({clock,schedule,cancel,changed=()=>{}}){
@@ -17,7 +18,7 @@ export class DownloadPresentation {
     }
     update(key,record){
         if(this.closed)return;
-        this.active.set(key,record);
+        this.active.set(key,{...record,observedAt:this.clock()});
         if(this.visible.has(record.adapterId))this._notify();
     }
     end(key,record){
@@ -26,7 +27,7 @@ export class DownloadPresentation {
         // No timer or terminal cache for an invisible adapter.
         if(!this.visible.has(record.adapterId))return;
         if(this.terminal.size>=MAX_TERMINAL)this.terminal.delete(this.terminal.keys().next().value);
-        this.terminal.set(key,{record,until:this.clock()+DISPLAY_MS});
+        this.terminal.set(key,{record:{...record,observedAt:this.clock()},until:this.clock()+DISPLAY_MS});
         this._arm();this._notify();
     }
     invalidate(match,keepTerminal=false){
@@ -49,18 +50,26 @@ export class DownloadPresentation {
             this._arm();this._notify();
         });
     }
-    cards({locked=false,sharing=false}={}){
-        if(this.closed||locked||sharing)return [];
-        const now=this.clock(),out=[];
-        const add=r=>{
-            if(!this.visible.has(r.adapterId))return;
-            const card=projectBridgeDownload(r,{visible:true});
-            if(card)out.push(card);
+    reconcile(files=[],{locked=false,sharing=false}={}){
+        const out=[],hidden=new Set();
+        if(this.closed||locked||sharing)return {cards:out,hidden};
+        const now=this.clock(),entries=[];
+        const add=(key,record)=>{
+            if(this.visible.has(record.adapterId))entries.push({key,record,at:record.observedAt});
         };
-        for(const r of this.active.values())add(r);
-        for(const t of this.terminal.values())if(t.until>now)add(t.record);
-        return out;
+        for(const [k,r] of this.active)add(k,r);
+        for(const [k,t] of this.terminal)if(t.until>now)add(k,t.record);
+        const pairs=arbitrate(entries,files);
+        for(const e of entries){
+            const card=projectBridgeDownload(e.record,{visible:true});
+            if(!card)continue;
+            const fileId=pairs.get(e.key);
+            if(fileId){hidden.add(fileId);card.id=fileId;}
+            out.push(card);
+        }
+        return {cards:out,hidden};
     }
+    cards(options){return this.reconcile([],options).cards;}
     destroy(){
         if(this.closed)return;
         this.closed=true;this.visible.clear();this.active.clear();this.terminal.clear();

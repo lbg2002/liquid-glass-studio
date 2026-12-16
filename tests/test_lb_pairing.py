@@ -59,6 +59,12 @@ class PairingTests(unittest.TestCase):
         self.assertEqual(self.p.authorize("browser.chrome",ORIGIN,b)["profileRef"],gb["profileRef"])
         self.now=gb["expiresAt"]+1
         with self.assertRaises(PolicyError):self.p.authorize("browser.chrome",ORIGIN,b)
+    def test_explicit_match_grant(self):
+        code=self.p.begin_local('browser.chrome',ORIGIN,confirmed=True,match=True)['code']
+        token=self.redeem(code)
+        self.assertEqual(set(self.p.authorize('browser.chrome',ORIGIN,token)['scopes']),{'downloads.read','downloads.match'})
+        token2=self.redeem(self.begin())
+        self.assertEqual(self.p.authorize('browser.chrome',ORIGIN,token2)['scopes'],['downloads.read'])
     def test_adapter_revoke_independent_of_manifest(self):
         a=self.redeem(self.begin())
         b=self.redeem(self.begin("browser.chromium"),"browser.chromium")

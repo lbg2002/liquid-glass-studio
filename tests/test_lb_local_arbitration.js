@@ -1,0 +1,26 @@
+import {DownloadPresentation} from '../extension/island/bridge/presentation.js';
+import {deriveMatchKey,localMatchTag} from '../extension/island/bridge/matchTag.js';
+function ok(v,m){if(!v)throw Error(m);}
+let now=1000;
+const root='/home/test/Downloads',path=root+'/file.pdf',session='ab'.repeat(16),key=deriveMatchKey('01'.repeat(32),session);
+const tag=localMatchTag(key,root,path);
+const view=new DownloadPresentation({clock:()=>now,schedule:()=>1,cancel:()=>{}});
+view.configure(['browser.chrome']);
+const rec={viewId:'bridge:1',adapterId:'browser.chrome',type:'download',state:'running',progress:{done:5,total:10},matchSession:session,matchKey:key,matchTag:tag};
+const file={id:'dl:file',root,path,at:1000};
+view.update('s:1',rec);
+let r=view.reconcile([file]);
+ok(r.cards.length===1&&r.cards[0].id===file.id&&r.hidden.has(file.id),'unique exact tag');
+ok(!JSON.stringify(r.cards).includes(key)&&!JSON.stringify(r.cards).includes(path),'no private fields');
+ok(view.reconcile([{...file,path:path+'.crdownload'}]).hidden.size===0,'no suffix guess');
+ok(view.reconcile([{...file,path:root+'/File.pdf'}]).hidden.size===0,'case exact');
+ok(view.reconcile([{...file,at:12000}]).hidden.size===0,'time window');
+ok(view.reconcile([file,{...file,id:'dl:other'}]).hidden.size===0,'multiple observed candidates');
+view.update('s:2',{...rec,viewId:'bridge:2'});
+ok(view.reconcile([file]).hidden.size===0,'multiple browser candidates');
+view.invalidate(k=>k==='s:2');
+view.end('s:1',{...rec,state:'completed'});
+view.invalidate(k=>k==='s:1',true);
+ok(view.reconcile([file]).hidden.has(file.id),'terminal after graceful close');
+view.clearTerminal();ok(view.reconcile([file]).hidden.size===0,'revoke restores file');
+view.destroy();print('LB_LOCAL_ARBITRATION_OK');

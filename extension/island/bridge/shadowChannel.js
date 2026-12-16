@@ -6,6 +6,7 @@ import {bridgeProof} from './proof.js';
 import {BridgeScheduler} from './scheduler.js';
 import {BridgeStore} from './store.js';
 import {DownloadPresentation} from './presentation.js';
+import {deriveMatchKey} from './matchTag.js';
 
 const clock=()=>GLib.get_monotonic_time()/1000;
 const schedule=(ms,cb)=>GLib.timeout_add(GLib.PRIORITY_DEFAULT,ms,()=>{cb();return GLib.SOURCE_REMOVE;});
@@ -34,6 +35,7 @@ export class ShadowChannel {
             grant:(a,p)=>this.grants.get(a,p),owner,schedule,cancel,emit,
             enabled:()=>!this.closed&&!!owner()&&this.interval!==null&&this.entropy.ready&&this.grants.status().state==='ready'&&this.grants.status().count>0,
             interval:()=>this.interval??2000,
+            allowMatch:id=>this.presentation.visible.has(id),deriveMatch:deriveMatchKey,
             accept:(sid,ref,record,terminal)=>this._accept(sid,ref,record,terminal),
             invalidate:(sid,ref,reason)=>this._invalidate(sid,ref,reason)});
     }
@@ -64,6 +66,7 @@ export class ShadowChannel {
         if(!this.selected.length){this.keys.clear();this.store.clear();}
     }
     cards(options){return this.owner()?this.presentation.cards(options):[];}
+    reconcile(files,options){return this.owner()?this.presentation.reconcile(files,options):{cards:[],hidden:new Set()};}
     request(sender,raw){return this.sessions.request(sender,raw);}
     status(){return this.sessions.status();}
     ownerGone(sender){this.sessions.ownerGone(sender);}

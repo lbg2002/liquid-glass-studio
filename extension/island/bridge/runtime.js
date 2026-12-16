@@ -48,6 +48,7 @@ export class BridgeRuntime {
     }
     configure(prefs,context={}){this.prefs=prefs;this.context=context;this.core.configure(prefs);this._syncChannel();}
     cards(options){return this.channel?.cards(options)??[];}
+    reconcile(files,options){return this.channel?.reconcile(files,options)??{cards:[],hidden:new Set()};}
     status(){return this.channel?.status()??{enabled:false,protocol:1,sessions:0,challenges:0,active:0};}
     destroy(){this._stopChannel();this.core.destroy();this.scope.destroy();}
 }

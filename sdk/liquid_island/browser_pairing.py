@@ -48,7 +48,9 @@ class BrowserPairing:
             if len(raw) > 4096:
                 raise ValueError()
             doc = json.loads(raw, object_pairs_hook=unique)
-            if not isinstance(doc, dict) or set(doc) != fields or type(doc.get("v")) is not int or doc["v"] != 1:
+            if isinstance(doc,dict) and "match" in fields and "match" not in doc:
+                doc["match"]=False  # legacy pending code is read-only
+            if not isinstance(doc, dict) or set(doc) != fields or type(doc.get("v")) is not int or doc["v"] != 1 or ("match" in fields and type(doc["match"]) is not bool):
                 raise ValueError()
             _identity(doc["adapterId"], doc["origin"])
             if type(doc["expiresAt"]) is not int:
@@ -83,7 +85,7 @@ class BrowserPairing:
                 if not re.fullmatch(r"pending-[a-f0-9]{64}\.json", name):
                     continue
                 try:
-                    d = self._read(fd, name, {"v","adapterId","origin","expiresAt"})
+                    d = self._read(fd, name, {"v","adapterId","origin","expiresAt","match"})
                 except PolicyError:
                     # Unknown or modified entries aren't silently overwritten.
                     count += 1
@@ -94,13 +96,14 @@ class BrowserPairing:
                     count += 1
         return count
 
-    def begin_local(self, adapter, origin, *, confirmed=False):
+    def begin_local(self, adapter, origin, *, confirmed=False, match=False):
         if confirmed is not True:
             raise PolicyError("Explicit local confirmation required")
         _identity(adapter, origin)
+        if type(match) is not bool:raise PolicyError('Invalid match consent')
         code = secrets.token_hex(16)
         name = "pending-" + _digest(code, HEX32) + ".json"
-        d = {"v":1, "adapterId":adapter, "origin":origin, "expiresAt":int(self.clock())+PENDING_TTL}
+        d = {"v":1, "adapterId":adapter, "origin":origin, "expiresAt":int(self.clock())+PENDING_TTL, "match":match}
         with self.files._lock(True) as fd:
             if self._prune_pending(fd) >= MAX_PENDING:
                 raise PolicyError("Pairing limit")
@@ -113,7 +116,7 @@ class BrowserPairing:
         _identity(adapter, origin)
         name = "pending-" + _digest(code, HEX32) + ".json"
         with self.files._lock() as fd:
-            d = self._read(fd, name, {"v","adapterId","origin","expiresAt"})
+            d = self._read(fd, name, {"v","adapterId","origin","expiresAt","match"})
             if d["adapterId"] != adapter or d["origin"] != origin or d["expiresAt"] <= self.clock():
                 raise PolicyError("Pairing denied")
             count = 0
@@ -128,7 +131,7 @@ class BrowserPairing:
             # Consume once before issuing any authority, including crash/retry.
             os.unlink(name, dir_fd=fd)
             os.fsync(fd)
-            grant = self.grants.issue_local(adapter, ["downloads.read"], confirmed=True)
+            grant = self.grants.issue_local(adapter, ["downloads.read","downloads.match"] if d["match"] else ["downloads.read"], confirmed=True)
             token = secrets.token_hex(32)
             binding = {"v":1,"adapterId":adapter,"origin":origin,"profileRef":grant["profileRef"],
                        "generation":grant["generation"],"expiresAt":grant["expiresAt"]}
@@ -187,7 +190,7 @@ class BrowserPairing:
                         raise PolicyError("Too many pairing entries")
                     name = entry.name
                     if re.fullmatch(r"pending-[a-f0-9]{64}\.json", name):
-                        fields = {"v","adapterId","origin","expiresAt"}
+                        fields = {"v","adapterId","origin","expiresAt","match"}
                     elif re.fullmatch(r"binding-[a-f0-9]{64}\.json", name):
                         fields = {"v","adapterId","origin","profileRef","generation","expiresAt"}
                     else:

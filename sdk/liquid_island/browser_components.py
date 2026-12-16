@@ -236,10 +236,10 @@ class BrowserComponents:
                 raise PolicyError("Component source changed; repair required")
             return d["origin"]
 
-    def begin_pairing(self, adapter, *, confirmed=False):
+    def begin_pairing(self, adapter, *, confirmed=False, match=False):
         if confirmed is not True:
             raise PolicyError("Explicit pairing confirmation required")
-        return self.pairing.begin_local(adapter,self.verify(adapter),confirmed=True)
+        return self.pairing.begin_local(adapter,self.verify(adapter),confirmed=True,match=match)
 
     def remove(self, adapter, *, confirmed=False):
         if confirmed is not True:

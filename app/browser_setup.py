@@ -63,7 +63,7 @@ class BrowserSetup:
                     if action=="install":
                         result=c.install(self.adapter,argument,confirmed=True,native_verified=True)
                     elif action=="pair":
-                        result=c.begin_pairing(self.adapter,confirmed=True)
+                        result=c.begin_pairing(self.adapter,confirmed=True,match=argument is True)
                     elif action=="check":
                         result=c.verify(self.adapter)
                     elif action=="remove":
@@ -137,11 +137,15 @@ class BrowserSetup:
         title,body=text[action]
         d=self._new_dialog(title,body)
         if d is None:return
+        consent=None
+        if action=="pair":
+            consent=Gtk.CheckButton(label="允许在本机按完整路径去重（可选）")
+            d.set_extra_child(consent)
         d.add_response("confirm","确认")
         if action!="pair":d.set_response_appearance("confirm",Adw.ResponseAppearance.DESTRUCTIVE)
         def response(_d,choice):
             self.dialog=None
-            if choice=="confirm":self._run(action)
+            if choice=="confirm":self._run(action,consent.get_active() if consent is not None else None)
         d.connect("response",response);d.present()
 
     def _show_code(self,code):

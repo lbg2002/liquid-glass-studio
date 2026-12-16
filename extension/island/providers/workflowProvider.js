@@ -116,6 +116,13 @@ export class WorkflowProvider {
         return [...this._features.values()].flatMap(scope => [...scope.cards.values()]);
     }
 
+    // Private existing observer evidence, not included in public activity data.
+    downloadEvidence(){
+        const scope=this._features.get('downloads');
+        if(!scope?.evidence)return [];
+        return [...scope.evidence.values()].filter(e=>scope.cards.has(e.id));
+    }
+
     _changed() {
         this._onChanged?.();
     }
@@ -127,6 +134,7 @@ export class WorkflowProvider {
     }
 
     _removeCard(scope, id) {
+        scope.evidence?.delete(id);
         removeCard(scope, id, () => this._changed());
     }
 
@@ -140,9 +148,10 @@ export class WorkflowProvider {
             return;
         const directory = Gio.File.new_for_path(path);
         const tracked = new Map();
+        if(!screenshots)scope.evidence=new Map();
         let monitorScope;
         scope.defer(() => monitorScope?.destroy());
-        scope.defer(() => tracked.clear());
+        scope.defer(() => {tracked.clear();scope.evidence?.clear();});
 
         const settle = async (file, fullPath, entry) => {
             const attempt = entry.attempt;
@@ -183,6 +192,10 @@ export class WorkflowProvider {
                 actions: entry.temporary ? [{id: 'open-folder', label: '目录'}] :
                     [{id: 'open-file', label: '打开'}, {id: 'open-folder', label: '目录'}],
             };
+            if(!screenshots){
+                // Only actual regular-file observation, including actual rename target.
+                if(scope.evidence.size<65||scope.evidence.has(entry.id))scope.evidence.set(entry.id,{id:entry.id,root:path,path:fullPath,at:GLib.get_monotonic_time()/1000});
+            }
             this._card(scope, card, 0, shouldToast);
             if (screenshots && first && scope.active)
                 this._onScreenshotCaptured?.(card);

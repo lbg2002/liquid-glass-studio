@@ -11,8 +11,8 @@ class WindowBudget {
     take(now){if(now-this.start>=this.window){this.start=now;this.count=0;}return this.count<this.limit&&(++this.count>0);}
 }
 export class BridgeSessions {
-    constructor({clock,wallClock,randomHex,proof,digest,grant,owner,schedule,cancel,emit=()=>{},accept=()=>true,invalidate=()=>{},enabled=()=>true,interval=()=>2000,allowMatch=()=>false}) {
-        Object.assign(this,{clock,wallClock,randomHex,proof,digest,grant,owner,schedule,cancel,emit,accept,invalidate,enabled,interval,allowMatch});
+    constructor({clock,wallClock,randomHex,proof,digest,grant,owner,schedule,cancel,emit=()=>{},accept=()=>true,invalidate=()=>{},enabled=()=>true,interval=()=>2000,allowMatch=()=>false,deriveMatch=()=>null}) {
+        Object.assign(this,{clock,wallClock,randomHex,proof,digest,grant,owner,schedule,cancel,emit,accept,invalidate,enabled,interval,allowMatch,deriveMatch});
         this.challenges=new Map();this.sessions=new Map();this.hellos=new Map();
         this.globalHello=new WindowBudget(8,10000);
         this.globalRequests=new WindowBudget(128,1000);
@@ -155,7 +155,7 @@ export class BridgeSessions {
         if(terminal&&s.tombs.size>=128){this._drop(s,'LIMIT',true);return error('LIMIT');}
         // No private titles or controls escape this read-only shadow boundary.
         const record={viewId:'bridge:'+ref,adapterId:s.adapterId,type:'download',state:q.state,seq:q.seq,title:'浏览器下载',
-            progress:q.progress,error:q.error,ttlMs:q.ttlMs,...(s.features.includes('match-v1')?{matchTag:q.matchTag??null}:{})};
+            progress:q.progress,error:q.error,ttlMs:q.ttlMs,...(s.features.includes('match-v1')?{matchTag:q.matchTag??null,matchKey:this.deriveMatch(this._current(s)?.key,s.id),matchSession:s.id}:{})};
         if(!this.accept(s.id,ref,record,terminal))return error('BUSY');
         const task={ref,generation:q.generation,seq:q.seq,until:now+q.ttlMs};
         if(terminal){s.tasks.delete(id);this._tomb(s,id,task);}

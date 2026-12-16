@@ -478,11 +478,12 @@ export class IslandController {
                 n.notifActions = [];
             }
         }
-        const bridgeList = this._bridgeRuntime?.cards({locked:Main.sessionMode?.isLocked,sharing:Boolean(this._privacyState?.screenShareActive)}) ?? [];
+        const bridge=this._bridgeRuntime?.reconcile(this._workflow.downloadEvidence(),{locked:Main.sessionMode?.isLocked,sharing:Boolean(this._privacyState?.screenShareActive)})??{cards:[],hidden:new Set()};
+        this._bridgeHidden=bridge.hidden;
         const extraList = [
-            ...bridgeList,
+            ...bridge.cards,
             ...this._hardware.getActivities(),
-            ...this._workflow.getActivities(),
+            ...this._workflow.getActivities().filter(a=>!bridge.hidden.has(a.id)),
             ...this._localToolActivities(),
         ];
         const merged = mergeActivities(mprisList, dbusList, notifList, extraList);
@@ -543,6 +544,7 @@ export class IslandController {
     }
 
     _onProviderToast(act) {
+        if(this._bridgeRuntime&&this._bridgeHidden?.has(act?.id))return;
         if (!this._config?.islandEnabled || !act)
             return;
         if (this._suppressNonCriticalToast && !act.isPinned)
