@@ -53,6 +53,7 @@ jobs:
           gjs -m tests/test_lb_calendar.js
           /usr/bin/python3 tests/test_lb_eds.py
           gjs -m tests/test_lb_mpris.js
+          gjs -m tests/test_lb_system.js
           /usr/bin/python3 tests/test_lb_match_path.py
           gjs -m tests/test_lb_presentation.js
           /usr/bin/python3 tests/test_lb_grants.py

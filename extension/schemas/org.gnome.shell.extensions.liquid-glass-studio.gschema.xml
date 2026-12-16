@@ -292,6 +292,7 @@
     <key type="b" name="island-bridge-enabled"><default>false</default></key>
     <key type="b" name="island-bridge-calendar-shared"><default>false</default></key>
     <key type="as" name="island-bridge-calendar-sources"><default>[]</default></key>
+    <key type="b" name="island-bridge-system-tasks"><default>false</default></key>
     <key type="as" name="island-bridge-adapters"><default>[]</default></key>
     <key type="s" name="island-bridge-power"><choices><choice value="auto"/><choice value="balanced"/><choice value="battery"/><choice value="eco"/></choices><default>'auto'</default></key>
     <key type="s" name="island-bridge-prefs"><default>'{}'</default></key>

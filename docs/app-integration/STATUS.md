@@ -37,7 +37,7 @@
 | LB-15 | 日历共享视图与提醒 | partial (shared signal/calendar model CI pass; real GNOME blocked) | A08 | [证据](evidence/LB-15-2026-12-16.md) |
 | LB-16 | EDS 选源、编辑和日历打开 | partial (explicit read-only source selection and native launch; CI pending; EDS write blocked) | A08、A12 | [证据](evidence/LB-16-2026-12-16.md) |
 | LB-17 | 媒体能力与多播放器 | partial (owner-bound media model CI pass; real desktop blocked) | A09 | [证据](evidence/LB-17-2026-12-16.md) |
-| LB-18 | 桌面通知与系统任务 | planned | A09 | — |
+| LB-18 | 桌面通知与系统任务 | partial (PackageKit opt-in observer and notification identity guard; CI pending; real backend blocked) | A09 | [证据](evidence/LB-18-2026-12-16.md) |
 | LB-19 | 通用任务 SDK 与研发集成 | partial (task SDK, callback coalescing and actual isolated D-Bus regression; CI pending) | A10 | [证据](evidence/LB-19-2026-12-16.md) |
 | LB-20 | 本地智能体与自研应用 | planned | A04、A10 | — |
 | LB-21 | 联动中心完整管理 | partial (local redacted pairing diagnostics and stale callback guard; CI pending) | A11、A13 | [证据](evidence/LB-21-2026-12-16.md) |

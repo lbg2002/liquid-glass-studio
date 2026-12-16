@@ -383,6 +383,7 @@ export class IslandController {
             calendar: Boolean(config.islandEnableCalendar),
             calendarShared: Boolean(config.bridge?.enabled&&config.islandCalendarShared),
             calendarSources: config.islandCalendarSources,
+            systemTasks: Boolean(config.bridge?.enabled&&config.islandSystemTasks),
             weather: Boolean(config.islandEnableWeather) || config.islandIdleStyle === 'weather',
             weatherAlerts: Boolean(config.islandEnableWeather),
             weatherCity: config.islandWeatherCity || '',

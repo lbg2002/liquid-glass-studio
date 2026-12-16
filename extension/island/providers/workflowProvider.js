@@ -5,6 +5,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {buildWeatherUrl, sanitizeWeatherCity} from '../islandLogic.js';
 import {downloadSnapshot} from '../downloadModel.js';
+import {observeSystemTasks} from '../bridge/systemTasks.js';
 import {SharedCalendar,normalizeSources} from '../bridge/calendar.js';
 import {nmcQuery, selectNmcStation, normalizeNmc, normalizeMeteo, solarPhase, nmcForecastPage, parseNmcHourlyPage, normalizeNmcAir} from '../weatherModel.js';
 import {PROPERTIES, ProviderScope, callBus, gioAsync, property, putCard, removeCard,
@@ -86,6 +87,7 @@ export class WorkflowProvider {
             gsconnect: scope => this._startPhone(scope),
             calendar: scope => {scope.shared=shared;scope.sourceKey=sourceKey;if(shared)this._startSharedCalendar(scope,sources);else this._startCalendar(scope);},
             weather: scope => this._startWeather(scope),
+            systemTasks: scope => observeSystemTasks(scope,{put:(card,ttl,toast)=>this._card(scope,card,ttl,toast),remove:id=>this._removeCard(scope,id)}),
             sysmon: () => {},
         };
         for (const [name, start] of Object.entries(starters)) {

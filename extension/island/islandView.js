@@ -1318,9 +1318,9 @@ export class IslandView {
                 if (!target)
                     return;
                 if (target.kind === 'notification') {
-                    this._callbacks.onInvokeNotifAction?.(target.notifId || target.id, item.id,this._activationOrigin());
-                    this._toastIds = this._toastIds.filter(tid => tid !== target.id);
-                    this.collapse(false);
+                    if((target.notifId||target.id)!==(act.notifId||act.id))return;
+                    const handled=this._callbacks.onInvokeNotifAction?.(target.notifId || target.id, item.id,this._activationOrigin());
+                    if(handled){this._toastIds = this._toastIds.filter(tid => tid !== target.id);this.collapse(false);}
                 } else {
                     const direct = directActionId(target)===item.id;
                     const handled = this._callbacks.onInvokeDbusAction?.(target, item.id,

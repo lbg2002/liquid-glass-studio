@@ -122,6 +122,9 @@ class IntegrationCenter(Gtk.Box):
             ("文件中转站","沿用现有文件中转站设置"),
         ):
             native.add(Adw.ActionRow(title=title,subtitle=subtitle))
+        self.system_tasks=Adw.SwitchRow(title="软件事务进度（实验）",subtitle="仅观察当前用户已运行的 PackageKit 事务")
+        self.system_tasks.connect("notify::active",lambda w,_:self.settings.set_boolean("island-bridge-system-tasks",w.get_active()) if not self._syncing and self.settings.props.settings_schema.has_key("island-bridge-system-tasks") else None)
+        native.add(self.system_tasks)
         self.calendar_shared=Adw.SwitchRow(title="共享日历提醒（实验）",subtitle="仅在原日历功能开启时生效 · 不修改日期菜单范围")
         self.calendar_shared.connect("notify::active",self._calendar_toggle)
         native.add(self.calendar_shared)
@@ -197,6 +200,9 @@ class IntegrationCenter(Gtk.Box):
             self.master.set_active(enabled)
             self.power.set_sensitive(enabled and valid)
             self.refresh_button.set_sensitive(self._active)
+            tasks_supported=s.props.settings_schema.has_key('island-bridge-system-tasks')
+            self.system_tasks.set_sensitive(tasks_supported and enabled)
+            self.system_tasks.set_active(tasks_supported and s.get_boolean('island-bridge-system-tasks'))
             calendar_supported=s.props.settings_schema.has_key('island-bridge-calendar-shared')
             self.calendar_shared.set_sensitive(calendar_supported and enabled)
             self.calendar_shared.set_active(calendar_supported and s.get_boolean('island-bridge-calendar-shared'))

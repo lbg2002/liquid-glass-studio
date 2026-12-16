@@ -1,4 +1,5 @@
 import GLib from 'gi://GLib';
+import {NotificationActions} from '../bridge/systemTaskModel.js';
 import Shell from 'gi://Shell';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -230,6 +231,7 @@ export class NotificationProvider {
                 return;
         }
 
+        const actionTokens=new NotificationActions();
         const readNotif = () => ({
             title: (notification.title || source.title || '通知').trim(),
             body: (notification.body || '').replace(/\s+/g, ' ').trim(),
@@ -237,11 +239,7 @@ export class NotificationProvider {
             gicon: notification.gicon || source.icon || null,
             iconName: notification.iconName || 'preferences-system-notifications-symbolic',
             desktopEntry: source.policy?.id || source.app?.get_id?.() || '',
-            actions: (notification.actions || []).slice(0, 3).map((act, idx) => ({
-                id: String(idx),
-                label: (act.label || '').trim() || `操作 ${idx + 1}`,
-                action: act,
-            })),
+            actions: actionTokens.update(notification.actions),
         });
 
         const initial = readNotif();
@@ -257,6 +255,7 @@ export class NotificationProvider {
             source,
             notification,
             ...initial,
+            actionTokens,
             timestamp: now,
             freshUntilMs: 0,
             bannerShown: false,
@@ -511,10 +510,10 @@ export class NotificationProvider {
     invokeAction(notifId,actionIdx,origin=null) {
         const rec=this._items.get(notifId);
         if(!rec)return false;
-        const entry=rec.actions?.[Number(actionIdx)];
-        if(entry?.action&&(!rec.notification?.actions||rec.notification.actions.includes(entry.action))) {
+        const action=rec.actionTokens?.take(actionIdx,rec.notification?.actions);
+        if(action) {
             this._onBeforeActivate?.(this._activationDesktopId(rec),origin);
-            try {entry.action.activate();return true;} catch(_e) {}
+            try {action.activate();return true;} catch(_e) {}
         }
         return false;
     }
