@@ -2,9 +2,23 @@ import hashlib,json,subprocess,sys,tempfile,unittest
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
-from release_guard import validate,verify_run,Blocked
+from release_guard import validate,verify_run,version_key,Blocked
 class Guard(unittest.TestCase):
+    def test_version_order(self):
+        self.assertGreater(version_key("3.10.0"),version_key("3.9.9"))
+        self.assertGreater(version_key("4.0.0"),version_key("3.99.99"))
+        for value in (None,3,"3.2","03.2.2","3.02.2","3.2.02","3.2.2-rc","3.2.2/"):
+            with self.subTest(value=value),self.assertRaises(Blocked):version_key(value)
+
     def test_release_diff_and_evidence(self):
+        self.check_release("3.2.2")
+
+    def test_visible_version_must_advance_even_when_counter_increases(self):
+        for old in ("3.3.0","3.10.0","4.0.0"):
+            with self.subTest(old=old),self.assertRaisesRegex(Blocked,"version not advanced"):
+                self.check_release(old)
+
+    def check_release(self,old):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)
             def git(*a):
@@ -14,7 +28,7 @@ class Guard(unittest.TestCase):
             def commit():
                 git("add",".");git("commit","-m","test")
             git("init","-q");git("config","user.email","test@example.invalid");git("config","user.name","Test")
-            write("extension/metadata.json",json.dumps(dict(version=1,**{"version-name":"3.2.2"},uuid="test")))
+            write("extension/metadata.json",json.dumps(dict(version=1,**{"version-name":old},uuid="test")))
             evidence="docs/app-integration/evidence/fixture.md"
             write(evidence,"synthetic fixture")
             defaults={"island-bridge-enabled":"false","island-bridge-calendar-shared":"false",

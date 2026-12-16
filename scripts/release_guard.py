@@ -52,9 +52,15 @@ def verify_defaults(root,candidate):
     }.items():
         require(keys.get(name)==expected,"unsafe candidate default: "+name)
 
+def version_key(version):
+    # The display version is also used for release tags and asset names.
+    # Compare numeric components, not strings; permit only canonical tags.
+    require(isinstance(version,str) and re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}",version),"invalid version")
+    return tuple(map(int,version.split(".")))
+
 def validate(root,version):
     root=Path(root)
-    require(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",version),"invalid version")
+    requested=version_key(version)
     name=f"docs/release-evidence/{version}.json"
     manifest=root/name
     require(manifest.is_file() and manifest.stat().st_size<=65536,"missing release review manifest")
@@ -69,7 +75,7 @@ def validate(root,version):
     require(subprocess.run(["git","-C",str(root),"merge-base","--is-ancestor",candidate,"HEAD"],capture_output=True).returncode==0,"candidate not ancestor")
     old=document(git(root,"show",candidate+":extension/metadata.json"))
     new=document((root/"extension/metadata.json").read_text())
-    require(new.get("version-name")==version and old.get("version-name")!=version,"version not advanced")
+    require(new.get("version-name")==version and requested>version_key(old.get("version-name")),"version not advanced")
     require(type(new.get("version")) is int and type(old.get("version")) is int and new["version"]>old["version"],"metadata number not advanced")
     require({k:v for k,v in old.items() if k not in ("version","version-name")}=={k:v for k,v in new.items() if k not in ("version","version-name")},"metadata runtime changed")
     allowed={"extension/metadata.json",f"docs/RELEASE-{version}.md",name}
