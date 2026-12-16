@@ -23,8 +23,10 @@ def _safe_error(exc):
 
 
 class HostRuntime:
-    def __init__(self, client, input_fd=0, output_fd=1):
+    def __init__(self, client, input_fd=0, output_fd=1, *, authenticate=None, pair=None):
         self.client = client
+        self.authenticate = authenticate
+        self.pair = pair
         self.input_fd = input_fd
         self.output_fd = output_fd
         self.loop = GLib.MainLoop()
@@ -127,7 +129,16 @@ class HostRuntime:
             raise TransportError("INVALID")
         op = frame.get("op")
         if not self.connected:
-            if set(frame) != {"v", "op"} or op != "connect":
+            if self.authenticate is not None:
+                if op == "pair" and set(frame) == {"v", "op", "code"} and self.pair is not None:
+                    result = self.pair(frame["code"])
+                    self._send({"v": 1, "op": "paired", **result})
+                    self._stop()
+                    return
+                if op != "connect" or set(frame) != {"v", "op", "token"}:
+                    raise TransportError("FORBIDDEN")
+                self.client = self.authenticate(frame["token"])
+            elif set(frame) != {"v", "op"} or op != "connect":
                 raise TransportError("FORBIDDEN")
             info = self.client.connect()
             self.connected = True
@@ -219,7 +230,8 @@ class HostRuntime:
             self.subscriptions.clear()
             self.tasks.clear()
             self.buffer.clear()
-            self.client.close()
+            if self.client is not None:
+                self.client.close()
 
 
 def run_host(argv, allowed_origin, client_factory, input_fd=0, output_fd=1):
@@ -227,3 +239,24 @@ def run_host(argv, allowed_origin, client_factory, input_fd=0, output_fd=1):
     if not origin_allowed(argv, allowed_origin):
         return 1
     return HostRuntime(client_factory(), input_fd, output_fd).run()
+
+
+def run_paired_host(argv, allowed_origin, adapter, pairing, client_factory, input_fd=0, output_fd=1):
+    """Internal launcher boundary: channel and origin MUST come from a
+    verified installed manifest, never from an incoming browser frame.
+    """
+    if not origin_allowed(argv, allowed_origin):
+        return 1
+    from liquid_island.policy import PolicyError
+    def authorize(token):
+        try:
+            grant = pairing.authorize(adapter, allowed_origin, token)
+        except (PolicyError, OSError, ValueError, TypeError) as exc:
+            raise TransportError("FORBIDDEN") from exc
+        return client_factory(grant)
+    def pair(code):
+        try:
+            return pairing.redeem(adapter, allowed_origin, code)
+        except (PolicyError, OSError, ValueError, TypeError) as exc:
+            raise TransportError("FORBIDDEN") from exc
+    return HostRuntime(None, input_fd, output_fd, authenticate=authorize, pair=pair).run()

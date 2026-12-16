@@ -19,29 +19,32 @@ const api={
     downloads:{onCreated:created,onChanged:changed,onErased:erased,search:async()=>{queries++;return item?[item]:[];}},
     runtime:{id:'test',getURL:p=>'chrome-extension://test/'+p,onMessage:messages,
         connectNative:()=>{opens++;const p={onMessage:event(),onDisconnect:event(),sent:[],postMessage(v){
-            this.sent.push(v);queueMicrotask(()=>this.onMessage.emit(v.op==='connect'?{v:1,op:'connected',minIntervalMs:2000,maxActive:32}:{v:1,op:'accepted',accepted:true,seq:v.data.seq}));
+            this.sent.push(v);queueMicrotask(()=>this.onMessage.emit(v.op==='pair'?{v:1,op:'paired',token:'a'.repeat(64),expiresAt:2000000000}:v.op==='connect'?{v:1,op:'connected',minIntervalMs:2000,maxActive:32}:{v:1,op:'accepted',accepted:true,seq:v.data.seq}));
         },disconnect(){disconnects++;this.onDisconnect.emit();}};ports.push(p);return p;}}
 };
 const tick=async()=>{for(let i=0;i<40;i++)await Promise.resolve();};
 const worker=createWorker(api,{clock:()=>now,schedule:(ms,fn)=>{timers.set(++serial,{due:now+ms,fn});return serial;},cancel:id=>timers.delete(id)});
-const send=op=>new Promise(resolve=>{for(const f of messages.s)assert(f({op},{id:'test',url:api.runtime.getURL('chromium/options.html')},resolve));});
+const send=(op,extra={})=>new Promise(resolve=>{for(const f of messages.s)assert(f({op,...extra},{id:'test',url:api.runtime.getURL('chromium/options.html')},resolve));});
 async function advance(ms){now+=ms;for(const [id,t] of [...timers])if(t.due<=now){timers.delete(id);await t.fn();}await tick();}
 item={id:7,incognito:false,startTime:'2026-12-16T01:00:00Z',state:'in_progress',danger:'safe',bytesReceived:4,totalBytes:10,filename:'/private/name'};
 created.emit(item);await tick();
 assert.equal(opens,0);assert.equal(queries,0);assert.equal(timers.size,0);
-permission=true;assert.deepEqual(await send('enable'),{ok:true});assert.equal(opens,1);assert.equal(disconnects,1);
+permission=true;assert.equal((await send('enable')).ok,false);assert.equal(opens,0);
+assert.deepEqual(await send('pair',{code:'b'.repeat(32)}),{ok:true});assert.equal(opens,1);assert.equal(disconnects,1);
+assert.deepEqual(await send('enable'),{ok:true});assert.equal(opens,2);assert.equal(disconnects,2);assert.equal(ports.at(-1).sent[0].token,'a'.repeat(64));
 assert.equal(state.liquidBridgeEnabled,true);assert.equal(timers.size,0);
 created.emit(item);await tick();await advance(1);
-assert.equal(opens,2);assert.equal(queries,1);
+assert.equal(opens,3);assert.equal(queries,1);
 assert.equal(ports.at(-1).sent.at(-1).data.progress.total,10);
 assert(!JSON.stringify(ports.at(-1).sent).includes('private'));
 item={...item,state:'complete'};changed.emit({id:7,state:{current:'complete'}});await tick();await advance(1);
-assert.equal(disconnects,2);assert.equal(timers.size,0);
-await advance(60000);assert.equal(queries,2);assert.equal(opens,2);
+assert.equal(disconnects,3);assert.equal(timers.size,0);
+await advance(60000);assert.equal(queries,2);assert.equal(opens,3);
 item={...item,id:8,state:'in_progress'};created.emit(item);await tick();await advance(1);
-assert.equal(opens,3);
+assert.equal(opens,4);
 ports.at(-1).onMessage.emit({v:1,op:'error',code:'REVOKED'});await tick();
 assert.equal(state.liquidBridgeEnabled,false);assert.equal(timers.size,0);
-created.emit({...item,id:9});await tick();assert.equal(opens,3);
+assert.equal(state.liquidBridgeToken,null);
+created.emit({...item,id:9});await tick();assert.equal(opens,4);
 worker.dispose();assert.equal(created.s.size,0);assert.equal(messages.s.size,0);
 console.log('LB_WORKER_OK');

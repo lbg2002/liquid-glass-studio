@@ -14,10 +14,15 @@ function entropy(n){
         return Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('');
     }finally{stream.close(null);}
 }
+// Optional synthetic grant path for end-to-end pairing tests only.
+const grantPath=ARGV[0]??null;
 const bridge=new BridgeSessions({
     clock:()=>GLib.get_monotonic_time()/1000,wallClock:()=>Math.floor(Date.now()/1000),
     randomHex:entropy,proof:bridgeProof,digest:s=>GLib.compute_checksum_for_data(GLib.ChecksumType.SHA256,new TextEncoder().encode(s)),
-    grant:(a,p)=>a==='browser.chrome'&&p===profile?{adapterId:a,profileRef:p,key,generation,scopes:['downloads.read'],expiresAt:Math.floor(Date.now()/1000)+60}:null,
+    grant:(a,p)=>{
+        if(grantPath){try{const [,bytes]=GLib.file_get_contents(grantPath);const g=JSON.parse(new TextDecoder().decode(bytes));return g.adapterId===a&&g.profileRef===p?g:null;}catch{return null;}}
+        return a==='browser.chrome'&&p===profile?{adapterId:a,profileRef:p,key,generation,scopes:['downloads.read'],expiresAt:Math.floor(Date.now()/1000)+60}:null;
+    },
     owner:()=>bus.get_unique_name(),
     schedule:(ms,cb)=>GLib.timeout_add(GLib.PRIORITY_DEFAULT,ms,()=>{cb();return GLib.SOURCE_REMOVE;}),
     cancel:id=>GLib.Source.remove(id),

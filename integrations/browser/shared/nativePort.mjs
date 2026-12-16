@@ -4,8 +4,8 @@ export const HOST='io.github.lbg2002.liquid_bridge';
 const ERRORS=new Set(['INVALID','TOO_LARGE','TRUNCATED','FORBIDDEN','REVOKED','OWNER_GONE','DISABLED','UNAVAILABLE','LIMIT','BUSY','STALE','RATE_LIMIT','DENIED','TIMEOUT','WRITE_FAILED']);
 const exact=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
 export class NativePort {
-    constructor({connect,schedule=(ms,fn)=>setTimeout(fn,ms),cancel=clearTimeout,onLost=()=>{}}){
-        Object.assign(this,{connect,schedule,cancel,onLost});
+    constructor({connect,schedule=(ms,fn)=>setTimeout(fn,ms),cancel=clearTimeout,onLost=()=>{},credential=()=>null}){
+        Object.assign(this,{connect,schedule,cancel,onLost,credential});
         this.port=null;this.pending=null;this.ready=null;this.opening=null;
     }
     _fail(code,notify=true){
@@ -47,7 +47,10 @@ export class NativePort {
         if(this.opening)return this.opening;
         this._open();
         const p=this.port;
-        const opening=this._request({v:1,op:'connect'},v=>exact(v,['v','op','minIntervalMs','maxActive'])&&
+        const token=this.credential();
+        if(token!==null&&(typeof token!=='string'||!(/^[a-f0-9]{64}$/).test(token))){this.close();throw Error('FORBIDDEN');}
+        const frame=token===null?{v:1,op:'connect'}:{v:1,op:'connect',token};
+        const opening=this._request(frame,v=>exact(v,['v','op','minIntervalMs','maxActive'])&&
             v.v===1&&v.op==='connected'&&Number.isInteger(v.minIntervalMs)&&v.minIntervalMs>=500&&v.minIntervalMs<=5000&&
             Number.isInteger(v.maxActive)&&v.maxActive>=1&&v.maxActive<=32,10000).then(v=>{
             if(this.port!==p)throw Error('UNAVAILABLE');
@@ -61,6 +64,12 @@ export class NativePort {
         const result=await this._request({v:1,op:'snapshot',data},v=>exact(v,['v','op','accepted','seq'])&&
             v.v===1&&v.op==='accepted'&&v.accepted===true&&v.seq===data.seq,5000);
         return {accepted:true,seq:result.seq};
+    }
+    async pair(code){
+        if(this.port||typeof code!=='string'||!(/^[a-f0-9]{32}$/).test(code))throw Error('FORBIDDEN');
+        this._open();
+        try{return await this._request({v:1,op:'pair',code},v=>exact(v,['v','op','token','expiresAt'])&&v.v===1&&v.op==='paired'&&typeof v.token==='string'&&/^[a-f0-9]{64}$/.test(v.token)&&Number.isSafeInteger(v.expiresAt)&&v.expiresAt>0,5000);}
+        finally{this.close();}
     }
     close(){this._fail('CLOSED',false);}
 }
