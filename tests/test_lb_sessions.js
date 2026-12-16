@@ -60,4 +60,48 @@ for(const adapterId of ['browser.chrome','browser.chromium','browser.edge','brow
 }
 enabled=false;session.revalidate();ok(!session.status().enabled&&timers.size===0&&session.status().sessions===0,'disabled cleanup');
 session.destroy();session.destroy();ok(timers.size===0,'idempotent destroy');
+// A05: two normal progress samples at 500 ms fill the ordinary quota.
+// Completion and orderly close still have to succeed in the same second.
+for(const count of [1,2]){
+    let at=0,finished=0;
+    const grants=new Map(),clients=[],pending=new Set();
+    const live=new BridgeSessions({
+        clock:()=>at,wallClock:()=>100,randomHex:hex,proof:bridgeProof,interval:()=>500,
+        digest:v=>GLib.compute_checksum_for_data(GLib.ChecksumType.SHA256,new TextEncoder().encode(v)),
+        grant:(_adapter,p)=>grants.get(p),owner:()=>':1.9',
+        schedule:()=>{pending.add(++timerId);return timerId;},cancel:id=>pending.delete(id),
+        accept:(_sid,_ref,_record,terminal)=>{if(terminal)finished++;return true;}});
+    for(let index=0;index<count;index++){
+        const sender=':1.'+(20+index),profileRef=hex(16);
+        grants.set(profileRef,{...grant,adapterId:fields.adapterId,profileRef});
+        const send=(op,body)=>live.request(sender,JSON.stringify({v:1,requestId:hex(16),op,...body}));
+        const challenge=send('hello',{adapterId:fields.adapterId,profileRef,clientNonce:hex(32)});
+        const auth=send('register',{challengeId:challenge.challengeId,clientProof:bridgeProof(key,'client',challenge),
+            requestedScopes:['downloads.read'],features:['interval-v1']});
+        ok(auth.ok&&auth.maxActive===32&&auth.minIntervalMs===500,'active performance session');
+        clients.push({send,identity:{sessionId:auth.sessionId,epoch:auth.epoch}});
+    }
+    // Start in a fresh window after the handshake.
+    for(const [seq,time] of [[1,1001],[2,1501],[3,1701]]){
+        at=time;
+        for(const {send,identity} of clients)for(let id=1;id<=32;id++){
+            const end=seq===3;
+            const body={...fields,...identity,activityId:'d.'+id+'.100',requestId:hex(16),
+                seq,occurredAtMs:at,state:end?'completed':'running',ttlMs:30000};
+            if(count===1&&end&&id===1){
+                ok(send('snapshot',{...body,state:'running'}).error?.code==='RATE_LIMIT','ordinary limit unchanged');
+                ok(send('end',{...body,activityId:'d.33.100'}).error?.code==='RATE_LIMIT','no new task on reserve');
+            }
+            const response=send(end?'end':'snapshot',body);
+            if(count===1&&end&&id===1)
+                ok(send('end',body).taskRef===response.taskRef,'same request returns cached completion');
+            ok(response.ok&&response.accepted&&response.seq===seq,'sample '+seq+' failed: '+response.error?.code);
+        }
+        ok(live.status().active===(seq===3?0:count*32),'active task count');
+    }
+    ok(finished===count*32,'exactly one completion per registered task');
+    for(const {send,identity} of clients)ok(send('close',identity).ok,'orderly close');
+    ok(!live.status().sessions&&!pending.size,'no live session or source after completion');
+    live.destroy();
+}
 print('LB_SESSIONS_OK');

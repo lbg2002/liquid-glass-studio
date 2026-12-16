@@ -5,7 +5,7 @@ import {parseRequest,ProtocolError,HEX32,HEX64,fixedProofEqual} from './protocol
 const APPS=Object.freeze({'browser.chrome':'google-chrome.desktop','browser.chromium':'chromium.desktop','browser.edge':'microsoft-edge.desktop','browser.firefox':'firefox.desktop'});
 const OWNER=/^:[0-9]+\.[0-9]+$/;
 const error=code=>({ok:false,error:{code}});
-const MAX_TASKS=64,MAX_SESSIONS=8;
+const MAX_TASKS=64,MAX_SESSIONS=8,MAX_PER_SESSION=32;
 class WindowBudget {
     constructor(limit,window){this.limit=limit;this.window=window;this.start=-Infinity;this.count=0;}
     take(now){if(now-this.start>=this.window){this.start=now;this.count=0;}return this.count<this.limit&&(++this.count>0);}
@@ -16,6 +16,10 @@ export class BridgeSessions {
         this.challenges=new Map();this.sessions=new Map();this.hellos=new Map();
         this.globalHello=new WindowBudget(8,10000);
         this.globalRequests=new WindowBudget(128,1000);
+        // One bounded tail per active task plus an orderly close per session.
+        // Overflow parsing never spends a validated finalization credit.
+        this.tailProbes=new WindowBudget(MAX_TASKS+MAX_SESSIONS,1000);
+        this.tailCommits=new WindowBudget(MAX_TASKS+MAX_SESSIONS,1000);
         this.timer=null;this.deadline=null;this.epoch=0;this.closed=false;
     }
     _id(n){const id=this.randomHex(n);if(!(n===16?HEX32:HEX64).test(id))throw Error('entropy unavailable');return id;}
@@ -80,26 +84,38 @@ export class BridgeSessions {
         if(typeof sender!=='string'||!OWNER.test(sender)||!OWNER.test(this.owner()||''))return error('OWNER_GONE');
         const now=this.clock();
         // Rate-limit before parsing any untrusted frame; no unbounded sender map.
-        if(!this.globalRequests.take(now))return error('RATE_LIMIT');
+        const overflow=!this.globalRequests.take(now);
+        if(overflow){
+            // Only an existing unique owner can use an overflow parse slot.
+            const live=[...this.sessions.values()].find(s=>s.sender===sender);
+            if(!live||!live.tailProbes.take(now)||!this.tailProbes.take(now))return error('RATE_LIMIT');
+        }
         try{
             this._prune(now);
             const q=parseRequest(raw);
+            const ending=q.op==='end'||q.op==='close';
+            if(overflow&&!ending)return error('RATE_LIMIT');
             if(q.op==='hello')return this._hello(sender,q,now);
             if(q.op==='register')return this._register(sender,q,now);
             const s=this.sessions.get(q.sessionId);
             if(!s||s.sender!==sender||s.epoch!==q.epoch)return error('FORBIDDEN');
             if(!this._current(s)){this._drop(s,'REVOKED',true);return error('REVOKED');}
-            if(!s.budget.take(now))return error('RATE_LIMIT');
+            const tailOnly=overflow||!s.budget.take(now);
+            if(tailOnly&&!ending)return error('RATE_LIMIT');
             // Cache a digest and minimal response, not original private frames.
             const fingerprint=this.digest(raw);
             const old=s.replay.get(q.requestId);
             if(old)return old.fingerprint===fingerprint?{...old.result}:error('CONFLICT');
+            if(tailOnly&&q.op==='end'&&!s.tasks.has(q.activityId))return error('RATE_LIMIT');
             let result;
-            if(q.op==='close'){this._drop(s,'CLOSED');return {ok:true};}
+            if(q.op==='close'){
+                if(tailOnly&&!this._takeTail(s,now))return error('RATE_LIMIT');
+                this._drop(s,'CLOSED');return {ok:true};
+            }
             if(q.op==='status'){
                 result=s.scopes.includes('bridge.inspect')?{ok:true,...this.status()}:error('FORBIDDEN');
             }else if(q.op==='page-preview'||q.op==='page-clear')result=this._page(s,q,now);
-            else result=this._task(s,q,now);
+            else result=this._task(s,q,now,tailOnly);
             if(this.sessions.has(s.id)){
                 if(s.replay.size>=128)s.replay.delete(s.replay.keys().next().value);
                 s.replay.set(q.requestId,{fingerprint,result});
@@ -144,10 +160,11 @@ export class BridgeSessions {
         if(scopes.includes('downloads.read')&&q.features?.includes('interval-v1'))features.push('interval-v1');
         const s={id,epoch:++this.epoch,sender,serverOwner:c.serverOwner,adapterId:c.adapterId,profileRef:c.profileRef,generation:g.generation,scopes,features,minIntervalMs:this.interval(),
             until:now+Math.max(0,(g.expiresAt-this.wallClock())*1000),idleUntil:now+10000,
-            tasks:new Map(),tombs:new Map(),replay:new Map(),pageUsed:false,budget:new WindowBudget(64,1000)};
+            tasks:new Map(),tombs:new Map(),replay:new Map(),pageUsed:false,budget:new WindowBudget(64,1000),
+            tailProbes:new WindowBudget(MAX_PER_SESSION+1,1000),tailCommits:new WindowBudget(MAX_PER_SESSION+1,1000)};
         this.sessions.set(id,s);
         this.onSessionsChanged();
-        return {ok:true,sessionId:id,epoch:s.epoch,scopes:[...scopes],minIntervalMs:s.minIntervalMs,maxActive:32,maxFrameBytes:16384,...(Object.hasOwn(q,'features')?{features:[...s.features]}:{})};
+        return {ok:true,sessionId:id,epoch:s.epoch,scopes:[...scopes],minIntervalMs:s.minIntervalMs,maxActive:MAX_PER_SESSION,maxFrameBytes:16384,...(Object.hasOwn(q,'features')?{features:[...s.features]}:{})};
     }
     _page(s,q,now){
         if(s.adapterId!=='page.chrome'||!s.scopes.includes('pages.preview')||!this.allowPage(s.adapterId))return error('FORBIDDEN');
@@ -163,15 +180,18 @@ export class BridgeSessions {
         s.pageUsed=true;s.tasks.set('page',{ref,generation:1,seq:1,until:now+ttl});s.idleUntil=now+ttl;
         return {ok:true,accepted:true,taskRef:ref,expiresInMs:ttl};
     }
-    _task(s,q,now){
+    _takeTail(s,now){return s.tailCommits.take(now)&&this.tailCommits.take(now);}
+    _task(s,q,now,tailOnly){
         if(!s.scopes.includes('downloads.read')||q.adapterId!==s.adapterId||q.appId!==APPS[s.adapterId])return error('FORBIDDEN');
         if(Object.hasOwn(q,'matchTag')&&!s.features.includes('match-v1'))return error('FORBIDDEN');
         const id=q.activityId;
         const old=s.tasks.get(id),tomb=s.tombs.get(id);
         if(tomb||old&&(q.generation!==old.generation||q.seq<=old.seq)||!old&&q.generation!==1)return error('STALE');
-        if(!old&&(s.tasks.size>=32||[...this.sessions.values()].reduce((n,x)=>n+x.tasks.size,0)>=MAX_TASKS))return error('LIMIT');
+        if(!old&&(s.tasks.size>=MAX_PER_SESSION||[...this.sessions.values()].reduce((n,x)=>n+x.tasks.size,0)>=MAX_TASKS))return error('LIMIT');
         const ref=old?.ref??this._id(16);
         const terminal=q.op==='end';
+        // Scope, adapter, generation and sequence checks precede the reserve.
+        if(tailOnly&&!(terminal&&old&&this._takeTail(s,now)))return error('RATE_LIMIT');
         if(terminal&&s.tombs.size>=128){this._drop(s,'LIMIT',true);return error('LIMIT');}
         // No private titles or controls escape this read-only shadow boundary.
         const record={viewId:'bridge:'+ref,adapterId:s.adapterId,type:'download',state:q.state,seq:q.seq,title:'浏览器下载',
