@@ -58,3 +58,14 @@ day.upsert([['source\npossible-date\n','PRIVATE',midnightStart/1000,midnightEnd/
 ok(!day.snapshot().remind&&day.snapshot().card===null,'ambiguous date span cannot produce midnight meeting');
 day.upsert([['source\nreal\n','PRIVATE',midnightStart/1000+30,midnightStart/1000+300]]);
 ok(day.snapshot().remind,'timed meeting remains visible near midnight');
+
+let wall=1000000,tick=1000;
+const corrected=new SharedCalendar(()=>wall,['source'],()=>tick);
+corrected.setOwner(':1.10');corrected.setRange(900,3600);
+const event=['source\nclock\n','PRIVATE',1100,1200];
+corrected.upsert([event]);ok(corrected.snapshot().remind,'initial reminder');
+wall=1300000;tick+=1000;corrected.snapshot();
+wall=1000000;tick+=1000;corrected.upsert([event]);
+ok(!corrected.snapshot().remind,'wall-clock rollback cannot repeat consumed reminder');
+corrected.upsert(Array.from({length:257},()=>event));
+ok(corrected.snapshot().state==='unknown'&&corrected.events.size===0,'oversized batch invalidates stale reminder state');

@@ -8,7 +8,7 @@ export function observeSharedCalendar(scope,sources,{put,remove,remind=()=>{}},{
 }={}){
     sources=normalizeSources(sources);
     if(!sources.length)return;
-    const model=new SharedCalendar(clock,sources);
+    const model=new SharedCalendar(clock,sources,()=>GLib.get_monotonic_time()/1000);
     let owner=null,revision=0,last=null,rangeRead=false,readAgain=false;
     const clear=()=>{scope.clearTimer('shared-next');last=null;remove();};
     const render=()=>{

@@ -55,6 +55,28 @@ class TestMaintenance(unittest.TestCase):
             self.assertEqual(self.m.apply()['phase'],'applied')
             self.assertEqual(self.m.rollback()['phase'],'staged')
         with component_lock(self.store):pass
+    def test_cross_process_runtime_lease(self):
+        import os,select
+        code=("import sys;from pathlib import Path;from liquid_island.policy import GrantStore,component_lock;"
+              "store=GrantStore(Path(sys.argv[1]));"
+              "ctx=component_lock(store);ctx.__enter__();print('ready',flush=True);sys.stdin.read(1)")
+        env=dict(os.environ,PYTHONPATH=str(Path(__file__).resolve().parents[1]/'sdk'))
+        self.m.stage()
+        child=subprocess.Popen([sys.executable,'-c',code,str(self.store.root)],
+            stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,env=env)
+        try:
+            ready,_,_=select.select([child.stdout],[],[],5)
+            self.assertTrue(ready,'child did not acquire lease')
+            self.assertEqual(child.stdout.readline().strip(),'ready')
+            with self.assertRaises(PolicyError):self.m.apply()
+            self.assertEqual(self.git('rev-parse','HEAD'),self.old)
+        finally:
+            child.stdin.close()
+            try:child.wait(timeout=5)
+            except subprocess.TimeoutExpired:child.kill();child.wait(timeout=5)
+            child.stdout.close();child.stderr.close()
+        self.assertEqual(child.returncode,0)
+        self.assertEqual(self.m.apply()['phase'],'applied')
     def test_dirty_and_release_change(self):
         with self.assertRaises(PolicyError):self.m.stage('v3.0.1')
         p=self.root/'local.txt';p.write_text('user file')

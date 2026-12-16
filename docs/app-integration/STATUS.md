@@ -74,5 +74,5 @@
 | F2a | R04/R16（排除范围） | 候选实现；临时 HOME 回归待 CI，真实安装回滚 blocked | [F2a](evidence/F2a-2026-12-16.md) |
 | F2b | R12/R13 | 候选实现；授权父目录替换和独立包 helper 检测待 CI | [F2b](evidence/F2b-2026-12-16.md) |
 | F2c | R15/R16 证据校验 | partial：R16 证据/默认值检查、R15 锁内两次已知组件检查待 CI；共享 runtime lease 候选待 CI；旧组件/GNOME 手动启用竞态及真机仍 blocked | [F2c](evidence/F2c-2026-12-16.md) |
-| F3 | R05/R06/R07/R10/R11/R14 | partial：R05/R06/R07/R11 已有候选；R07/R10/R11/R14 CI pass；附加隐私、休眠与并发复核待 CI；R05 系列替换/早期信号/疑似全天候选待 CI；真实 EDS 待验 | [F3](evidence/F3-2026-12-16.md) |
+| F3 | R05/R06/R07/R10/R11/R14 | partial：R05/R06/R07/R11 已有候选；R07/R10/R11/R14 CI pass；附加隐私、休眠与并发复核待 CI；R05 系列替换/早期信号 CI pass；单调去重/超限补丁待 CI；真实 EDS 待验 | [F3](evidence/F3-2026-12-16.md) |
 | F4 | R09/R17 | partial：R09/R17 主候选 CI pass；锁屏/共享/休眠停用事务 observer 补丁待 CI；真机功耗待验 | [F4](evidence/F4-2026-12-16.md) |

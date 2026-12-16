@@ -1,5 +1,5 @@
 // Shared calendar signal model. Never requests or changes CalendarServer range.
-const MAX=256, MAX_REMIND=512, FIVE=300000;
+const MAX=256, MAX_REMIND=512, FIVE=300000, DAY=86400000;
 const validId=id=>typeof id==='string'&&id.length>0&&id.length<=512&&!id.includes('\0');
 const validTime=t=>Number.isSafeInteger(t)&&t>=0&&t<=8640000000000;
 function sourceOf(id){return id.split('\n')[0];}
@@ -8,7 +8,7 @@ function seriesOf(id){const parts=id.split('\n');return parts.length===3&&parts[
 function midnight(ms){const d=new Date(ms);return d.getHours()===0&&d.getMinutes()===0&&d.getSeconds()===0&&d.getMilliseconds()===0;}
 // CalendarServer 50 has no explicit all-day field. Suppress the meeting
 // countdown for ambiguous date-only spans; do not claim they are all-day.
-export function possibleDateSpan(start,end){return end-start>=23*3600000&&midnight(start)&&midnight(end);}
+export function possibleDateSpan(start,end){return end>start&&midnight(start)&&midnight(end)&&new Date(start).toDateString()!==new Date(end).toDateString();}
 
 export function normalizeSources(values){
     if(!Array.isArray(values)||values.length>64||values.some(v=>!validId(v)||v.includes('\n')))return [];
@@ -16,8 +16,8 @@ export function normalizeSources(values){
 }
 
 export class SharedCalendar {
-    constructor(clock=()=>Date.now(),sources=null){
-        this.clock=clock;this.owner=null;this.range=null;this.events=new Map();this.reminded=new Map();this.observed=false;
+    constructor(clock=()=>Date.now(),sources=null,monotonic=clock){
+        this.clock=clock;this.monotonic=monotonic;this.owner=null;this.range=null;this.events=new Map();this.reminded=new Map();this.observed=false;
         this.sources=sources===null?null:new Set(normalizeSources(sources));this.pending=null;this.pendingCount=0;
     }
     setOwner(owner){
@@ -42,7 +42,7 @@ export class SharedCalendar {
     }
     upsert(rows){
         if(!this.owner||!Array.isArray(rows)||rows.length>MAX){
-            this.pending=null;this.pendingCount=0;return false;
+            this.pending=null;this.pendingCount=0;this.events.clear();this.observed=false;return false;
         }
         // Minimize retained data before either buffering or application.
         const valid=[];
@@ -52,6 +52,7 @@ export class SharedCalendar {
             if(this.sources!==null&&(!this.sources.has(sourceOf(id))||id.split('\n').length!==3))continue;
             valid.push([id,'',start,end]);
         }
+        if(!valid.length)return false;
         if(!this.range)return this._queue('upsert',valid,valid.length);
         const now=this.clock(),next=new Map(this.events);
         // GNOME 50 emits whole recurrence series; remove each parent once
@@ -68,7 +69,7 @@ export class SharedCalendar {
         this.events=next;this.observed=true;return true;
     }
     remove(ids){
-        if(!Array.isArray(ids)||ids.length>MAX)return;
+        if(!Array.isArray(ids)||ids.length>MAX){this.events.clear();this.observed=false;this.pending=null;this.pendingCount=0;return;}
         const valid=ids.filter(validId);
         if(!this.range){this._queue('remove',valid,valid.length);return;}
         for(const target of valid)for(const id of this.events.keys())if(exactOrSeries(id,target))this.events.delete(id);
@@ -81,7 +82,8 @@ export class SharedCalendar {
     snapshot(){
         const now=this.clock();
         for(const [id,e] of this.events)if(e.end<=now)this.events.delete(id);
-        for(const [key,until] of this.reminded)if(until<=now)this.reminded.delete(key);
+        const tick=this.monotonic();
+        for(const [key,until] of this.reminded)if(until<=tick)this.reminded.delete(key);
         if(this.sources?.size===0||!this.owner||!this.range||!this.observed||now<this.range[0]||now>=this.range[1])return {state:'unknown',card:null,remind:false,next:null};
         let next=this.range[1],selected=null,reminderCount=0;
         const sorted=[...this.events.values()].sort((a,b)=>a.start-b.start||a.id.localeCompare(b.id));
@@ -97,7 +99,9 @@ export class SharedCalendar {
                 next=Math.min(next,e.start);
                 const key=e.id+':'+e.start;
                 if(!this.reminded.has(key)&&this.reminded.size<MAX_REMIND){
-                    this.reminded.set(key,e.end);
+                    // Retain a bounded monotonic dedup history through wall-clock
+                    // jumps, with at least one day of grace after the event.
+                    this.reminded.set(key,tick+Math.min(367*DAY,Math.max(0,e.end-now)+DAY));
                     reminderCount++;
                 }
             }
