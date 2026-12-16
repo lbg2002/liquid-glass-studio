@@ -6,6 +6,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {AppCatalog} from './appCatalog.js';
 import {RenderQueue} from './renderQueue.js';
 import {resolveBridgeInterval} from './bridge/scheduler.js';
+import {privacyObservation} from './bridge/preferences.js';
 import {ClockRelocator} from './clockRelocator.js';
 import {
     evaluateQuickCalc,
@@ -111,10 +112,12 @@ export class IslandController {
             onToastActivity: act => this._onProviderToast(act),
             onPrivacyChanged: state => {
                 this._privacyState = state || {micActive: false, cameraActive: false, screenShareActive: false};
-                this._view?.setPrivacyState(this._privacyState);
+                this._bridgeRuntime?.setSharing(this._privacyState.screenShareActive);
+                this._view?.setPrivacyState(this._config?.islandEnablePrivacy===false?null:this._privacyState);
                 this._syncDownloadEvidence();
                 this._workflow?.setSystemTaskPrivacy(this._privacyState.screenShareActive);
-                if(this._bridgeRuntime||this._config?.islandSystemTasks)this._scheduleRender();
+                if (this._bridgeRuntime || this._config?.islandSystemTasks || this._config?.islandPrivateSharing)
+                    this._scheduleRender();
             },
         });
         this._workflow = new WorkflowProvider({
@@ -296,6 +299,7 @@ export class IslandController {
             if(this._destroyed||epoch!==this._bridgeEpoch||!this._config?.islandEnableDbusApi||!this._config?.bridge?.enabled||!this._config.bridge.adapters?.length)return;
             const runtime=new BridgeRuntime(()=>this._scheduleRender(), {provider:this._dbus,extensionPath:this._extensionPath});
             this._bridgeRuntime=runtime;
+            runtime.setSharing(this._privacyState.screenShareActive);
             runtime.configure(this._config.bridge,this._bridgePowerContext);
         }).catch(()=>{
             if(epoch===this._bridgeEpoch){this._dbus.setBridge(null);this._bridgeRuntime?.destroy();this._bridgeRuntime=null;this._bridgeFailed=true;}
@@ -383,7 +387,7 @@ export class IslandController {
             powerEvents: config.islandEnablePowerEvents !== false,
             usbMount: config.islandEnableUsbMount !== false,
             network: Boolean(config.islandEnableNetwork),
-            privacy: config.islandEnablePrivacy !== false || config.islandPrivateSharing,
+            privacy: privacyObservation(config),
         });
 
         this._workflow.setSystemTaskPrivacy(this._privacyState.screenShareActive);

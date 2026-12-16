@@ -82,6 +82,10 @@ export class HardwareProvider {
     }
 
     configure(options = {}) {
+        const oldPrivacy = this._features.get('privacy');
+        const screenOnly = options.privacy === 'screen-only';
+        if (options.privacy && oldPrivacy && oldPrivacy.screenOnly !== screenOnly)
+            this._stop('privacy');
         const starters = {bluetooth: this._startBluetooth, audioMixer: this._startAudio,
             powerEvents: this._startPower, usbMount: this._startMounts, network: this._startNetwork,
             privacy: this._startPrivacy};
@@ -93,6 +97,8 @@ export class HardwareProvider {
             } else if (options[name] && !this._features.has(name)) {
                 const scope = new ProviderScope();
                 scope.cards = new Map();
+                if (name === 'privacy')
+                    scope.screenOnly = screenOnly;
                 this._features.set(name, scope);
                 try {
                     Promise.resolve(start.call(this, scope)).catch(() => this._failed(name, scope));
@@ -574,7 +580,7 @@ export class HardwareProvider {
 
     _startPrivacy(scope) {
         const bound = new WeakSet();
-        const cameraMonitor = typeof Shell.CameraMonitor === 'function'
+        const cameraMonitor = !scope.screenOnly && typeof Shell.CameraMonitor === 'function'
             ? safely(() => new Shell.CameraMonitor())
             : null;
         if (cameraMonitor) {
@@ -605,8 +611,10 @@ export class HardwareProvider {
             const directCam = settings?._camera?._indicator ?? settings?._camera ?? null;
             const directScreen = settings?._remoteAccess?._indicator ?? null;
 
-            const micActors = new Set([volInd, legacyMic, ...findByIconName(/microphone|audio-input/)].filter(Boolean));
-            const camActors = new Set([directCam, ...findByIconName(/camera/)].filter(Boolean));
+            const micActors = new Set(scope.screenOnly ? [] :
+                [volInd, legacyMic, ...findByIconName(/microphone|audio-input/)].filter(Boolean));
+            const camActors = new Set(scope.screenOnly ? [] :
+                [directCam, ...findByIconName(/camera/)].filter(Boolean));
             const screenActors = new Set(
                 [statusArea?.screenSharing, directScreen, ...findByIconName(/screen-shared|media-record/)].filter(Boolean),
             );
@@ -635,7 +643,7 @@ export class HardwareProvider {
                 });
             }
             const inputSlider = settings?._volumeInput?._input;
-            if (inputSlider && !bound.has(inputSlider)) {
+            if (!scope.screenOnly && inputSlider && !bound.has(inputSlider)) {
                 bound.add(inputSlider);
                 scope.connect(inputSlider, 'stream-updated', () => sync());
             }
@@ -678,6 +686,8 @@ export class HardwareProvider {
             scope.state = state;
             this._onPrivacyChanged?.({...state});
 
+            if (scope.screenOnly)
+                return;
             const card = buildPrivacyActivity(state);
             if (card)
                 putCard(scope, card, 0, () => this._changed());

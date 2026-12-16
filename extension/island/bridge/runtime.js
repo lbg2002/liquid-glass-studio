@@ -13,7 +13,7 @@ export class BridgeRuntime {
         this.scope=new ProviderScope();this.provider=provider;this.onChanged=onChanged;
         this.core=new BridgeCore({newScope:()=>new ProviderScope(),
             clock:()=>GLib.get_monotonic_time()/1000,onChanged});
-        this.sleeping=false;this.channel=null;this.context={};this.prefs=null;
+        this.sleeping=false;this.sharing=false;this.channel=null;this.context={};this.prefs=null;
         this.helper=null;this.helperPending=true;
         void resolveBridgeHelper(extensionPath,this.scope.cancellable).then(path=>{
             if(!this.scope.active)return;
@@ -41,11 +41,16 @@ export class BridgeRuntime {
         if(!this.channel){
             this.channel=new ShadowChannel({helper:this.helper,owner:()=>this.provider.bridgeOwner(),
                 emit:(dest,body)=>this.provider.emitBridgeEvent(dest,body),onChanged:this.onChanged});
+            this.channel.setSharing(this.sharing);
             this.provider.setBridge(this.channel);
         }
         this.channel.configure(ids,Math.max(...intervals),ids.filter(id=>this.prefs.prefs?.apps?.[id]?.visible===true));
     }
     configure(prefs,context={}){this.prefs=prefs;this.context=context;this.core.configure(prefs);this._syncChannel();}
+    setSharing(active){
+        this.sharing=Boolean(active);
+        this.channel?.setSharing(this.sharing);
+    }
     cards(options){return this.channel?.cards(options)??[];}
     reconcile(files,options){return this.channel?.reconcile(files,options)??{cards:[],hidden:new Set()};}
     matchingSessions(){return this.suspended?[]:this.channel?.matchingSessions()??[];}

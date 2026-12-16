@@ -2,6 +2,18 @@
 export const ADAPTER_IDS=Object.freeze(['browser.chrome','browser.chromium','browser.edge','browser.firefox','page.chrome']);
 const IDS=new Set(ADAPTER_IDS);
 const POWER=new Set(['auto','balanced','battery','eco']);
+// A disabled privacy indicator must not disable the screen-sharing guard.
+// Do not bind microphone/camera observers just to protect a bridge projection.
+export function privacyObservation(config) {
+    if(!config?.islandEnabled)return false;
+    if(config.islandEnablePrivacy!==false)return 'indicators';
+    const bridge=config.bridge;
+    const visible=bridge?.enabled&&config.islandEnableDbusApi&&
+        bridge.adapters?.some(id=>bridge.prefs?.apps?.[id]?.visible===true);
+    return config.islandPrivateSharing||visible||(bridge?.enabled&&config.islandSystemTasks)
+        ?'screen-only':false;
+}
+
 export function isBridgePrivateKey(k) {
     return typeof k==='string'&&(k.startsWith('island-bridge-')||['island-activation-style-rules','island-activation-duration-rules'].includes(k));
 }

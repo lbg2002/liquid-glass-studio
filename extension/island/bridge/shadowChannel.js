@@ -17,7 +17,7 @@ const cancel=id=>GLib.Source.remove(id);
 export class ShadowChannel {
     constructor({helper,root,owner,emit,onChanged=()=>{}}){
         this.closed=false;this.selected=[];this.interval=null;this.keys=new Set();this.owner=owner;
-        this.store=new BridgeStore(clock);this.pages=new Map();this.pageVisible=false;this.onChanged=onChanged;
+        this.store=new BridgeStore(clock);this.pages=new Map();this.pageVisible=false;this.sharing=false;this.onChanged=onChanged;
         this.presentation=new DownloadPresentation({clock,schedule,cancel,changed:onChanged});
         this.scheduler=new BridgeScheduler({clock,schedule,cancel,interval:null,
             flushItem:(key,record)=>{if(this.keys.has(key)&&this.store.put(key,record))this.presentation.update(key,record);}});
@@ -36,8 +36,8 @@ export class ShadowChannel {
             enabled:()=>!this.closed&&!!owner()&&this.interval!==null&&this.entropy.ready&&this.grants.status().state==='ready'&&this.grants.status().count>0,
             interval:()=>this.interval??2000,onSessionsChanged:()=>this.onChanged(),
             allowMatch:id=>this.presentation.visible.has(id),deriveMatch:deriveMatchKey,
-            allowPage:id=>id==='page.chrome'&&this.pageVisible,
-            acceptPage:(sid,ref,record)=>{if(!this.pageVisible||this.closed||this.pages.size>=8)return false;
+            allowPage:id=>id==='page.chrome'&&this.pageVisible&&!this.sharing,
+            acceptPage:(sid,ref,record)=>{if(!this.pageVisible||this.sharing||this.closed||this.pages.size>=8)return false;
                 this.pages.set(sid+':'+ref,{...record,until:clock()+record.ttlMs});this.onChanged();return true;},
             accept:(sid,ref,record,terminal)=>this._accept(sid,ref,record,terminal),
             invalidate:(sid,ref,reason)=>this._invalidate(sid,ref,reason)});
@@ -61,6 +61,18 @@ export class ShadowChannel {
         if(pageChanged)this.onChanged();
         this.presentation.invalidate(match,reason==='CLOSED'||reason==='IDLE');
     }
+    setSharing(active){
+        if(this.closed||this.sharing===Boolean(active))return;
+        this.sharing=Boolean(active);
+        if(this.sharing){
+            // Forget title/origin now, not only at the next render. Revoking the
+            // short-lived page session does not disconnect download adapters.
+            this.pages.clear();
+            this.sessions.revalidate();
+            this.presentation.reconcile([],{sharing:true});
+        }
+        this.onChanged();
+    }
     configure(ids,interval,visible=[]){
         if(this.closed)return;
         this.interval=interval;this.selected=interval===null?[]:[...ids];
@@ -80,7 +92,7 @@ export class ShadowChannel {
         }));
     }
     cards(options){return this.reconcile([],options).cards;}
-    reconcile(files,options){if(!this.owner())return {cards:[],hidden:new Set()};
+    reconcile(files,options){if(this.sharing||!this.owner())return {cards:[],hidden:new Set()};
         const result=this.presentation.reconcile(files,options);result.cards.push(...this._pageCards(options));return result;}
     request(sender,raw){return this.sessions.request(sender,raw);}
     matchingSessions(){return this.closed?[]:this.sessions.matchingSessions();}

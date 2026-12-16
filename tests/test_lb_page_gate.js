@@ -1,4 +1,5 @@
 import {BridgeSessions} from '../extension/island/bridge/sessions.js';
+import {ShadowChannel} from '../extension/island/bridge/shadowChannel.js';
 import {bridgeProof} from '../extension/island/bridge/proof.js';
 import {decodeGrantSnapshot} from '../extension/island/bridge/grantCache.js';
 function ok(v,m){if(!v)throw Error(m);}
@@ -40,4 +41,22 @@ allow=false;gate.revalidate();ok(gate.status().sessions===0&&timers.size===0,'di
 ok(decodeGrantSnapshot(JSON.stringify({v:1,grants:[page]}),new Set(['page.chrome']),100).size===1,'page grant schema');
 let rejected=false;try{decodeGrantSnapshot(JSON.stringify({v:1,grants:[{...browser,scopes:['pages.preview']}]}),new Set(['browser.chrome']),100);}catch{rejected=true;}
 ok(rejected,'cross scope cache denied');
-gate.destroy();print('LB_PAGE_GATE_OK');
+gate.destroy();
+
+// Isolate projection policy from grant filesystem I/O. The production channel
+// must forget the old preview and deny new ones even between UI recomputes.
+const channel=new ShadowChannel({helper:'/unused',owner:()=>':1.9',emit:()=>{}});
+channel.grants.configure=()=>{};
+const configure=()=>channel.configure(['page.chrome'],2000,['page.chrome']);
+configure();
+const accept=()=>channel.sessions.acceptPage('s','r',{...fields,viewId:'page:r'});
+ok(channel.sessions.allowPage('page.chrome')&&accept()&&channel.cards().length===1,'visible preview');
+channel.setSharing(true);
+ok(channel.pages.size===0&&!channel.cards().length,'cleared before next render');
+configure();
+ok(!channel.sessions.allowPage('page.chrome')&&!accept(),'sharing blocks previews through reconfigure');
+channel.setSharing(false);
+ok(!channel.cards().length&&channel.sessions.allowPage('page.chrome'),'old preview cannot return');
+ok(accept()&&channel.cards().length===1,'new preview after sharing');
+channel.destroy();
+print('LB_PAGE_GATE_OK');
