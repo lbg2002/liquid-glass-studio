@@ -55,7 +55,8 @@ def verify_defaults(root,candidate):
 def version_key(version):
     # The display version is also used for release tags and asset names.
     # Compare numeric components, not strings; permit only canonical tags.
-    require(isinstance(version,str) and re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}",version),"invalid version")
+    # The stable updater (maintenance.TAG) supports at most five digits per part.
+    require(isinstance(version,str) and re.fullmatch(r"(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}",version),"invalid version")
     return tuple(map(int,version.split(".")))
 
 def validate(root,version):

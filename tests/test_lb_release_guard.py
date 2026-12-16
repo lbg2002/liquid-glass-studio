@@ -7,7 +7,9 @@ class Guard(unittest.TestCase):
     def test_version_order(self):
         self.assertGreater(version_key("3.10.0"),version_key("3.9.9"))
         self.assertGreater(version_key("4.0.0"),version_key("3.99.99"))
-        for value in (None,3,"3.2","03.2.2","3.02.2","3.2.02","3.2.2-rc","3.2.2/"):
+        self.assertEqual(version_key("99999.99999.99999"),(99999,99999,99999))
+        for value in (None,3,"3.2","03.2.2","3.02.2","3.2.02","3.2.2-rc","3.2.2/",
+                      "100000.0.0","3.100000.0","3.2.100000"):
             with self.subTest(value=value),self.assertRaises(Blocked):version_key(value)
 
     def test_release_diff_and_evidence(self):
