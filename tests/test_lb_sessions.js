@@ -21,6 +21,7 @@ function register(sender,h){return req(sender,'register',{challengeId:h.challeng
 ok(timers.size===0,'initial idle');
 let h=hello(':1.1');ok(h.ok&&timers.size===1,'one challenge deadline');
 advance(5001);ok(!register(':1.1',h).ok&&timers.size===0,'expired challenge no residual source');
+ok(session.globalRequests.count===1&&session.ingress.count===1,'failed handshake stays charged');
 h=hello(':1.1');let a=register(':1.1',h);ok(a.ok,'register');ok(session.matchingSessions().length===0,'read-only session cannot retain match evidence');
 const fields={sessionId:a.sessionId,epoch:a.epoch,adapterId:'browser.chrome',appId:'google-chrome.desktop',
     activityId:'d.1',generation:1,seq:1,occurredAtMs:0,type:'download',state:'running',title:'PRIVATE',
@@ -38,7 +39,8 @@ advance(16000);
 h=hello(':1.2');ok(h.ok,'fresh hello');
 grant=null;session.revalidate();ok(session.status().challenges===0&&timers.size===0,'grant revoke during handshake');
 grant={adapterId:'browser.chrome',profileRef:profile,key,generation:'e'.repeat(32),scopes:['downloads.read'],expiresAt:200};
-advance(26001);h=hello(':1.3');a=register(':1.3',h);ok(a.ok,'new session');
+advance(26001);h=hello(':1.3');advance(27001);a=register(':1.3',h);ok(a.ok,'new session');
+ok(session.globalRequests.count===0&&session.ingress.count===1,'cross-window register cannot refund old hello');
 req(':1.3','close',{sessionId:a.sessionId,epoch:a.epoch});
 for(const adapterId of ['browser.chrome','browser.chromium','browser.edge','browser.firefox']){
     advance(now+10001);grant={...grant,adapterId};
@@ -62,7 +64,7 @@ enabled=false;session.revalidate();ok(!session.status().enabled&&timers.size===0
 session.destroy();session.destroy();ok(timers.size===0,'idempotent destroy');
 // A05: two normal progress samples at 500 ms fill the ordinary quota.
 // Completion and orderly close still have to succeed in the same second.
-for(const count of [1,2]){
+for(const [count,start] of [[1,1001],[2,1001],[2,1]]){
     let at=0,finished=0;
     const grants=new Map(),clients=[],pending=new Set();
     const live=new BridgeSessions({
@@ -81,9 +83,9 @@ for(const count of [1,2]){
         ok(auth.ok&&auth.maxActive===32&&auth.minIntervalMs===500,'active performance session');
         clients.push({send,identity:{sessionId:auth.sessionId,epoch:auth.epoch}});
     }
-    // Start in a fresh window after the handshake.
-    for(const [seq,time] of [[1,1001],[2,1501],[3,1701]]){
-        at=time;
+    // Both a fresh window and the first window including both handshakes.
+    for(const [seq,offset] of [[1,0],[2,500],[3,700]]){
+        at=start+offset;
         for(const {send,identity} of clients)for(let id=1;id<=32;id++){
             const end=seq===3;
             const body={...fields,...identity,activityId:'d.'+id+'.100',requestId:hex(16),
@@ -102,6 +104,10 @@ for(const count of [1,2]){
     ok(finished===count*32,'exactly one completion per registered task');
     for(const {send,identity} of clients)ok(send('close',identity).ok,'orderly close');
     ok(!live.status().sessions&&!pending.size,'no live session or source after completion');
+    if(start===1){
+        ok(live.globalRequests.count===128,'ordinary window at its exact limit');
+        ok(live.ingress.count===198&&live.ingress.limit===200,'four handshake frames counted at ingress');
+    }
     live.destroy();
 }
 print('LB_SESSIONS_OK');

@@ -16,6 +16,9 @@ export class BridgeSessions {
         this.challenges=new Map();this.sessions=new Map();this.hellos=new Map();
         this.globalHello=new WindowBudget(8,10000);
         this.globalRequests=new WindowBudget(128,1000);
+        // Same start as the ordinary window. All parses, including completed
+        // handshakes, share the existing 128 + 64 + 8 hard ceiling.
+        this.ingress=new WindowBudget(this.globalRequests.limit+MAX_TASKS+MAX_SESSIONS,1000);
         // One bounded tail per active task plus an orderly close per session.
         // Overflow parsing never spends a validated finalization credit.
         this.tailProbes=new WindowBudget(MAX_TASKS+MAX_SESSIONS,1000);
@@ -90,6 +93,8 @@ export class BridgeSessions {
             const live=[...this.sessions.values()].find(s=>s.sender===sender);
             if(!live||!live.tailProbes.take(now)||!this.tailProbes.take(now))return error('RATE_LIMIT');
         }
+        // A sender rejected above cannot consume the reserved ingress slots.
+        if(!this.ingress.take(now))return error('RATE_LIMIT');
         try{
             this._prune(now);
             const q=parseRequest(raw);
@@ -139,7 +144,7 @@ export class BridgeSessions {
         const fields={clientOwner:sender,serverOwner:this.owner(),adapterId:q.adapterId,profileRef:q.profileRef,
             grantGeneration:g.generation,challengeId,clientNonce:q.clientNonce,serverNonce:this._id(32)};
         const serverProof=this.proof(g.key,'server',fields);
-        this.challenges.set(challengeId,{...fields,until:now+5000});
+        this.challenges.set(challengeId,{...fields,until:now+5000,requestWindow:this.globalRequests.start});
         return {ok:true,...fields,serverProof,expiresInMs:5000,
             ...(Object.hasOwn(APPS,q.adapterId)?{features:['interval-v1']}:{})};
     }
@@ -163,6 +168,11 @@ export class BridgeSessions {
             tasks:new Map(),tombs:new Map(),replay:new Map(),pageUsed:false,budget:new WindowBudget(64,1000),
             tailProbes:new WindowBudget(MAX_PER_SESSION+1,1000),tailCommits:new WindowBudget(MAX_PER_SESSION+1,1000)};
         this.sessions.set(id,s);
+        // Only a successful download handshake can leave the progress count.
+        // The challenge is single-use; never refund an earlier window's hello.
+        // Neither ingress nor the independent hello limits are refunded.
+        if(scopes.includes('downloads.read'))
+            this.globalRequests.count-=c.requestWindow===this.globalRequests.start?2:1;
         this.onSessionsChanged();
         return {ok:true,sessionId:id,epoch:s.epoch,scopes:[...scopes],minIntervalMs:s.minIntervalMs,maxActive:MAX_PER_SESSION,maxFrameBytes:16384,...(Object.hasOwn(q,'features')?{features:[...s.features]}:{})};
     }
