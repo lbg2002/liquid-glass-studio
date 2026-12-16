@@ -20,7 +20,7 @@
 
 | ID | 内容 | 状态 | 验收范围 | 实现提交 / 证据 |
 |---|---|---|---|---|
-| LB-01 | 基线与回归入口 | planned | A01、A12 | — |
+| LB-01 | 基线与回归入口 | implemented / CI pending / desktop blocked | A01、A12 | [采集入口与证据](evidence/LB-01-2026-12-16.md) |
 | LB-02 | 开关、偏好和授权隔离 | planned | A01、A03、A11 | — |
 | LB-03 | 内嵌注册表与生命周期 | planned | A02 | — |
 | LB-04 | 身份、协议与定向通道 | planned | A03、A10 | — |
