@@ -15,6 +15,16 @@ def browser_origin(value):
     return "chrome-extension://"+value.strip()+"/"
 
 
+def diagnostic_label(result):
+    component="组件校验通过" if result.get("component")=="verified" else "组件缺失或校验未通过"
+    auth=result.get("authorization")
+    if auth is None:return component+" · 授权状态未知"
+    summary=f'有效配对 {auth["authorized"]}（去重 {auth["match"]}）'
+    if auth["pending"]:summary+=f' · 待配对 {auth["pending"]}'
+    if auth["expired"] or auth["invalid"]:summary+=f' · 失效 {auth["expired"]+auth["invalid"]}'
+    return component+" · "+summary+" · 连接未确认"
+
+
 class BrowserSetup:
     def __init__(self,center,adapter,name):
         self.center=center
@@ -22,6 +32,7 @@ class BrowserSetup:
         self.name=name
         self.busy=False
         self.dialog=None
+        self._view_epoch=0
         self.row=Adw.ActionRow(title="本地组件",subtitle="仅原生安装 · 实验接入")
         box=Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL,spacing=6,valign=Gtk.Align.CENTER)
         self.buttons={}
@@ -43,12 +54,14 @@ class BrowserSetup:
         self.menu.set_sensitive(self.center._active and not self.busy)
 
     def close(self):
+        self._view_epoch+=1
         if self.dialog is not None:
             d=self.dialog;self.dialog=None;d.close()
 
     def _run(self,action,argument=None):
         if not self.center._active or self.busy:return
         self.busy=True;self.sync();self.row.set_subtitle("正在处理")
+        epoch=self._view_epoch
         def work():
             try:
                 sdk=str(ROOT/"sdk")
@@ -65,7 +78,15 @@ class BrowserSetup:
                     elif action=="pair":
                         result=c.begin_pairing(self.adapter,confirmed=True,match=argument is True)
                     elif action=="check":
-                        result=c.verify(self.adapter)
+                        # Component integrity and authorization are independent.
+                        try:
+                            origin=c.verify(self.adapter)
+                            component="verified"
+                        except (OSError,ValueError,RuntimeError):
+                            origin=None;component="unverified"
+                        try:status=c.pairing.status_local(self.adapter,origin)
+                        except (OSError,ValueError,RuntimeError):status=None
+                        result={"component":component,"authorization":status}
                     elif action=="remove":
                         result=c.remove(self.adapter,confirmed=True)
                     else:raise ValueError()
@@ -73,11 +94,14 @@ class BrowserSetup:
             except Exception:
                 # Never show raw credential-containing exceptions or file paths.
                 ok=False;result=None
-            GLib.idle_add(self._done,action,ok,result)
+            GLib.idle_add(self._done,action,ok,result,epoch)
         threading.Thread(target=work,daemon=True).start()
 
-    def _done(self,action,ok,result):
+    def _done(self,action,ok,result,epoch=None):
         self.busy=False;self.sync()
+        if epoch is not None and epoch!=self._view_epoch:
+            self.row.set_subtitle('操作已结束 · 请重新检查状态')
+            return GLib.SOURCE_REMOVE
         if not ok:
             self.row.set_subtitle("操作受阻 · 检查原生组件或现有文件")
         elif action=="revoke":
@@ -87,7 +111,7 @@ class BrowserSetup:
         elif action=="install":
             self.row.set_subtitle("组件已安装 · 尚未配对")
         elif action=="check":
-            self.row.set_subtitle("组件校验通过 · 不代表浏览器已连接")
+            self.row.set_subtitle(diagnostic_label(result))
         elif action=="pair":
             self.row.set_subtitle("配对码已生成 · 等待浏览器")
             if self.center._active:self._show_code(result["code"])

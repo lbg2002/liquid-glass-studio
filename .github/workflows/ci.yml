@@ -77,6 +77,7 @@ jobs:
           /usr/bin/python3 tests/test_pinplan_reader.py
           /usr/bin/python3 tests/test_agent_sdk.py
           /usr/bin/python3 tests/test_lb_sdk.py
+          dbus-run-session -- /usr/bin/python3 tests/test_lb_sdk_dbus.py
           /usr/bin/python3 tests/test_mcp_lite.py
           /usr/bin/python3 tests/test_agent_hooks.py
           dbus-run-session -- /usr/bin/python3 tests/test_agent_hooks_dbus.py

@@ -10,7 +10,7 @@ from gi.repository import Adw,Gtk
 from settings_bridge import SettingsBridge
 from integration_center import IntegrationCenter,decode_status,read_prefs,KEYS,find_desktop_app
 from main import PAGE_NAMES,PAGE_LABELS
-from browser_setup import browser_origin
+from browser_setup import browser_origin,diagnostic_label
 
 class CenterTests(unittest.TestCase):
     def test_parsers(self):
@@ -22,6 +22,8 @@ class CenterTests(unittest.TestCase):
         self.assertEqual(read_prefs("{}"),{"v":1,"apps":{}})
         self.assertEqual(browser_origin("a"*32),"chrome-extension://"+"a"*32+"/")
         with self.assertRaises(ValueError):browser_origin("https://example.invalid")
+        self.assertIn("连接未确认",diagnostic_label({"component":"verified","authorization":{"authorized":1,"match":0,"pending":0,"expired":0,"invalid":0}}))
+        self.assertIn("授权状态未知",diagnostic_label({"component":"unverified","authorization":None}))
     def test_page(self):
         self.assertEqual(len(PAGE_NAMES),len(PAGE_LABELS))
         self.assertEqual(PAGE_NAMES[-3:],("integrations","agents","about"))
@@ -47,6 +49,12 @@ class CenterTests(unittest.TestCase):
         center.set_active(True)
         self.assertTrue(center._watch)
         self.assertTrue(center._setups["browser.chrome"].menu.get_sensitive())
+        setup=center._setups["browser.chrome"]
+        epoch=setup._view_epoch
+        center.set_active(False)
+        center.set_active(True)
+        setup._show_code=lambda *_:self.fail("stale code displayed")
+        setup._done("pair",True,{"code":"a"*32},epoch)
         center.set_active(False)
         self.assertFalse(center._setups["browser.chrome"].menu.get_sensitive())
         self.assertEqual(center._watch,0)

@@ -20,13 +20,14 @@ class Task:
         self.total=total;self.interval=interval;self.strict=bool(strict);self.clock=clock
         self.handle=None;self.state="new";self.last=-math.inf;self.done=0
         self.error=None
-    def _report(self,call):
+    def _report(self,call,*,allow_rate_skip=False):
         try:
             result=call()
             self.last=self.clock()
             return result
         except (IslandError,PolicyError,OSError) as exc:
             self.error=getattr(exc,"code","UNAVAILABLE")
+            if allow_rate_skip and self.error=="RATE_LIMIT":return None
             self.state="detached"
             if self.strict:raise
             return None
@@ -44,7 +45,7 @@ class Task:
         self.done=done
         if self.state=="detached" or self.clock()-self.last<self.interval:return False
         progress=done/self.total if self.total is not None else None
-        return bool(self._report(lambda:self.session.update(self.handle,progress,subtitle)))
+        return bool(self._report(lambda:self.session.update(self.handle,progress,subtitle),allow_rate_skip=True))
     def end(self, outcome="completed"):
         if outcome not in ("completed","failed","cancelled"):raise ValueError("Invalid outcome")
         if self.state in ("new","ended"):return False

@@ -157,6 +157,39 @@ class BrowserPairing:
         # after the desktop revokes or rotates the generation.
         return self.grants.authorize(b["profileRef"], adapter, b["generation"], "downloads.read")
 
+    def status_local(self, adapter, origin=None):
+        """Bounded read-only diagnostic, without exporting credentials or IDs."""
+        if adapter not in ADAPTERS:raise PolicyError("Invalid browser adapter")
+        if origin is not None:_identity(adapter,origin)
+        result={"pending":0,"authorized":0,"expired":0,"invalid":0,"match":0}
+        try:self.files.root.lstat()
+        except FileNotFoundError:return result
+        with self.files._dir() as fd:
+            with os.scandir(fd) as entries:
+                for i,entry in enumerate(entries):
+                    if i>=MAX_SCAN:raise PolicyError("Too many pairing entries")
+                    name=entry.name
+                    pending=bool(re.fullmatch(r"pending-[a-f0-9]{64}\.json",name))
+                    binding=bool(re.fullmatch(r"binding-[a-f0-9]{64}\.json",name))
+                    if not (pending or binding):continue
+                    fields={"v","adapterId","origin","expiresAt"}
+                    fields|={"match"} if pending else {"profileRef","generation"}
+                    # Invalid files cannot reliably be attributed to any browser.
+                    # Do not report a false clean/authorized status.
+                    d=self._read(fd,name,fields)
+                    if d["adapterId"]!=adapter or (origin is not None and d["origin"]!=origin):continue
+                    if d["expiresAt"]<=self.clock():
+                        result["expired"]+=1;continue
+                    if pending:
+                        result["pending"]+=1;continue
+                    try:
+                        grant=self.grants.authorize(d["profileRef"],adapter,d["generation"],"downloads.read")
+                    except PolicyError:
+                        result["invalid"]+=1;continue
+                    result["authorized"]+=1
+                    if "downloads.match" in grant["scopes"]:result["match"]+=1
+        return result
+
     def revoke_local(self, token, *, confirmed=False):
         if confirmed is not True:
             raise PolicyError("Explicit local confirmation required")

@@ -72,6 +72,22 @@ class PairingTests(unittest.TestCase):
         self.assertEqual(self.p.revoke_adapter_local("browser.chrome",confirmed=True),2)
         with self.assertRaises(PolicyError):self.p.authorize("browser.chrome",ORIGIN,a)
         self.assertEqual(self.p.authorize("browser.chromium",ORIGIN,b)["adapterId"],"browser.chromium")
+    def test_diagnostic_read_only_and_redacted(self):
+        self.assertEqual(self.p.status_local("browser.chrome")["authorized"],0)
+        self.assertFalse((self.root/"pairs").exists())
+        self.begin()
+        a=self.redeem(self.p.begin_local("browser.chrome",ORIGIN,confirmed=True,match=True)["code"])
+        self.redeem(self.begin("browser.chromium"),"browser.chromium")
+        grant=self.p.authorize("browser.chrome",ORIGIN,a)
+        status=self.p.status_local("browser.chrome")
+        self.assertEqual(status,{"pending":1,"authorized":1,"expired":0,"invalid":0,"match":1})
+        self.assertNotIn(a,json.dumps(status))
+        self.assertNotIn(grant["profileRef"],json.dumps(status))
+        self.store.revoke_local(grant["profileRef"])
+        self.assertEqual(self.p.status_local("browser.chrome")["invalid"],1)
+        self.now+=121
+        self.assertEqual(self.p.status_local("browser.chrome")["expired"],1)
+        self.assertEqual(self.p.status_local("browser.chromium")["authorized"],1)
     def test_symlink_and_corruption(self):
         token=self.redeem(self.begin())
         path=next((self.root/"pairs").glob("binding-*.json"))
