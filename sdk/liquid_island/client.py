@@ -74,7 +74,7 @@ class DirectTransport:
         self.api['gio_modules']()
     def call(self,args,token=None,timeout=8):
         try:
-            return self.api['execute_agent_local'](args,token)
+            return self.api['execute_agent_local'](args,token,rpc_timeout=timeout)
         except (ValueError,OSError,RuntimeError,SystemExit) as exc:
             raise transport_error(exc) from exc
     def card(self,payload,token=None):
@@ -260,12 +260,14 @@ class AgentSession:
             r=self.transport.call(args)
             return self._track(r,'interact',ttl,'ask')
     @audited
-    def result(self,handle,wait_seconds=0):
+    def result(self,handle,wait_seconds=0,*,rpc_timeout=None):
         # Wait at most five seconds so revocation is rechecked before releasing
         # a reply. Do not hold the session lock during the blocking D-Bus wait.
         with self._lock:
             row=dict(self._owned(handle));seconds(wait_seconds,5,0)
-        r=self.transport.call(['watch',row['id'],'--timeout',str(wait_seconds),'--json'],row['token'],timeout=wait_seconds+8)
+        if rpc_timeout is None:rpc_timeout=wait_seconds+8
+        seconds(rpc_timeout,13,.05)
+        r=self.transport.call(['watch',row['id'],'--timeout',str(wait_seconds),'--json'],row['token'],timeout=rpc_timeout)
         with self._lock:
             self._check(row['scope'])
             if self.handles.get(handle,{}).get('id')!=row['id']:raise IslandError('Handle closed')

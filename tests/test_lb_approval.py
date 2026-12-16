@@ -41,6 +41,27 @@ class TestRelay(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             a,b=[pool.submit(consume) for _ in range(2)]
             self.assertEqual(sum([a.result(timeout=3),b.result(timeout=3)]),1)
+    def test_close_during_poll_discards_late_approval(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        entered=Event();release=Event();budgets=[]
+        original=self.t.call
+        def call(args,token=None,timeout=8):
+            if args[0]=="watch":
+                budgets.append(timeout);entered.set()
+                if not release.wait(3):raise AssertionError("fixture timed out")
+                return {"ok":True,"status":"answered","type":"action","action":"approve"}
+            return original(args,token,timeout)
+        self.t.call=call
+        r=self.relay();r.start(self.intent)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            poll=pool.submit(r.poll,self.intent,5)
+            try:
+                self.assertTrue(entered.wait(1))
+                close=pool.submit(r.close);close.result(timeout=1)
+            finally:release.set()
+            self.assertFalse(poll.result(timeout=2)["approved"])
+        self.assertEqual(budgets,[5])
     def test_other_response_never_approved(self):
         for reply in [{"ok":True,"status":"denied","type":"action","action":"deny"},{"ok":True,"status":"answered","type":"reply","text":"approve"},{"ok":True,"status":"answered","type":"action","action":"confirm"},{"ok":True,"status":"dismissed"},{"ok":False,"status":"answered","type":"action","action":"approve"}]:
             r=self.relay();r.start(self.intent);self.t.reply=reply

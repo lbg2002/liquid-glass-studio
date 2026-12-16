@@ -287,6 +287,7 @@ def gio_modules():
 
 from contextvars import ContextVar
 _local_result = ContextVar('liquid_local_result', default=None)
+_local_rpc_deadline = ContextVar('liquid_local_rpc_deadline', default=None)
 from threading import local as _thread_local
 _local_parser = _thread_local()
 
@@ -297,7 +298,7 @@ def json_out(value):
     else:
         print(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False))
 
-def execute_agent_local(argv, token=None):
+def execute_agent_local(argv, token=None, rpc_timeout=None):
     """In-process entry point, never capture or redirect process stdout."""
     # Reuse immutable parser definitions per worker thread, not parsed values.
     if not hasattr(_local_parser,'parser'):_local_parser.parser=build_parser()
@@ -315,11 +316,13 @@ def execute_agent_local(argv, token=None):
         raise ValueError('SDK requires nonblocking ask')
     sink=[]
     ctx=_local_result.set(sink)
+    deadline_ctx=_local_rpc_deadline.set(None if rpc_timeout is None else time.monotonic()+rpc_timeout)
     try:
         run_agent(args)
         if len(sink)!=1:raise ValueError('Unexpected local result')
         return sink[0]
     finally:
+        _local_rpc_deadline.reset(deadline_ctx)
         _local_result.reset(ctx)
 
 def execute_card_local(payload,token=None):
@@ -341,6 +344,11 @@ def typed_call(bus,path,iface,method,signature,args,timeout_ms=3000):
     Gio,GLib=gio_modules()
     try:
         connection=Gio.bus_get_sync(Gio.BusType.SESSION,None)
+        deadline=_local_rpc_deadline.get()
+        if deadline is not None:
+            remaining=int((deadline-time.monotonic())*1000)
+            if remaining<=0:raise AgentRequestError('DBUS_FAILED','RPC deadline exceeded')
+            timeout_ms=min(timeout_ms,remaining)
         return connection.call_sync(bus,path,iface,method,GLib.Variant(signature,tuple(args)),None,
             Gio.DBusCallFlags.NO_AUTO_START,timeout_ms,None).unpack()[0]
     except GLib.Error as exc:

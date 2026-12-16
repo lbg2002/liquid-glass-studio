@@ -50,7 +50,7 @@ class ApprovalRelay:
         self.clock=clock
         self._lock=threading.RLock()
         self.session=AgentSession(profile,store=store,transport=transport if transport is not None else DirectTransport(),clock=clock)
-        self.intent=None;self.handle=None;self.deadline=0;self.closed=False
+        self.intent=None;self.handle=None;self.deadline=0;self.closed=False;self._polling=False
     @_serialized
     def start(self,intent,ttl=60):
         if self.closed or self.intent is not None:raise RuntimeError("Single-use approval relay")
@@ -65,34 +65,50 @@ class ApprovalRelay:
             self.close()
             raise
         return {"status":"pending","request_id":intent.request_id,"generation":intent.generation}
-    @_serialized
     def poll(self,current,wait_seconds=0):
-        if self.closed or self.intent is None or not self.handle:
-            return {"status":"unavailable","approved":False}
         if type(wait_seconds) not in (int,float) or not 0<=wait_seconds<=5:raise ValueError("Wait must be 0–5 seconds")
-        if current!=self.intent:
-            self.close();return {"status":"stale","approved":False}
-        if self.clock()>=self.deadline:
-            self.close();return {"status":"timed_out","approved":False}
+        with self._lock:
+            if self.closed or self.intent is None or not self.handle:
+                return {"status":"unavailable","approved":False}
+            if current!=self.intent:reason="stale"
+            elif self.clock()>=self.deadline:reason="timed_out"
+            else:reason=None
+            if reason is None:
+                if self._polling:return {"status":"pending","approved":False}
+                self._polling=True;handle=self.handle
+                remaining=self.deadline-self.clock()
+        if reason:
+            self.close();return {"status":reason,"approved":False}
         try:
-            result=self.session.result(self.handle, min(wait_seconds,max(0,self.deadline-self.clock())))
+            # A bounded RPC, outside the relay lock. Reserve time for the reply.
+            budget=max(.05,min(5,remaining))
+            result=self.session.result(handle,min(wait_seconds,max(0,budget-.25)),rpc_timeout=budget)
         except (IslandError,PolicyError,OSError):
-            self.close();return {"status":"unavailable","approved":False}
-        if self.clock()>=self.deadline:
-            self.close();return {"status":"timed_out","approved":False}
-        status=result.get("status")
-        if result.get("ok") is True and status=="pending":
-            return {"status":"pending","approved":False}
-        approved=(result.get("ok") is True and status=="answered" and result.get("type")=="action" and result.get("action")=="approve")
-        intent=self.intent
-        self.close()
+            result={"status":"unavailable","ok":False}
+        except BaseException:
+            self.close()
+            raise
+        with self._lock:
+            self._polling=False
+            if self.closed or self.handle!=handle:
+                return {"status":"unavailable","approved":False}
+            if self.clock()>=self.deadline:
+                result={"status":"timed_out","ok":False}
+            status=result.get("status")
+            if result.get("ok") is True and status=="pending":
+                return {"status":"pending","approved":False}
+            approved=(result.get("ok") is True and status=="answered" and result.get("type")=="action" and result.get("action")=="approve")
+            intent=self.intent
+            # Consume the terminal result exactly once, before releasing lock.
+            self.closed=True;self.handle=None
+        self.session.close()
         return {"status":"approved" if approved else status if status in ("denied","dismissed","timed_out","cancelled","unavailable") else "unavailable",
                 "approved":approved,"request_id":intent.request_id,"generation":intent.generation,"digest":intent.digest}
-    @_serialized
     def close(self):
-        if self.closed:return
-        self.closed=True
-        self.handle=None
+        with self._lock:
+            if self.closed:return
+            self.closed=True;self.handle=None
+        # One owned question, bounded cleanup; no wait for in-flight poll lock.
         self.session.close()
     def __enter__(self):return self
     def __exit__(self,*_):self.close()
