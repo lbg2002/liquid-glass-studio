@@ -543,19 +543,13 @@ class DropHubWindow(Gtk.ApplicationWindow):
             self._handle_inner.set_visible(True)
             self._handle_ico.set_visible(False)
             if self._edge == 'top':
-
                 self._handle.set_size_request(IDLE_STRIP_LEN_TOP, IDLE_STRIP_THICK)
             else:
-
                 self._handle.set_size_request(IDLE_STRIP_THICK, IDLE_STRIP_LEN_SIDE)
         else:
             self._handle.remove_css_class('idle-ghost')
             self._handle_inner.set_visible(True)
             self._handle_ico.set_visible(True)
-            if self._edge == 'top':
-
-            else:
-
             self._handle.set_size_request(hw, hh)
         self._handle.set_visible(not self._expanded)
         self._sync_handle_preview()
