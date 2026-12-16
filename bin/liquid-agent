@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'sdk'))
-from liquid_island.policy import GrantStore, PolicyError, SCOPES
+from liquid_island.policy import GrantStore, PolicyError, SCOPES, component_lock
 from liquid_island.client import IslandError
 from liquid_island.monitor import AgentMonitor
 HOSTS=('codex','zcode','dsh')
@@ -98,4 +98,10 @@ def main(argv=None):
         print('liquid-agent: '+message,file=sys.stderr);return 1
     except (PolicyError,IslandError,OSError,ValueError) as exc:
         print('liquid-agent: '+str(exc),file=sys.stderr);return 1
-if __name__=='__main__':sys.exit(main())
+if __name__=='__main__':
+    # The one-shot maintenance worker must not take its own shared lease.
+    try:
+        if len(sys.argv)>1 and sys.argv[1]=='maintenance':sys.exit(main())
+        with component_lock():sys.exit(main())
+    except (OSError,PolicyError) as exc:
+        print('liquid-agent: '+str(exc),file=sys.stderr);sys.exit(1)

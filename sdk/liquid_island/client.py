@@ -9,8 +9,9 @@ import subprocess
 import tempfile
 import threading
 import time
+import weakref
 
-from .policy import GrantStore, PolicyError, profile_name
+from .policy import GrantStore, PolicyError, profile_name, acquire_component_lock, component_lock
 from .monitor import AgentMonitor, audited
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -109,6 +110,7 @@ class AgentSession:
         self.monitor=AgentMonitor(self.store)
         self.clock=clock;self.generation=self.store.authorize(profile)['generation']
         self.handles={};self._last_mutation=-math.inf;self._lock=threading.RLock();self._closed=False
+        self._runtime_lease=weakref.finalize(self,os.close,acquire_component_lock(self.store))
     def _check(self,scope=None):
         if self._closed:raise IslandError('Session closed')
         return self.store.authorize(self.profile,self.generation,scope)
@@ -267,7 +269,10 @@ class AgentSession:
             row=dict(self._owned(handle));seconds(wait_seconds,5,0)
         if rpc_timeout is None:rpc_timeout=wait_seconds+8
         seconds(rpc_timeout,13,.05)
-        r=self.transport.call(['watch',row['id'],'--timeout',str(wait_seconds),'--json'],row['token'],timeout=rpc_timeout)
+        # A concurrent close can release the session lease while this read
+        # remains in flight. Retain an independent shared lease until RPC exit.
+        with component_lock(self.store):
+            r=self.transport.call(['watch',row['id'],'--timeout',str(wait_seconds),'--json'],row['token'],timeout=rpc_timeout)
         with self._lock:
             self._check(row['scope'])
             if self.handles.get(handle,{}).get('id')!=row['id']:raise IslandError('Handle closed')
@@ -309,9 +314,11 @@ class AgentSession:
             now=self.clock()
             rows=[dict(r) for r in self.handles.values() if r['activeUntil']>now and r['kind'] in ('activity','ask','card')]
             self.handles.clear()
-        for row in rows:
-            try:self.transport.call(['activity','clear',row['id'],'--json'],row['token'],timeout=4)
-            except IslandError:pass # TTL remains the crash/failure fallback.
+        try:
+            for row in rows:
+                try:self.transport.call(['activity','clear',row['id'],'--json'],row['token'],timeout=4)
+                except IslandError:pass # TTL remains the crash/failure fallback.
+        finally:self._runtime_lease()
 
     def __enter__(self):return self
     def __exit__(self,*_args):self.close()

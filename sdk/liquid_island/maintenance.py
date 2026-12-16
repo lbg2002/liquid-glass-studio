@@ -13,7 +13,7 @@ import subprocess
 import urllib.request
 import urllib.error
 from urllib.parse import urlparse
-from .policy import GrantStore,PolicyError
+from .policy import GrantStore,PolicyError,component_lock
 from .integrations import read,atomic,dump,obj
 from .monitor import AgentMonitor
 
@@ -179,7 +179,7 @@ class Maintenance:
         self.git('switch','--detach','--no-overwrite-ignore',sha,timeout=60)
         self.compile()
     def apply(self,expected_target=None):
-        with self.lock():
+        with self.lock(), component_lock(self.store,exclusive=True):
             self.require_quiet()
             state=self._state()
             if not state or state['phase']!='staged' or self.clean()!=state['previous']:raise PolicyError('No applicable staged update')
@@ -195,7 +195,7 @@ class Maintenance:
                 raise
             state['phase']='applied';self._save(state);return state
     def rollback(self,expected_target=None):
-        with self.lock():
+        with self.lock(), component_lock(self.store,exclusive=True):
             self.require_quiet()
             state=self._state()
             if not state or state['phase'] not in ('applying','applied','rolling-back') or self.clean() not in (state['previous'],state['target']):

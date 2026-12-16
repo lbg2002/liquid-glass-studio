@@ -690,4 +690,9 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'sdk'))
+    from liquid_island.policy import component_lock,PolicyError
+    try:
+        with component_lock():sys.exit(main())
+    except (OSError,PolicyError) as exc:
+        print('liquid-ctl: '+str(exc),file=sys.stderr);sys.exit(1)

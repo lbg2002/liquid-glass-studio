@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'sdk'))
 from liquid_island.maintenance import Maintenance,version,UUID,REPO
-from liquid_island.policy import GrantStore,PolicyError
+from liquid_island.policy import GrantStore,PolicyError,component_lock
 class Fixture(Maintenance):
     def require_quiet(self):pass
     def fetch(self,tag):return self.git('rev-parse','refs/tags/'+tag+'^{commit}')
@@ -39,6 +39,22 @@ class TestMaintenance(unittest.TestCase):
         self.assertEqual(self.m.rollback()['phase'],'staged')
         self.assertEqual(self.git('rev-parse','HEAD'),self.old)
         self.assertEqual(self.git('rev-parse','main'),self.new)
+    def test_runtime_lease_excludes_update_and_new_components(self):
+        self.m.stage()
+        with component_lock(self.store):
+            with component_lock(self.store):pass
+            with self.assertRaises(PolicyError):self.m.apply()
+            self.assertEqual(self.git('rev-parse','HEAD'),self.old)
+            self.assertEqual(self.m.status()['state']['phase'],'staged')
+        original=self.m.switch
+        def switch(sha):
+            with self.assertRaises(PolicyError):
+                with component_lock(self.store):pass
+            return original(sha)
+        with patch.object(self.m,'switch',side_effect=switch):
+            self.assertEqual(self.m.apply()['phase'],'applied')
+            self.assertEqual(self.m.rollback()['phase'],'staged')
+        with component_lock(self.store):pass
     def test_dirty_and_release_change(self):
         with self.assertRaises(PolicyError):self.m.stage('v3.0.1')
         p=self.root/'local.txt';p.write_text('user file')

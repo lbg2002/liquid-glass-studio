@@ -15,7 +15,7 @@ import stat
 import sys
 
 from .browser_pairing import BrowserPairing, _identity, FIREFOX_ID
-from .policy import PolicyError
+from .policy import PolicyError, GrantStore, acquire_component_lock
 from .bridge_policy import unique
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -292,8 +292,10 @@ class BrowserComponents:
 
 def launch(adapter, root, argv):
     """Fixed wrapper entry. Never log credentials or write stdout diagnostics."""
+    fd=None
     try:
         components=BrowserComponents(root=root)
+        fd=acquire_component_lock(GrantStore(components.config/'liquid-shell'/'agent-grants'))
         origin=components.verify(adapter)
         managed,_=components.paths(adapter)
         _,manifest=components.paths(adapter)
@@ -311,3 +313,5 @@ def launch(adapter, root, argv):
         return run_paired_host([origin],origin,adapter,components.pairing,client)
     except Exception:
         return 1
+    finally:
+        if fd is not None:os.close(fd)

@@ -11,6 +11,15 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 APP_DIR = Path(__file__).resolve().parent
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
+if __name__=='__main__':
+    sys.path.insert(0,str(APP_DIR.parent/'sdk'))
+    from liquid_island.policy import acquire_component_lock,PolicyError
+    try:
+        # Keep the lease until actual process exit, not just window close.
+        _runtime_fd=acquire_component_lock()
+    except (OSError,PolicyError) as exc:
+        print('Liquid Glass: '+str(exc),file=sys.stderr)
+        raise SystemExit(1)
 
 from preview_widget import LiquidGlassPreviewWidget
 from settings_bridge import SettingsBridge, format_rgba, parse_rgba

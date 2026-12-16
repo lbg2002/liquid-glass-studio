@@ -94,3 +94,27 @@ class GrantStore:
         if generation is not None and data['generation']!=generation:raise PolicyError('Grant rotated; restart the client')
         if scope is not None and scope not in data['scopes']:raise PolicyError('Permission denied: '+scope)
         return data
+
+def acquire_component_lock(store=None,*,exclusive=False):
+    """Nonblocking kernel lease for cooperating runtime components.
+
+    Separate from grant and maintenance staging locks. Never unlink the
+    lock inode during normal operation; OS closes the descriptor on exit.
+    """
+    store=store or GrantStore()
+    store._directory()
+    fd=store._open_private(store.root/'.runtime.lock',os.O_RDWR|os.O_CREAT|os.O_NONBLOCK)
+    try:
+        fcntl.flock(fd,(fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)|fcntl.LOCK_NB)
+        return fd
+    except BaseException as exc:
+        os.close(fd)
+        if isinstance(exc,BlockingIOError):
+            raise PolicyError('Close active local components before updating' if exclusive else 'Version maintenance in progress; reopen after completion') from exc
+        raise
+
+@contextlib.contextmanager
+def component_lock(store=None,*,exclusive=False):
+    fd=acquire_component_lock(store,exclusive=exclusive)
+    try:yield
+    finally:os.close(fd)
