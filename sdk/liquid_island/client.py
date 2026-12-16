@@ -284,6 +284,20 @@ class AgentSession:
             self.handles.pop(handle,None)
             return {'ok':True}
 
+    def _discard_activity(self,handle):
+        """Terminal-only cleanup for a locally owned progress handle.
+
+        Like close(), this cannot create/update an activity. Do not consume
+        the shared mutation interval: the handle can be removed only once.
+        The normal public clear and update/finish limits are unchanged.
+        """
+        with self._lock:
+            row=self._owned(handle)
+            if row['kind']!='activity':raise IslandError('Only unfinished progress activities can be discarded')
+            self.transport.call(['activity','clear',row['id'],'--json'],row['token'],timeout=4)
+            self.handles.pop(handle,None)
+            return {'ok':True}
+
     def close(self):
         """Owner lifecycle cleanup: only own unfinished tasks and questions.
         No new operations after close, including if a grant was revoked."""

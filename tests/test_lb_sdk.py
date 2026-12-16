@@ -39,6 +39,38 @@ class Tasks(unittest.TestCase):
                 self.assertEqual(t.state,"detached")
                 self.assertFalse(t.update(1))
         self.assertEqual(self.transport.calls,[])
+    def test_long_epoch_renewal_and_fast_terminal_cleanup(self):
+        with self.bridge() as bridge:
+            t=bridge.task("long epoch",100).start()
+            for self.now in (30,60,90,120,150):
+                self.assertTrue(t.heartbeat())
+                self.assertEqual(self.transport.calls[-1][0][:2],["activity","update"])
+                args=self.transport.calls[-1][0]
+                self.assertEqual(args[args.index("--progress")+1],"0.0")
+            self.assertTrue(t.end("completed"))
+            self.assertEqual(self.transport.calls[-1][0][:2],["activity","clear"])
+            self.assertNotIn(t.handle,bridge.session.handles)
+            self.now+=1
+            u=bridge.task("quick failure").start()
+            self.assertTrue(u.end("failed"))
+            self.assertNotIn(u.handle,bridge.session.handles)
+            self.assertFalse(any(a[:2]==["activity","finish"] for a,_ in self.transport.calls))
+    def test_other_task_rate_boundary_and_revocation(self):
+        with self.bridge() as bridge:
+            a=bridge.task("a").start()
+            self.now=.6
+            b=bridge.task("b").start()
+            self.assertTrue(a.end())
+            self.assertEqual(self.transport.calls[-1][0][:2],["activity","clear"])
+            self.assertIn(b.handle,bridge.session.handles)
+            # Ordinary writes remain rate limited; revoked tasks cannot renew.
+            with self.assertRaises(IslandError):bridge.session.update(b.handle)
+            self.store.revoke("research")
+            self.now=3
+            before=len(self.transport.calls)
+            self.assertFalse(b.heartbeat())
+            self.assertEqual(b.state,"detached")
+            self.assertEqual(len(self.transport.calls),before)
     def test_invalid_progress_and_independence(self):
         with self.bridge() as a,self.bridge() as b:
             t=a.task("a",10).start();u=b.task("b",None).start()

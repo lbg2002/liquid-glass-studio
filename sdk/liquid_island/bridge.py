@@ -19,7 +19,7 @@ class Task:
             raise ValueError("interval must be 0.5–60 seconds")
         self.total=total;self.interval=interval;self.strict=bool(strict);self.clock=clock
         self.handle=None;self.state="new";self.last=-math.inf;self.done=0
-        self.error=None
+        self.error=None;self.subtitle=""
     def _report(self,call,*,allow_rate_skip=False):
         try:
             result=call()
@@ -42,27 +42,34 @@ class Task:
         if type(done) is not int or not self.done<=done<=2**53-1 or (self.total is not None and done>self.total):
             raise ValueError("Invalid or regressing task progress")
         subtitle=bounded_text(subtitle,240,False)
-        self.done=done
-        if self.state=="detached" or self.clock()-self.last<self.interval:return False
-        progress=done/self.total if self.total is not None else None
-        return bool(self._report(lambda:self.session.update(self.handle,progress,subtitle),allow_rate_skip=True))
+        self.done=done;self.subtitle=subtitle
+        return self.heartbeat()
+    def heartbeat(self):
+        """Renew via an existing application callback; never starts a timer.
+
+        Call during long epochs/builds (e.g. from batch/progress callbacks).
+        Keeps the latest real progress, never estimates advancement. A
+        detached/revoked task cannot be recreated implicitly.
+        """
+        if self.state=="detached":return False
+        if self.state!="running":raise RuntimeError("Task is not running")
+        if self.clock()-self.last<self.interval:return False
+        progress=self.done/self.total if self.total is not None else None
+        return bool(self._report(lambda:self.session.update(self.handle,progress,self.subtitle),allow_rate_skip=True))
     def end(self, outcome="completed"):
         if outcome not in ("completed","failed","cancelled"):raise ValueError("Invalid outcome")
         if self.state in ("new","ended"):return False
-        if self.state=="detached":self.state="ended";return False
-        # Respect existing 500ms mutation boundary without blocking the caller.
-        # Too-early or expired terminal messages are cleared, not faked/retried.
-        success=False
         try:
-            if self.clock()-self.last>=.5:
-                label={"completed":"已完成","failed":"失败","cancelled":"已取消"}[outcome]
-                # finish() is a success/progress=1 legacy operation. Failure and
-                # cancellation use removal instead, never a false success.
-                if outcome=="completed":
-                    success=bool(self._report(lambda:self.session.finish(self.handle,self.title+" · "+label)))
-                else:
-                    success=bool(self._report(lambda:self.session.clear(self.handle)))
-            return success
+            if self.state=="detached" or not self.handle:return False
+            # Success display still obeys the shared write-rate boundary.
+            # If a terminal update is too early (including another task's
+            # mutation), remove this owned activity instead of inventing a
+            # successful terminal card or leaving stale progress visible.
+            if outcome=="completed" and self.clock()-self.last>=.5:
+                if self._report(lambda:self.session.finish(self.handle,self.title+" · 已完成"),allow_rate_skip=True):
+                    return True
+            if self.state=="detached":return False
+            return bool(self._report(lambda:self.session._discard_activity(self.handle)))
         finally:
             self.state="ended"
     def __enter__(self):return self.start()

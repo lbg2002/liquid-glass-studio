@@ -5,6 +5,8 @@ def train(epochs, train_one_epoch):
     with TaskBridge("research", interval=2) as bridge:
         with bridge.task("轨道意图识别训练", total=epochs) as task:
             for epoch in range(epochs):
+                # Long epochs: connect task.heartbeat to an existing batch
+                # callback if the training loop supports it (no worker thread).
                 train_one_epoch(epoch)
                 task.update(epoch+1, f"Epoch {epoch+1}/{epochs}")
 
