@@ -263,3 +263,58 @@ export function rideWindow(w, now=Date.now()) {
         return delta>0 && delta<=7200000;
     }).slice(0,2);
 }
+
+export function isDeviceLocationQuery(city = '') {
+    return String(city || '').trim().toLowerCase() === 'auto:device';
+}
+
+export function parseStaticGeolocation(text = '') {
+    if (typeof text !== 'string' || !text.trim())
+        return null;
+    const nums = [];
+    for (const rawLine of text.split(/\r?\n/)) {
+        const line = rawLine.split('#')[0].trim();
+        if (!line)
+            continue;
+        const val = Number(line);
+        if (!Number.isFinite(val))
+            return null;
+        nums.push(val);
+        if (nums.length === 2)
+            break;
+    }
+    if (nums.length < 2)
+        return null;
+    const [lat, lon] = nums;
+    if (Math.abs(lat) > 90 || Math.abs(lon) > 180)
+        return null;
+    return {lat, lon};
+}
+
+export function parseReverseGeocode(raw, lat, lon) {
+    if (!raw || typeof raw !== 'object')
+        return null;
+    const addr = raw.address || {};
+    const country = String(addr.country_code || '').toUpperCase();
+    const province = str(addr.state || addr.province || addr.region || '');
+    const municipality = str(addr.city || addr.town || addr.municipality || '');
+    const district = str(addr.city_district || addr.district || addr.county || addr.suburb || '');
+    const locality = district || municipality || str(addr.village || raw.name || '');
+    let display = '';
+    if (province && municipality && clean(province) !== clean(municipality))
+        display = [province, municipality].join(' · ');
+    else
+        display = [municipality || province, district && clean(district) !== clean(municipality || province) ? district : ''].filter(Boolean).join(' · ');
+    if (!display)
+        display = str(raw.name) || `${Number(lat).toFixed(2)},${Number(lon).toFixed(2)}`;
+    return {
+        lat: Number(lat),
+        lon: Number(lon),
+        city: display,
+        municipality: municipality || province,
+        district: locality,
+        province,
+        country,
+        admin: province,
+    };
+}

@@ -4,7 +4,7 @@ import time
 import cairo
 import gi
 gi.require_version('Gtk', '4.0')
-from gi.repository import Gtk
+from gi.repository import Gio, Gtk
 
 from settings_bridge import parse_rgba, resolve_effective_power_mode, resolve_shimmer_colors
 
@@ -33,6 +33,11 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
 
         self._config = {}
         self._power_state = {'onBattery': False, 'batteryPercent': -1, 'powerProfile': 'balanced'}
+        self._preview_dark = None
+        try:
+            self._iface_settings = Gio.Settings.new('org.gnome.desktop.interface')
+        except Exception:
+            self._iface_settings = None
 
         self._pointer_x = -1.0
         self._pointer_y = -1.0
@@ -67,6 +72,20 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
         click.connect('pressed', self._on_pressed)
         click.connect('released', self._on_released)
         self.add_controller(click)
+
+    def set_preview_dark(self, is_dark):
+        self._preview_dark = None if is_dark is None else bool(is_dark)
+        self.queue_draw()
+
+    def is_preview_dark(self) -> bool:
+        if self._preview_dark is not None:
+            return self._preview_dark
+        if self._iface_settings is not None:
+            try:
+                return self._iface_settings.get_string('color-scheme') == 'prefer-dark'
+            except Exception:
+                pass
+        return False
 
     def update_state(self, config: dict, power_state: dict):
         self._config = dict(config)
@@ -411,29 +430,30 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
     def _draw_top_bar(self, cr: cairo.Context, w: int, eff_mode: str):
         cfg = self._config
         apply_top = bool(cfg.get('apply-top-bar', True))
+        borderless = bool(cfg.get('top-bar-borderless', False))
         style = cfg.get('top-bar-style', 'static-glass')
         touch_liquid = bool(cfg.get('top-bar-touch-liquid', True))
         tb_rgba = parse_rgba(cfg.get('top-bar-tint-color', 'rgba(24,28,36,0.22)'))
         tb_op = float(cfg.get('top-bar-opacity', 0.24))
         base_rgba = (tb_rgba[0], tb_rgba[1], tb_rgba[2], tb_op)
 
-        if apply_top and style == 'floating-pill':
+        if apply_top and not borderless and style == 'floating-pill':
             tx, ty, tw, th, tr = 14.0, 6.0, w - 28.0, 28.0, 14.0
         else:
             tx, ty, tw, th, tr = 0.0, 0.0, float(w), 30.0, 0.0
 
         self._topbar_rect = (tx, ty, tw, th)
         tb_active = self._hover_anim if (self._hover_target == 'topbar' and touch_liquid) else 0.0
-        tb_press = self._press_anim if (self._pressed_target == 'topbar' and touch_liquid) else 0.0
 
-        if apply_top and eff_mode != 'paused':
-            allow_shader = (style != 'eco-css') and touch_liquid
+        if apply_top and borderless:
+            pass
+        elif apply_top and eff_mode != 'paused':
             self._draw_glass_surface(
                 cr, tx, ty, tw, th, tr,
-                tb_active, tb_press,
+                0.0, 0.0,
                 base_rgba,
                 'eco-css' if style == 'eco-css' else eff_mode,
-                allow_shader=allow_shader,
+                allow_shader=False,
             )
         else:
             rounded_rect_path(cr, tx, ty, tw, th, tr)
@@ -535,7 +555,7 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
         else:
             self._island_pill_rect = (0.0, 0.0, 0.0, 0.0)
 
-    def _draw_island_expanded(self, cr: cairo.Context, w: int, eff_mode: str):
+    def _draw_island_expanded(self, cr: cairo.Context, w: int, eff_mode: str, is_dark: bool = True, surface_rgba=None, text_rgba=None):
         cfg = self._config
         px_pill, py_pill, pw_pill, _ = self._island_pill_rect
         cw, ch = min(292.0, w - 32.0), 144.0
@@ -547,10 +567,12 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
         allow_refract = bool(cfg.get('island-glass-refraction', True))
         active = 1.0 if (eff_mode != 'paused' and allow_refract) else 0.0
         card_eff = eff_mode if allow_refract else 'eco-css'
+        bg = surface_rgba or ((0.09, 0.11, 0.16, 0.80) if is_dark else (0.96, 0.97, 1.0, 0.78))
+        fg = text_rgba or ((0.96, 0.97, 0.99, 0.96) if is_dark else (0.08, 0.10, 0.15, 0.96))
         self._draw_glass_surface(
             cr, cx, cy, cw, ch, 24.0,
             active, 0.0,
-            (0.11, 0.14, 0.20, 0.82), card_eff,
+            bg, card_eff,
             allow_shader=allow_refract, surface='island',
         )
 
@@ -560,34 +582,34 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
         cr.fill()
 
         # Metadata
-        cr.set_source_rgba(0.97, 0.98, 1.0, 0.96)
+        cr.set_source_rgba(fg[0], fg[1], fg[2], fg[3])
         cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
         cr.set_font_size(12.0)
         cr.move_to(cx + 68.0, cy + 31.0)
         cr.show_text('童话 · 光良')
         cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
         cr.set_font_size(10.0)
-        cr.set_source_rgba(0.84, 0.88, 0.94, 0.76)
+        cr.set_source_rgba(fg[0], fg[1], fg[2], 0.74)
         cr.move_to(cx + 68.0, cy + 48.0)
         cr.show_text('流光音乐 · MPRIS + Live Activity')
 
         # Lyrics strip
         rounded_rect_path(cr, cx + 14.0, cy + 68.0, cw - 28.0, 26.0, 9.0)
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.10)
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.12) if is_dark else cr.set_source_rgba(0.06, 0.09, 0.15, 0.08)
         cr.fill()
         cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
         cr.set_font_size(10.5)
         if cfg.get('island-follow-accent', True):
-            cr.set_source_rgba(0.42, 0.86, 0.98, 0.98)
+            cr.set_source_rgba(0.32, 0.78, 0.95, 0.98) if is_dark else cr.set_source_rgba(0.07, 0.45, 0.76, 0.96)
         else:
-            cr.set_source_rgba(0.96, 0.98, 1.0, 0.95)
+            cr.set_source_rgba(fg[0], fg[1], fg[2], 0.95)
         cr.move_to(cx + 22.0, cy + 84.5)
         cr.show_text('是不是我又做错了什么')
 
         # Progress bar
         bar_w = cw - 28.0
         rounded_rect_path(cr, cx + 14.0, cy + 102.0, bar_w, 3.5, 1.8)
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.20)
+        cr.set_source_rgba(fg[0], fg[1], fg[2], 0.18)
         cr.fill()
         rounded_rect_path(cr, cx + 14.0, cy + 102.0, bar_w * 0.42, 3.5, 1.8)
         cr.set_source_rgba(0.39, 0.82, 1.0, 0.96)
@@ -600,7 +622,7 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
             if is_primary:
                 cr.set_source_rgba(0.39, 0.82, 1.0, 0.96)
             else:
-                cr.set_source_rgba(1.0, 1.0, 1.0, 0.18)
+                cr.set_source_rgba(fg[0], fg[1], fg[2], 0.16)
             cr.arc(mid_x + dx, ctrl_y, rad, 0, 2 * math.pi)
             cr.fill()
 
@@ -613,7 +635,16 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
         eff = resolve_effective_power_mode(self._config, self._power_state)
         eff_mode = eff['mode']
         radius = float(self._config.get('corner-radius', 22))
-        tint_rgba = parse_rgba(self._config.get('tint-color', 'rgba(255,255,255,0.22)'))
+        is_dark = self.is_preview_dark()
+        adaptive = bool(self._config.get('adaptive-theme-tint', True))
+        active_tint_key = 'dark-mode-tint-color' if (adaptive and is_dark) else 'tint-color'
+        default_tint = 'rgba(22,27,39,0.78)' if is_dark else 'rgba(245,248,254,0.74)'
+        tint_rgba = parse_rgba(self._config.get(active_tint_key, default_tint))
+        luma = 0.2126 * tint_rgba[0] + 0.7152 * tint_rgba[1] + 0.0722 * tint_rgba[2]
+        surface_dark = is_dark if adaptive else (luma < 0.52)
+        text_key = 'dark-mode-text-color' if surface_dark else 'light-mode-text-color'
+        default_text = 'rgba(243,246,252,0.96)' if surface_dark else 'rgba(20,26,38,0.96)'
+        fg_rgba = parse_rgba(self._config.get(text_key, default_text))
         preserve_warm = bool(self._config.get('dock-preserve-tint', True))
         dock_rgba = (0.36, 0.40, 0.12, 0.62) if preserve_warm else tint_rgba
 
@@ -631,7 +662,7 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
             self._draw_glass_surface(
                 cr, nx, ny, nw, nh, min(20.0, radius),
                 notif_active, notif_press,
-                (0.95, 0.96, 0.99, 0.45), eff_mode
+                tint_rgba, eff_mode
             )
         else:
             rounded_rect_path(cr, nx, ny, nw, nh, 16)
@@ -641,14 +672,14 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
         rounded_rect_path(cr, nx + 12, ny + 14, 38, 38, 10)
         cr.set_source_rgba(0.24, 0.55, 0.96, 0.95)
         cr.fill()
-        cr.set_source_rgba(0.12, 0.13, 0.16, 0.92)
+        cr.set_source_rgba(fg_rgba[0], fg_rgba[1], fg_rgba[2], max(0.88, fg_rgba[3]))
         cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
         cr.set_font_size(12.2)
         cr.move_to(nx + 60, ny + 29)
         cr.show_text('通知横幅 · iOS 27 液态玻璃')
         cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
         cr.set_font_size(10.8)
-        cr.set_source_rgba(0.20, 0.22, 0.26, 0.85)
+        cr.set_source_rgba(fg_rgba[0], fg_rgba[1], fg_rgba[2], 0.78)
         cr.move_to(nx + 60, ny + 47)
         cr.show_text('悬停或点击查看流光扫掠与高光反馈')
 
@@ -659,21 +690,24 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
         enabled = self._config.get('apply-panel-menus', True)
         self._draw_glass_surface(
             cr, px, py, pw, ph, min(radius, 20), max(active, pressed), pressed,
-            (0.94, 0.96, 1.0, 0.72), eff_mode if enabled else 'paused',
+            tint_rgba, eff_mode if enabled else 'paused',
             allow_shader=enabled, surface='popover',
         )
         cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
         cr.set_font_size(11)
-        cr.set_source_rgb(0.10, 0.14, 0.20)
+        cr.set_source_rgba(fg_rgba[0], fg_rgba[1], fg_rgba[2], max(0.90, fg_rgba[3]))
         cr.move_to(px + 12, py + 24)
-        cr.show_text('AppsMenu / DateMenu')
+        cr.show_text('夜间模式菜单' if surface_dark else '白天模式菜单')
         cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
         for idx, label in enumerate(('应用程序 · 文件', '日历 · 今日安排', '悬停 / 点击体验流光')):
             ry = py + 38 + idx * 31
             rounded_rect_path(cr, px + 10, ry, pw - 20, 26, 13)
-            cr.set_source_rgba(1, 1, 1, 0.48 + 0.15 * active)
+            if surface_dark:
+                cr.set_source_rgba(1, 1, 1, 0.14 + 0.14 * active)
+            else:
+                cr.set_source_rgba(1, 1, 1, 0.48 + 0.15 * active)
             cr.fill()
-            cr.set_source_rgb(0.12, 0.16, 0.22)
+            cr.set_source_rgba(fg_rgba[0], fg_rgba[1], fg_rgba[2], max(0.88, fg_rgba[3]))
             cr.move_to(px + 18, ry + 17)
             cr.show_text(label)
 
@@ -770,12 +804,12 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
             self._draw_glass_surface(
                 cr, px, py, pw, ph, min(18.0, radius),
                 dock_active, 0.0,
-                (0.95, 0.96, 0.99, 0.45), eff_mode
+                tint_rgba, eff_mode
             )
             rounded_rect_path(cr, px + 10, py + 24, pw - 20, ph - 34, 8)
             cr.set_source_rgba(0.18, 0.24, 0.34, 0.65)
             cr.fill()
-            cr.set_source_rgba(0.12, 0.14, 0.18, 0.90)
+            cr.set_source_rgba(fg_rgba[0], fg_rgba[1], fg_rgba[2], max(0.88, fg_rgba[3]))
             cr.set_font_size(10.0)
             cr.move_to(px + 12, py + 17)
             cr.show_text('悬浮预览窗口')
@@ -817,6 +851,6 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
 
         # 5. Expanded Liquid Glass Dynamic Island Floating Card
         if self._config.get('island-enabled', True) and self._island_expanded:
-            self._draw_island_expanded(cr, w, eff_mode)
+            self._draw_island_expanded(cr, w, eff_mode, surface_dark, tint_rgba, fg_rgba)
         else:
             self._island_card_rect = (0.0, 0.0, 0.0, 0.0)

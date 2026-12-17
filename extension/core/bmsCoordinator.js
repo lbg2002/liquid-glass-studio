@@ -290,12 +290,15 @@ export class BmsCoordinator {
         });
 
         // 2. Popup pipeline: real underlying-window refraction + readable frosted tint
-        const popupTintColor = dark
-            ? [0.10, 0.12, 0.16, 0.88]
-            : [baseTint[0], baseTint[1], baseTint[2], Math.max(baseTint[3] ?? 0.22, 0.82)];
+        const popupTintColor = [
+            baseTint[0],
+            baseTint[1],
+            baseTint[2],
+            clamp(Math.max(baseTint[3] ?? 0.68, 0.74), 0.72, 0.92),
+        ];
         const popupTintAmount = dark
-            ? clamp(Math.max(config.tintStrength + 0.42, 0.58), 0.48, 0.80)
-            : clamp(Math.max(config.tintStrength + 0.34, 0.48), 0.38, 0.74);
+            ? clamp(Math.max(config.tintStrength + 0.46, 0.62), 0.52, 0.84)
+            : clamp(Math.max(config.tintStrength + 0.38, 0.54), 0.44, 0.78);
 
         const popupPipeline = this._buildPipelineVariant('Liquid Glass Popup', 'lgs_popup', {
             saturation: 1.12,
@@ -319,26 +322,26 @@ export class BmsCoordinator {
             frostNoise: config.frostNoise,
         });
 
-        // 3. Top panel pipeline: crisp low-power static glass
+        // 3. Top panel pipeline: soft static glass without harsh top/bottom edge highlight bars
         const panelPipeline = this._buildPipelineVariant('Liquid Glass Panel', 'lgs_panel', {
-            saturation: 1.08,
-            strength: clamp(config.refractionStrength * 0.72, 0.0, 1.0),
+            saturation: 1.06,
+            strength: clamp(config.refractionStrength * 0.22, 0.0, 0.30),
             blurRadius: clamp(Math.max(4, config.blurRadius), 0, 48),
-            edgeSize: clamp(Math.min(config.bezelWidth, 20), 4, 48),
+            edgeSize: clamp(Math.min(config.bezelWidth, 12), 4, 24),
             falloff: config.glassThickness,
-            refractionStyle: snell * 0.6,
+            refractionStyle: snell * 0.3,
             rimWidth: config.rimSpread,
-            reach: Math.min(8, reach),
-            rgbFringing: config.rgbFringing * 0.65,
-            gloss: config.fresnelGloss * 0.85,
+            reach: Math.min(4, reach),
+            rgbFringing: 0.0,
+            gloss: 0.12,
             fresnelAngle: config.fresnelAngle,
-            fresnelWidth: clamp(fresnelWidth * 0.85, 0.5, 5.0),
-            specularStrength: clamp(config.specularStrength * 0.75, 0.0, 1.0),
-            edgeShadow: config.edgeBorder * 0.7,
-            edgeGlow: config.edgeGlow * 0.75,
+            fresnelWidth: clamp(fresnelWidth * 0.65, 0.5, 5.0),
+            specularStrength: 0.10,
+            edgeShadow: 0.0,
+            edgeGlow: 0.12,
             tint: clamp(config.topBarOpacity * 0.75, 0.05, 0.65),
             tintColor: parseRgbaColor(config.topBarTintColor, [0.09, 0.11, 0.14, 0.24]),
-            shadow: 0.12,
+            shadow: 0.0,
             frostNoise: 0.0,
         });
 
@@ -427,7 +430,7 @@ export class BmsCoordinator {
             // Popups are closed 99% of the time -> static-blur=false refracts real underlying windows with 0 idle GPU!
             this._bmsPopup.set_boolean('static-blur', !useLivePopup);
             this._bmsPopup.set_boolean('override-background', true);
-            this._bmsPopup.set_int('style-popup', 0);
+            this._bmsPopup.set_int('style-popup', this._isDarkMode() ? 2 : 1);
             this._bmsPopup.set_boolean('blur-notifications', config.applyNotifications);
             this._bmsPopup.set_boolean('blur-calendar', config.applyNotificationCenter);
             this._bmsPopup.set_boolean('blur-quick-settings', config.applyQuickSettings);
@@ -460,9 +463,9 @@ export class BmsCoordinator {
             }
         }
 
-        // 4. Top panel (ultra-low-power static wallpaper glass by default)
+        // 4. Top panel (borderless phone-style or ultra-low-power static wallpaper glass)
         if (config.applyTopBar && isActiveShaderMode) {
-            if (config.topBarStyle === 'eco-css') {
+            if (config.topBarBorderless || config.topBarStyle === 'eco-css') {
                 this._bmsPanel.set_boolean('blur', false);
                 this._bmsPanel.set_boolean('static-blur', true);
             } else {

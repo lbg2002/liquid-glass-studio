@@ -547,10 +547,15 @@ export class IslandToolsPanel {
 
     _renderWeather() {
         const w=this._handlers.getToolState?.()?.weather;
-        const city=(w?.city||this._config?.islandWeatherCity||'自动定位').slice(0,40);
-        this._addHeader(city,new St.Label({text:w?.source||'天气',style_class:'ls-island-tool-sub'}));
-        if(!w){
-            this._panel.add_child(new St.Label({text:'天气待更新 · 请检查城市与网络',style_class:'ls-island-tool-sub'}));
+        const hasWeather = w && Number.isFinite(w.temperatureC);
+        const city=(w?.city||(this._config?.islandWeatherCity==='auto:device'?'设备定位':this._config?.islandWeatherCity)||'自动定位').slice(0,40);
+        const sourceTag = [w?.locationMethod==='device'?'设备定位':'', w?.source||'天气'].filter(Boolean).join(' · ');
+        this._addHeader(city,new St.Label({text:sourceTag,style_class:'ls-island-tool-sub'}));
+        if(!hasWeather){
+            const errMsg = w?.locationError || '天气待更新 · 请检查城市与网络';
+            const lbl = new St.Label({text:errMsg,style_class:'ls-island-tool-sub'});
+            lbl.clutter_text.line_wrap = true;
+            this._panel.add_child(lbl);
             this._panel.add_child(this._makePill('刷新',false,()=>this._handlers.refreshWeather?.()));
             return;
         }

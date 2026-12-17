@@ -69,8 +69,17 @@ assert(parseNmcHourlyPage(html,now,'闵行').length===0,'undated station page re
 const cross='<div>闵行 发布时间：12-31 12:00 降水 气温 风速 风向 湿度</div>'+row('23:00',5)+row('01日02:00',4);
 assert(parseNmcHourlyPage(cross,Date.parse('2026-12-31T13:00:00Z'),'闵行')[1].time==='2027-01-01T02:00','year boundary');
 print('NMC_PUBLISHED_DATE_OK');
-import {daylightPercent,trendBars,rideWindow} from '../extension/island/weatherModel.js';
+import {daylightPercent,trendBars,rideWindow,isDeviceLocationQuery,parseStaticGeolocation,parseReverseGeocode} from '../extension/island/weatherModel.js';
 assert(daylightPercent(o,now)===25 && daylightPercent(o,now+86400000)===null,'daylight');
 assert(trendBars([0,null,2])==='▁·█' && !trendBars([null]),'sparse');
 assert(rideWindow(o,now).length===1 && !rideWindow(o,now+7200000).length,'ride time zone');
 assert(trendBars([0,0],true)==='▁▁','no rain');
+assert(isDeviceLocationQuery('auto:device') && !isDeviceLocationQuery('') && !isDeviceLocationQuery('auto:ip'),'device query flag');
+const staticLoc=parseStaticGeolocation('# static coords\n31.2304\n121.4737 # shanghai\n0.5\n');
+assert(staticLoc && Math.abs(staticLoc.lat-31.2304)<1e-6 && Math.abs(staticLoc.lon-121.4737)<1e-6,'static geolocation');
+assert(parseStaticGeolocation('95.0\n120.0')===null,'invalid lat rejected');
+const revCn=parseReverseGeocode({address:{country_code:'cn',state:'浙江省',city:'杭州市',district:'西湖区'}},30.27,120.15);
+assert(revCn.country==='CN' && revCn.city==='浙江省 · 杭州市' && revCn.district==='西湖区','reverse geocode CN');
+const revMunicipality=parseReverseGeocode({address:{country_code:'cn',state:'上海市',city:'上海市',city_district:'闵行区'}},31.11,121.38);
+assert(revMunicipality.city==='上海市 · 闵行区','reverse geocode municipality');
+print('DEVICE_LOCATION_MODEL_OK');

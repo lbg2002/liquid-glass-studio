@@ -9,7 +9,7 @@ import {FileWorkQueue} from '../bridge/fileWorkQueue.js';
 import {observeSystemTasks} from '../bridge/systemTasks.js';
 import {normalizeSources} from '../bridge/calendar.js';
 import {observeSharedCalendar} from '../bridge/calendarObserver.js';
-import {nmcQuery, selectNmcStation, normalizeNmc, normalizeMeteo, solarPhase, nmcForecastPage, parseNmcHourlyPage, normalizeNmcAir} from '../weatherModel.js';
+import {nmcQuery, selectNmcStation, normalizeNmc, normalizeMeteo, solarPhase, nmcForecastPage, parseNmcHourlyPage, normalizeNmcAir, isDeviceLocationQuery, parseStaticGeolocation, parseReverseGeocode} from '../weatherModel.js';
 import {PROPERTIES, ProviderScope, callBus, gioAsync, property, putCard, removeCard,
     safely, watchObjects} from './providerScope.js';
 
@@ -594,7 +594,7 @@ export class WorkflowProvider {
             if (cachedLocation) return cachedLocation;
             const pair = city.match(/^([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)$/);
             if(pair) return cachedLocation=coords(pair[1],pair[2],city);
-            if(!city || /^https:|^nmc:/.test(city))return null;
+            if(!city || /^https:|^nmc:|^auto:/i.test(city))return null;
             const requested=nmcQuery(city);
             const name=requested?.name||city.split(/[\s,，/]+/).filter(Boolean).pop();
             const data=await request('https://geocoding-api.open-meteo.com/v1/search?count=10&language=zh&name='+encodeURIComponent(name),token);
@@ -605,6 +605,116 @@ export class WorkflowProvider {
             if(!chosen)return null;
             const loc=coords(chosen.latitude,chosen.longitude,chosen.name);
             return cachedLocation=loc?{...loc,country:chosen.country_code,admin:chosen.admin1}:null;
+        };
+        const readLocationProps = async locPath => {
+            const props = await callBus(Gio.DBus.system, 'org.freedesktop.GeoClue2', locPath,
+                PROPERTIES, 'GetAll', new GLib.Variant('(s)', ['org.freedesktop.GeoClue2.Location']),
+                scope, Gio.DBusCallFlags.NONE);
+            const map = props?.[0] || {};
+            const lat = Number(map.Latitude);
+            const lon = Number(map.Longitude);
+            const desc = typeof map.Description === 'string' ? map.Description.trim() : '';
+            return Number.isFinite(lat) && Number.isFinite(lon) ? {lat, lon, desc} : null;
+        };
+        const locateViaGeoClue = async token => {
+            if (!scope.active || token !== generation)
+                return null;
+            let clientPath = null;
+            let subId = 0;
+            let timeoutId = 0;
+            try {
+                const res = await callBus(Gio.DBus.system, 'org.freedesktop.GeoClue2',
+                    '/org/freedesktop/GeoClue2/Manager', 'org.freedesktop.GeoClue2.Manager',
+                    'GetClient', null, scope, Gio.DBusCallFlags.NONE);
+                clientPath = res?.[0];
+                if (!clientPath || !scope.active || token !== generation)
+                    return null;
+                await callBus(Gio.DBus.system, 'org.freedesktop.GeoClue2', clientPath,
+                    PROPERTIES, 'Set',
+                    new GLib.Variant('(ssv)', ['org.freedesktop.GeoClue2.Client', 'DesktopId', new GLib.Variant('s', 'org.gnome.Shell')]),
+                    scope, Gio.DBusCallFlags.NONE);
+                await callBus(Gio.DBus.system, 'org.freedesktop.GeoClue2', clientPath,
+                    PROPERTIES, 'Set',
+                    new GLib.Variant('(ssv)', ['org.freedesktop.GeoClue2.Client', 'RequestedAccuracyLevel', new GLib.Variant('u', 6)]),
+                    scope, Gio.DBusCallFlags.NONE);
+                const locPath = await new Promise(resolve => {
+                    let done = false;
+                    const finish = p => {
+                        if (done) return;
+                        done = true;
+                        if (timeoutId) { GLib.Source.remove(timeoutId); timeoutId = 0; }
+                        if (subId) { safely(() => Gio.DBus.system.signal_unsubscribe(subId)); subId = 0; }
+                        resolve(p || null);
+                    };
+                    subId = Gio.DBus.system.signal_subscribe('org.freedesktop.GeoClue2',
+                        'org.freedesktop.GeoClue2.Client', 'LocationUpdated', clientPath, null,
+                        Gio.DBusSignalFlags.NONE, (_b, _s, _p, _i, _sig, params) => {
+                            const unpacked = safely(() => params.deepUnpack()) || [];
+                            finish(unpacked[1]);
+                        });
+                    timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 7000, () => {
+                        timeoutId = 0;
+                        finish(null);
+                        return GLib.SOURCE_REMOVE;
+                    });
+                    callBus(Gio.DBus.system, 'org.freedesktop.GeoClue2', clientPath,
+                        'org.freedesktop.GeoClue2.Client', 'Start', null, scope, Gio.DBusCallFlags.NONE)
+                        .then(async () => {
+                            if (done || !scope.active || token !== generation) return;
+                            const existing = await callBus(Gio.DBus.system, 'org.freedesktop.GeoClue2', clientPath,
+                                PROPERTIES, 'Get', new GLib.Variant('(ss)', ['org.freedesktop.GeoClue2.Client', 'Location']),
+                                scope, Gio.DBusCallFlags.NONE).catch(() => null);
+                            const p = existing?.[0];
+                            if (p && p !== '/')
+                                finish(p);
+                        })
+                        .catch(() => finish(null));
+                });
+                if (!locPath || !scope.active || token !== generation)
+                    return null;
+                return await readLocationProps(locPath);
+            } catch {
+                return null;
+            } finally {
+                if (timeoutId) GLib.Source.remove(timeoutId);
+                if (subId) safely(() => Gio.DBus.system.signal_unsubscribe(subId));
+                if (clientPath) {
+                    safely(() => Gio.DBus.system.call('org.freedesktop.GeoClue2', clientPath,
+                        'org.freedesktop.GeoClue2.Client', 'Stop', null, null,
+                        Gio.DBusCallFlags.NO_AUTO_START, 1000, null, null));
+                }
+            }
+        };
+        const locateDevice = async token => {
+            if (cachedLocation?.fromDevice)
+                return cachedLocation;
+            let rawLoc = await locateViaGeoClue(token);
+            if (!rawLoc)
+                rawLoc = parseStaticGeolocation(readText('/etc/geolocation') || '');
+            if (!rawLoc || !scope.active || token !== generation)
+                return null;
+            let resolved = null;
+            try {
+                const geoJson = await request(
+                    `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(rawLoc.lat)}&lon=${encodeURIComponent(rawLoc.lon)}&zoom=10&accept-language=zh-CN`,
+                    token);
+                resolved = parseReverseGeocode(geoJson, rawLoc.lat, rawLoc.lon);
+            } catch {
+                resolved = null;
+            }
+            const loc = resolved || {
+                lat: rawLoc.lat,
+                lon: rawLoc.lon,
+                city: rawLoc.desc || `${rawLoc.lat.toFixed(2)},${rawLoc.lon.toFixed(2)}`,
+                municipality: rawLoc.desc || '',
+                district: rawLoc.desc || '',
+                province: '',
+                country: '',
+                admin: '',
+            };
+            loc.fromDevice = true;
+            cachedLocation = loc;
+            return loc;
         };
         const meteo = async (city, token, location=null) => {
             const loc=location||await resolveLocation(city,token);
@@ -686,14 +796,54 @@ export class WorkflowProvider {
             const city = this._weatherCity;
             let ok = false;
             try {
+                scope.locationError = '';
                 let summary;
-                if(this._weatherSource==='nmc')summary=await nmc(city,token);
+                const wantDevice = isDeviceLocationQuery(city);
+                const wantIpOnly = city.toLowerCase() === 'auto:ip';
+                const resolveDeviceWeather = async () => {
+                    const loc = await locateDevice(token);
+                    if (!loc)
+                        return null;
+                    let s = null;
+                    if (loc.country === 'CN' && this._weatherSource !== 'open-meteo' && this._weatherSource !== 'wttr') {
+                        const candidates = [
+                            [loc.province, loc.district].filter(Boolean).join(' '),
+                            [loc.province, loc.municipality].filter(Boolean).join(' '),
+                        ].filter(Boolean);
+                        for (const candidate of candidates) {
+                            try {
+                                s = await nmc(candidate, token);
+                                if (s) break;
+                            } catch (error) {
+                                if (token !== generation) throw error;
+                            }
+                        }
+                    }
+                    if (!s && this._weatherSource !== 'nmc')
+                        s = await meteo(city, token, loc);
+                    if (s) {
+                        s.locationMethod = 'device';
+                        if (loc.city && !s.city)
+                            s.city = loc.city;
+                    }
+                    return s;
+                };
+                if (wantDevice) {
+                    summary = await resolveDeviceWeather();
+                    if (!summary) {
+                        scope.locationError = '未能读取设备位置，请在系统设置中开启位置服务或点击立即检测';
+                        throw new Error('device location unavailable');
+                    }
+                } else if (wantIpOnly) {
+                    summary = await wttr('', token);
+                } else if(this._weatherSource==='nmc')summary=await nmc(city,token);
                 else if(this._weatherSource==='wttr')summary=await wttr(city,token);
-                else if(this._weatherSource==='open-meteo')summary=await meteo(city,token);
+                else if(this._weatherSource==='open-meteo')summary=await (city ? meteo(city,token) : resolveDeviceWeather());
                 else {
-                    if(city)try{summary=await nmc(city,token);}catch(error){if(token!==generation)throw error;}
+                    if(!city)summary=await resolveDeviceWeather();
+                    if(!summary && city)try{summary=await nmc(city,token);}catch(error){if(token!==generation)throw error;}
                     if(!summary && (city||cachedLocation))try{summary=await meteo(city,token);}catch(error){if(token!==generation)throw error;}
-                    if(!summary && !/^https:|^nmc:/.test(city))summary=await wttr(city,token);
+                    if(!summary && !/^https:|^nmc:|^auto:/i.test(city))summary=await wttr(city,token);
                     if(!summary)throw new Error('no matching weather source');
                 }
                 if (!scope.active || token !== generation)
@@ -794,7 +944,11 @@ export class WorkflowProvider {
     getWeatherSummary() {
         const summary = this._features.get('weather')?.summary;
         const scope = this._features.get('weather');
-        return summary ? {...summary, offline:!!scope.offline, retrying:!!scope.retrying} : null;
+        if (summary)
+            return {...summary, offline:!!scope.offline, retrying:!!scope.retrying, locationError: scope.locationError || ''};
+        if (scope?.locationError)
+            return {offline:!!scope.offline, retrying:!!scope.retrying, locationError: scope.locationError};
+        return null;
     }
 
     readSysmonSnapshot() {

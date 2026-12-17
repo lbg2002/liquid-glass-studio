@@ -109,6 +109,10 @@
       <default>'static-glass'</default>
       <summary>Top bar style: static-glass, floating-pill, or eco-css</summary>
     </key>
+    <key type="b" name="top-bar-borderless">
+      <default>false</default>
+      <summary>Borderless phone-style transparent top bar with local hover pills only</summary>
+    </key>
     <key type="b" name="top-bar-touch-liquid">
       <default>true</default>
       <summary>Activate liquid glass highlight and shimmer on top bar hover/click only</summary>
@@ -209,16 +213,28 @@
       <summary>Glass surface tint opacity factor</summary>
     </key>
     <key type="s" name="tint-color">
-      <default>'rgba(248,251,255,0.34)'</default>
+      <default>'rgba(245,248,254,0.74)'</default>
       <summary>Glass surface tint RGBA color string</summary>
     </key>
     <key type="s" name="dark-mode-tint-color">
-      <default>'rgba(26,32,46,0.52)'</default>
+      <default>'rgba(22,27,39,0.78)'</default>
       <summary>Glass surface tint RGBA color string in dark color scheme</summary>
+    </key>
+    <key type="s" name="light-mode-text-color">
+      <default>'rgba(20,26,38,0.96)'</default>
+      <summary>Foreground text RGBA color string in light color scheme</summary>
+    </key>
+    <key type="s" name="dark-mode-text-color">
+      <default>'rgba(243,246,252,0.96)'</default>
+      <summary>Foreground text RGBA color string in dark color scheme</summary>
     </key>
     <key type="b" name="adaptive-theme-tint">
       <default>true</default>
       <summary>Automatically switch between light and dark tint colors</summary>
+    </key>
+    <key type="b" name="tutorial-mode">
+      <default>false</default>
+      <summary>Show interactive onboarding guides and tooltips in Settings</summary>
     </key>
     <key type="s" name="shimmer-style">
       <default>'none'</default>
@@ -440,7 +456,7 @@
     <key type="b" name="island-enable-weather"><default>false</default></key>
     <key type="s" name="island-weather-city">
       <default>''</default>
-      <summary>Global city name or lat,lon coordinates for Dynamic Island weather (empty = auto IP location)</summary>
+      <summary>Global city name, lat,lon coordinates, or 'auto:device' (GeoClue2 device location) for Dynamic Island weather</summary>
     </key>
     <key type="s" name="island-idle-style"><default>'whale'</default></key>
     <key type="s" name="island-signature-text"><default>'Stay curious'</default></key>

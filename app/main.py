@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+import shutil
+import subprocess
 import sys
 import threading
 from pathlib import Path
@@ -24,12 +26,39 @@ if __name__=='__main__':
 from preview_widget import LiquidGlassPreviewWidget
 from settings_bridge import SettingsBridge, format_rgba, parse_rgba
 from nmc_locations import add_nmc_location_rows
+from device_location import is_system_location_enabled, probe_device_location, set_system_location_enabled
 from agent_center import AgentCenter
 from maintenance_page import MaintenancePage
 
-# One ordered navigation model for both compact and wide layouts.
-PAGE_NAMES = ('quickstart','island','notifications','modules','hub','weather','appearance','surfaces','power','integrations','agents','about')
-PAGE_LABELS = ('概览','灵动岛','通知管理','功能组件','中转站','天气','外观调节','生效位置','性能与维护','应用联动','智能体','关于')
+# Categorized navigation model shared by wide grouped sidebar and compact DropDown.
+NAV_GROUPS = [
+    ('上手与引导', [
+        ('quickstart', '概览与预设', 'starred-symbolic'),
+        ('tutorial', '新手教学向导', 'help-contents-symbolic'),
+    ]),
+    ('视觉与配色', [
+        ('appearance', '昼夜配色与质感', 'applications-graphics-symbolic'),
+        ('surfaces', '生效位置与顶栏', 'preferences-desktop-display-symbolic'),
+    ]),
+    ('灵动岛与日常', [
+        ('island', '灵动岛外观', 'media-playback-start-symbolic'),
+        ('notifications', '通知与专注', 'preferences-system-notifications-symbolic'),
+        ('modules', '硬件事件组件', 'application-x-addon-symbolic'),
+        ('weather', '设备定位与天气', 'weather-few-clouds-symbolic'),
+    ]),
+    ('文件与跨设备', [
+        ('hub', '中转站与流转', 'folder-download-symbolic'),
+        ('integrations', '应用联动', 'applications-system-symbolic'),
+        ('agents', '智能体', 'system-users-symbolic'),
+    ]),
+    ('性能与系统', [
+        ('power', '性能与维护', 'battery-good-symbolic'),
+        ('about', '关于', 'help-about-symbolic'),
+    ]),
+]
+NAV_ITEMS = [item for _, items in NAV_GROUPS for item in items]
+PAGE_NAMES = tuple(name for name, _, _ in NAV_ITEMS)
+PAGE_LABELS = tuple(label for _, label, _ in NAV_ITEMS)
 
 APP_CSS = """
 .lgs-preview-dock {
@@ -65,6 +94,25 @@ APP_CSS = """
     font-weight: 600;
     color: @accent_color;
 }
+.lgs-nav-section {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    opacity: 0.62;
+    margin-top: 10px;
+    margin-bottom: 2px;
+    margin-left: 12px;
+}
+.lgs-tutorial-card {
+    border-radius: 16px;
+    padding: 12px 16px;
+    border: 1px solid alpha(@accent_color, 0.42);
+    background-color: alpha(@accent_bg_color, 0.10);
+}
+.lgs-tutorial-title {
+    font-weight: 700;
+    font-size: 14px;
+}
 """
 
 PRESET_NOVICE_HINTS = {
@@ -77,7 +125,9 @@ PRESET_NOVICE_HINTS = {
 }
 
 GLOBAL_WEATHER_CITIES = [
-    ('', '自动定位（按当前网络 IP）'),
+    ('auto:device', '设备自动定位（系统 GeoClue2 · 非 IP · 推荐）'),
+    ('', '智能自动定位（优先设备定位，不可用时回退 IP）'),
+    ('auto:ip', '仅按网络 IP 自动定位'),
     ('Beijing', '北京 · Beijing'),
     ('Shanghai', '上海 · Shanghai'),
     ('Guangzhou', '广州 · Guangzhou'),
@@ -147,6 +197,9 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         self._combo_bindings = []
         self._color_bindings = []
         self._preset_cards = {}
+        self._tutorial_revealers = []
+        self._tutorial_done = set()
+        self._nav_rows = {}
 
         self._toast_overlay = Adw.ToastOverlay()
         self.set_content(self._toast_overlay)
@@ -165,6 +218,15 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         self._preview_toggle.set_child(toggle_box)
         self._preview_toggle.set_tooltip_text('展开或收起顶部的实时交互预览画布')
         header.pack_start(self._preview_toggle)
+
+        self._tutorial_toggle = Gtk.ToggleButton(valign=Gtk.Align.CENTER)
+        tut_box = Gtk.Box(spacing=5)
+        tut_box.append(Gtk.Image.new_from_icon_name('help-contents-symbolic'))
+        tut_box.append(Gtk.Label(label='教学模式'))
+        self._tutorial_toggle.set_child(tut_box)
+        self._tutorial_toggle.set_tooltip_text('开启后在每个设置页显示操作教学与一键试用向导')
+        self.bridge.settings.bind('tutorial-mode', self._tutorial_toggle, 'active', Gio.SettingsBindFlags.DEFAULT)
+        header.pack_start(self._tutorial_toggle)
 
         self._stack = Adw.ViewStack()
         navigation = Gtk.DropDown.new_from_strings(PAGE_LABELS)
@@ -213,13 +275,27 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         frame.set_child(self._preview)
         preview_inner.append(frame)
 
+        hint_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         hint_lbl = Gtk.Label(
-            label='提示：鼠标移到画布顶栏/Dock/通知可体验液态玻璃；点击顶部正中「灵动岛胶囊」可原地展开控制卡',
+            label='提示：鼠标移到画布顶栏/Dock/通知可体验液态玻璃；点击「灵动岛胶囊」可展开；右侧可切换昼夜预览',
             xalign=0,
+            hexpand=True,
             wrap=True,
             css_classes=['dim-label', 'caption'],
         )
-        preview_inner.append(hint_lbl)
+        hint_bar.append(hint_lbl)
+        preview_mode_box = Gtk.Box(spacing=4, valign=Gtk.Align.CENTER, css_classes=['linked'])
+        btn_auto = Gtk.ToggleButton(label='系统', active=True)
+        btn_day = Gtk.ToggleButton(label='白天', group=btn_auto)
+        btn_night = Gtk.ToggleButton(label='晚上', group=btn_auto)
+        btn_auto.connect('toggled', lambda b: self._preview.set_preview_dark(None) if b.get_active() else None)
+        btn_day.connect('toggled', lambda b: self._preview.set_preview_dark(False) if b.get_active() else None)
+        btn_night.connect('toggled', lambda b: self._preview.set_preview_dark(True) if b.get_active() else None)
+        for b in (btn_auto, btn_day, btn_night):
+            b.add_css_class('caption')
+            preview_mode_box.append(b)
+        hint_bar.append(preview_mode_box)
+        preview_inner.append(hint_bar)
         preview_clamp.set_child(preview_inner)
         preview_dock.append(preview_clamp)
         self._preview_revealer.set_child(preview_dock)
@@ -233,8 +309,9 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         layout.append(content_box)
         toolbar.set_content(layout)
 
-        # Build 6 pages (QuickStart, Dynamic Island, Modules Store, Appearance, Surfaces, Power)
+        # Build pages
         self._build_quickstart_page()
+        self._build_tutorial_page()
         self._build_island_page()
         self._build_modules_page()
         self._build_appearance_page()
@@ -247,28 +324,56 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             holder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             self._lazy_pages[name] = holder
             self._stack.add_titled(self._wrap_page(holder), name, title).set_icon_name(icon)
+
+        sidebar_scroll = Gtk.ScrolledWindow(
+            hscrollbar_policy=Gtk.PolicyType.NEVER,
+            propagate_natural_width=True,
+        )
+        sidebar_scroll.set_size_request(196, -1)
         sidebar = Gtk.ListBox()
         sidebar.add_css_class('navigation-sidebar')
-        for index in range(navigation.get_model().get_n_items()):
-            label = Gtk.Label(label=navigation.get_model().get_string(index), xalign=0)
-            label.set_margin_start(14)
-            label.set_margin_end(28)
-            sidebar.append(label)
-        sidebar.select_row(sidebar.get_row_at_index(0))
-        sidebar.connect('row-selected', lambda _,row: navigation.set_selected(row.get_index()) if row else None)
+        sidebar_scroll.set_child(sidebar)
+        nav_index = 0
+        for sec_title, sec_items in NAV_GROUPS:
+            sec_row = Gtk.ListBoxRow(selectable=False, activatable=False)
+            sec_lbl = Gtk.Label(label=sec_title, xalign=0, css_classes=['lgs-nav-section'])
+            sec_row.set_child(sec_lbl)
+            sidebar.append(sec_row)
+            for page_name, label, icon_name in sec_items:
+                row = Gtk.ListBoxRow()
+                row._nav_index = nav_index
+                row._page_name = page_name
+                rbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+                rbox.set_margin_start(10)
+                rbox.set_margin_end(16)
+                rbox.set_margin_top(6)
+                rbox.set_margin_bottom(6)
+                rbox.append(Gtk.Image.new_from_icon_name(icon_name))
+                rbox.append(Gtk.Label(label=label, xalign=0))
+                row.set_child(rbox)
+                sidebar.append(row)
+                self._nav_rows[page_name] = row
+                nav_index += 1
+
+        self._navigation = navigation
+        self._sidebar = sidebar
+        sidebar.select_row(self._nav_rows['quickstart'])
+        sidebar.connect('row-selected', lambda _, row: navigation.set_selected(row._nav_index) if (row and hasattr(row, '_nav_index')) else None)
         breakpoint = Adw.Breakpoint.new(Adw.BreakpointCondition.parse('max-width: 920px'))
-        breakpoint.add_setter(sidebar, 'visible', False)
+        breakpoint.add_setter(sidebar_scroll, 'visible', False)
         breakpoint.add_setter(navigation, 'visible', True)
         navigation.set_visible(False)
         self.add_breakpoint(breakpoint)
-        layout.prepend(sidebar)
+        layout.prepend(sidebar_scroll)
         def navigate(widget, *_args):
             index = widget.get_selected()
             if index >= len(PAGE_NAMES):
                 return
-            sidebar.select_row(sidebar.get_row_at_index(index))
-            self._stack.set_visible_child_name(PAGE_NAMES[index])
-            self._preview_toggle.set_active(self._stack.get_visible_child_name() in ('quickstart','island','appearance','surfaces') and self.get_height() >= 720)
+            page_name = PAGE_NAMES[index]
+            if page_name in self._nav_rows:
+                sidebar.select_row(self._nav_rows[page_name])
+            self._stack.set_visible_child_name(page_name)
+            self._preview_toggle.set_active(page_name in ('quickstart','appearance','surfaces','island') and self.get_height() >= 720)
         navigation.connect('notify::selected', navigate)
         self._stack.connect('notify::visible-child-name', self._on_agent_page_changed)
         self._telemetry_busy = self._closing = False
@@ -471,9 +576,51 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         self._color_bindings.append((key, btn))
         return row
 
+    def _navigate_to(self, page_name: str):
+        if page_name in PAGE_NAMES:
+            idx = PAGE_NAMES.index(page_name)
+            self._navigation.set_selected(idx)
+            self._stack.set_visible_child_name(page_name)
+
+    def _make_tutorial_banner(self, title: str, tips: list[str], action_label: str = '', action_cb=None) -> Gtk.Revealer:
+        rev = Gtk.Revealer(
+            transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN,
+            reveal_child=bool(self.bridge.settings.get_boolean('tutorial-mode')),
+        )
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, css_classes=['lgs-tutorial-card'])
+        top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        icon = Gtk.Image.new_from_icon_name('dialog-information-symbolic')
+        top.append(icon)
+        ttl = Gtk.Label(label=f'教学指引 · {title}', xalign=0, hexpand=True, css_classes=['lgs-tutorial-title'])
+        top.append(ttl)
+        if action_label and action_cb:
+            btn = Gtk.Button(label=action_label, css_classes=['suggested-action', 'pill'])
+            btn.connect('clicked', lambda _b: action_cb())
+            top.append(btn)
+        close_tut = Gtk.Button(label='关闭教学模式', css_classes=['flat', 'caption'])
+        close_tut.connect('clicked', lambda _b: self.bridge.set_value('tutorial-mode', False))
+        top.append(close_tut)
+        card.append(top)
+
+        for tip in tips:
+            lbl = Gtk.Label(label=f'• {tip}', xalign=0, wrap=True, css_classes=['caption'])
+            card.append(lbl)
+        rev.set_child(card)
+        self._tutorial_revealers.append(rev)
+        return rev
+
     # ---------------- Page 1: Quick Start ----------------
     def _build_quickstart_page(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        box.append(self._make_tutorial_banner(
+            '概览与预设',
+            [
+                '左侧边栏已按功能分为「上手与引导 / 视觉与配色 / 灵动岛与日常 / 文件与跨设备 / 性能与系统」五大类。',
+                '先选一张预设卡片套用整套风格；若觉得黑底看不清字，可点下面「一键变清晰」或去「昼夜配色与质感」独立调整。',
+            ],
+            '进入新手教学向导',
+            lambda: self._navigate_to('tutorial'),
+        ))
 
         preset_group = Adw.PreferencesGroup(
             title='第一步：直接选一个喜欢的风格（新手推荐）',
@@ -584,12 +731,100 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         smart_group.add(cfg_row)
         box.append(smart_group)
 
-        page = self._stack.add_titled(self._wrap_page(box), 'quickstart', '快速开始')
+        page = self._stack.add_titled(self._wrap_page(box), 'quickstart', '概览')
         page.set_icon_name('starred-symbolic')
+
+    def _build_tutorial_page(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+
+        header_group = Adw.PreferencesGroup(
+            title='交互式新手教学向导',
+            description='功能较多不知道从哪开始？按下面 5 步挨个体验一遍，1 分钟上手全部核心玩法',
+        )
+        mode_row = self._add_switch_row(
+            header_group,
+            'tutorial-mode',
+            '在所有设置页开启「教学模式」引导卡片',
+            '开启后每个页面顶部都会出现简明操作说明；熟悉后可随时关闭',
+        )
+        prog_row = Adw.ActionRow(title='学习进度', subtitle='点右侧按钮体验对应功能即可自动点亮完成状态')
+        self._tut_progress_lbl = Gtk.Label(label='0 / 5 已体验', valign=Gtk.Align.CENTER, css_classes=['lgs-badge'])
+        prog_row.add_suffix(self._tut_progress_lbl)
+        header_group.add(prog_row)
+        box.append(header_group)
+
+        lessons_group = Adw.PreferencesGroup(title='5 项核心功能速通')
+        lessons = [
+            (
+                'color',
+                '1. 昼夜高对比度配色（解决黑底看不清字）',
+                '分别为白天（浅色主题）与晚上（深色主题）设置玻璃底色和文字色，并在顶部画布一键切换昼夜预览。',
+                '去调昼夜配色',
+                lambda: self._navigate_to('appearance'),
+            ),
+            (
+                'island',
+                '2. 灵动岛手势与内置微工具',
+                '点击顶栏正中胶囊可展开卡片；悬停滑动滚轮调音量/切歌；展开后下方小图标支持番茄钟、计算器、取色器、防息屏与天气。',
+                '推送演示卡片',
+                lambda: self._on_test_island(None),
+            ),
+            (
+                'flow',
+                '3. 屏幕边缘中转站 + 华为风格球形文件流转',
+                '把文件/截图拖到屏幕右侧细条即可暂存；在文件上右键选「流转到设备…」，可拖动中心球或点击设备球通过 LocalSend 直传并看百分比进度。',
+                '打开中转站试一试',
+                self._launch_drop_hub,
+            ),
+            (
+                'weather',
+                '4. 设备真实位置天气（GeoClue2 · 非 IP 定位）',
+                '开启系统位置服务后，天气模块通过设备 GeoClue2 读取真实坐标并匹配气象站，不再受代理或宽带 IP 误判影响。',
+                '去设置设备定位',
+                lambda: self._navigate_to('weather'),
+            ),
+            (
+                'power',
+                '5. 验证码一键复制与「触碰即渲」零功耗模式',
+                '来短信验证码自动提炼高亮按钮；平时桌面保持静态 0 GPU 占用，仅鼠标触碰或弹窗打开时激活液态玻璃。',
+                '查看省电与通知',
+                lambda: self._navigate_to('notifications'),
+            ),
+        ]
+
+        def mark_done(lid: str, badge: Gtk.Label, cb):
+            self._tutorial_done.add(lid)
+            badge.set_text('已体验 ✓')
+            self._tut_progress_lbl.set_text(f'{len(self._tutorial_done)} / {len(lessons)} 已体验')
+            cb()
+
+        for lid, title, sub, btn_lbl, cb in lessons:
+            row = Adw.ActionRow(title=title, subtitle=sub)
+            badge = Gtk.Label(label='未体验', valign=Gtk.Align.CENTER, css_classes=['dim-label', 'caption'])
+            go_btn = Gtk.Button(label=btn_lbl, valign=Gtk.Align.CENTER)
+            go_btn.connect('clicked', lambda _b, i=lid, bd=badge, f=cb: mark_done(i, bd, f))
+            sbox = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER)
+            sbox.append(badge)
+            sbox.append(go_btn)
+            row.add_suffix(sbox)
+            lessons_group.add(row)
+        box.append(lessons_group)
+
+        page = self._stack.add_titled(self._wrap_page(box), 'tutorial', '新手教学向导')
+        page.set_icon_name('help-contents-symbolic')
 
     # ---------------- Page 2: Dynamic Island ----------------
     def _build_island_page(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        box.append(self._make_tutorial_banner(
+            '灵动岛操作技巧',
+            [
+                '左键点击顶栏胶囊可展开详情/控制卡，中键点击可暂停/恢复音乐，鼠标在胶囊上滚轮可调音量或切歌。',
+                '展开后下方一排小图标就是「微工具条」：依次是番茄专注、极速计算器、草稿/PinPlan、取色、防息屏、夜间护眼、设备连接、混音、天气。',
+            ],
+            '在顶栏推一条演示卡片',
+            lambda: self._on_test_island(None),
+        ))
 
         g_main = Adw.PreferencesGroup(
             title='iOS 液态玻璃灵动岛',
@@ -677,43 +912,49 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         box.append(g_main)
 
         g_style = Adw.PreferencesGroup(
-            title='胶囊尺寸、歌词滚动与弹窗样式',
-            description='可分别调整顶栏胶囊宽高/字号、通知弹出停留时间，以及通知/音乐卡片尺寸',
+            title='尺寸、歌词滚动与弹窗微调',
+            description='常规尺寸默认已适配好，需要微调宽度、字号或动画时再展开即可',
+        )
+        style_exp = Adw.ExpanderRow(
+            title='胶囊宽高、字号与通知停留时长（进阶）',
+            subtitle='展开可微调顶栏胶囊长宽、字号以及弹窗卡片大小',
+            expanded=False,
         )
         self._add_slider_row(
-            g_style, 'island-pill-height', '胶囊固定高度',
+            style_exp, 'island-pill-height', '胶囊固定高度',
             '调节顶栏小胶囊纵向粗细',
             22, 40, 1, is_int=True, unit='px', mark_custom=False, recommend='28 ~ 32 px',
         )
         self._add_slider_row(
-            g_style, 'island-pill-font-size', '胶囊字体大小',
+            style_exp, 'island-pill-font-size', '胶囊字体大小',
             '控制胶囊内歌词与活动标题字号',
             11, 20, 1, is_int=True, unit='px', mark_custom=False, recommend='14 ~ 16 px',
         )
         self._add_switch_row(
-            g_style, 'island-lyric-marquee', '超长歌词 / 标题在胶囊内平滑滚动',
+            style_exp, 'island-lyric-marquee', '超长歌词 / 标题在胶囊内平滑滚动',
             '开启后胶囊宽度固定，较长歌词将在内部流畅横向滚动播放',
         )
         self._add_slider_row(
-            g_style, 'island-card-width', '通知与展开弹窗宽度',
+            style_exp, 'island-card-width', '通知与展开弹窗宽度',
             '加宽卡片，完整显示通知正文与按钮',
             360, 820, 20, is_int=True, unit='px', mark_custom=False, recommend='600 ~ 680 px',
         )
         self._add_slider_row(
-            g_style, 'island-card-height', '单张卡片高度',
+            style_exp, 'island-card-height', '单张卡片高度',
             '统一通知、播控、工具卡片高度，正文两行展示更清晰',
             64, 160, 4, is_int=True, unit='px', mark_custom=False, recommend='96 ~ 112 px',
         )
         self._add_slider_row(
-            g_style, 'island-card-font-size', '弹窗卡片字体大小',
+            style_exp, 'island-card-font-size', '弹窗卡片字体大小',
             '同时放大卡片标题、通知正文与标签按钮文字',
             12, 26, 1, is_int=True, unit='px', mark_custom=False, recommend='16 ~ 20 px',
         )
         self._add_slider_row(
-            g_style, 'island-toast-duration-sec', '新通知自动弹出停留时长',
+            style_exp, 'island-toast-duration-sec', '新通知自动弹出停留时长',
             '来新通知时自动弹出展示几秒后平滑收起为小胶囊',
             2, 12, 1, is_int=True, unit='秒', mark_custom=False, recommend='3 ~ 5 秒',
         )
+        g_style.add(style_exp)
         box.append(g_style)
 
         g_sources = Adw.PreferencesGroup(
@@ -767,6 +1008,15 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         box.append(g_look)
 
         notifications = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        notifications.append(self._make_tutorial_banner(
+            '通知聚合与验证码',
+            [
+                '微信/QQ/浏览器等消息到来时会自动提取 4~8 位验证码并生成复制按钮。',
+                '下方应用规则可设置单个应用「重要置顶（12秒）」或「屏蔽进岛」，全屏看视频时自动防打扰。',
+            ],
+            '发一条测试通知',
+            lambda: self._on_test_notification(None),
+        ))
         g_notif2 = Adw.PreferencesGroup(
             title='显示、隐私与专注',
             description='自动弹窗、验证码识别、同应用聚合与专注防打扰（不包含任何剪贴板历史监控）',
@@ -842,6 +1092,13 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
     # ---------------- Page 2.5: Modular Features Store ----------------
     def _build_modules_page(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        box.append(self._make_tutorial_banner(
+            '硬件事件与日常工具',
+            [
+                '所有模块均为事件驱动（0 轮询），不开启的模块不会监听任何系统信号。',
+                '推荐打开「音量/亮度 OSD」「蓝牙弹窗」和「截图悬浮贴图（Pin）」，日常效率提升最明显。',
+            ],
+        ))
 
         g_hw = Adw.PreferencesGroup(
             title='设备与系统事件',
@@ -897,7 +1154,35 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         self._add_combo_row(g_hub, 'drop-hub-expiry', '临时图片与文字保留时间',
             '仅清理未固定的文字和无路径图片。拖入的文件只记录路径，原件留在原处。',
             [('off','关闭'),('hour','1 小时'),('day','1 天'),('week','7 天')])
-        hub_page = g_hub
+
+        hub_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        hub_box.append(self._make_tutorial_banner(
+            '中转站与华为风格球形流转',
+            [
+                '把文件/图片/文字拖向屏幕右侧细条即可暂存，也可开启「保持展开 · 连续收集」从多个窗口凑齐文件。',
+                '在文件卡片上点击右键 → 「流转到设备…」，即可呼出球形终端流转盘，拖动中心球或单击设备球通过 LocalSend 后台发送并实时显示百分比。',
+            ],
+            '打开中转站',
+            self._launch_drop_hub,
+        ))
+        hub_box.append(g_hub)
+
+        g_flow = Adw.PreferencesGroup(
+            title='球形文件流转（LocalSend 后台直传）',
+            description='无需先打开 LocalSend 界面拖拽文件：中转站内右键「流转到设备…」即可呼出球形流转浮窗',
+        )
+        ls_ok = bool(shutil.which('localsend_app') or shutil.which('localsend'))
+        flow_row = Adw.ActionRow(
+            title='LocalSend 跨设备流转状态',
+            subtitle='已检测到本机 LocalSend；接收端（手机/平板/电脑）只需打开 LocalSend 并保持同一局域网即可被自动发现'
+            if ls_ok else '支持直连局域网内任何运行 LocalSend v2 的手机/电脑（也可在流转窗点击「输入 IP」直连）',
+        )
+        open_hub_btn = Gtk.Button(label='呼出中转站', valign=Gtk.Align.CENTER)
+        open_hub_btn.connect('clicked', lambda _b: self._launch_drop_hub())
+        flow_row.add_suffix(open_hub_btn)
+        g_flow.add(flow_row)
+        hub_box.append(g_flow)
+        hub_page = hub_box
 
         g_wf = Adw.PreferencesGroup(
             title='快捷工具与日程',
@@ -911,6 +1196,45 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         self._add_switch_row(g_wf, 'island-pinplan', '使用 PinPlan 轻笺替代草稿',
             '手动打开时读取最近四条便签与未完成计划。关闭后可继续访问原草稿。')
         box.append(g_wf)
+
+        weather_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        weather_box.append(self._make_tutorial_banner(
+            '设备定位与天气（非 IP 定位）',
+            [
+                '在「天气城市」选「设备自动定位（系统 GeoClue2 · 非 IP）」后，天气会直接读取设备真实坐标而不是代理或宽带出口 IP。',
+                '点击下方「立即检测设备位置」可立刻验证定位结果与所在城市；若尚未开启系统位置权限，点左侧开关即可一键开启。',
+            ],
+            '立即检测设备位置',
+            self._on_probe_device_location,
+        ))
+
+        g_loc = Adw.PreferencesGroup(
+            title='设备定位服务（GeoClue2 · 非 IP）',
+            description='通过系统 GeoClue2 获取设备真实经纬度并反查城市；开启代理或出差换网时定位依然准确',
+        )
+        self._sys_loc_switch = Adw.SwitchRow(
+            title='系统位置服务（org.gnome.system.location）',
+            subtitle='允许桌面组件读取设备坐标；关闭时自动定位将回退到 /etc/geolocation 或提示开启',
+        )
+        self._sys_loc_switch.set_active(is_system_location_enabled())
+        self._sys_loc_switch.connect('notify::active', self._on_sys_location_toggled)
+        g_loc.add(self._sys_loc_switch)
+
+        self._loc_probe_row = Adw.ActionRow(
+            title='当前设备位置检测',
+            subtitle='点击右侧按钮立即检测设备所在位置与气象站',
+        )
+        loc_btns = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
+        probe_btn = Gtk.Button(label='立即检测设备位置')
+        probe_btn.connect('clicked', lambda _b: self._on_probe_device_location())
+        sys_loc_btn = Gtk.Button(label='系统隐私设置')
+        sys_loc_btn.connect('clicked', lambda _b: self._open_location_privacy_settings())
+        loc_btns.append(probe_btn)
+        loc_btns.append(sys_loc_btn)
+        self._loc_probe_row.add_suffix(loc_btns)
+        g_loc.add(self._loc_probe_row)
+        weather_box.append(g_loc)
+
         g_wf = Adw.PreferencesGroup(title='天气与地点')
         self._add_switch_row(g_wf, 'island-enable-weather', '天气与降雨提醒', '按设置间隔刷新，失败自动重试。天气待机可单独使用')
 
@@ -943,7 +1267,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             title='自定义全球城市 / 坐标',
             subtitle='支持中英文城市名或经纬度，如：京都、Kyoto、Boston,US、35.68,139.77（留空即自动定位）',
         )
-        weather_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, valign=Gtk.Align.CENTER)
+        weather_entry_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, valign=Gtk.Align.CENTER)
         self._weather_city_entry = Gtk.Entry(
             placeholder_text='上海 闵行 / Tokyo / NMC 城市网址',
             width_chars=22,
@@ -951,9 +1275,9 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         self._weather_city_entry.connect('activate', self._on_save_weather_city)
         weather_apply_btn = Gtk.Button(label='应用')
         weather_apply_btn.connect('clicked', self._on_save_weather_city)
-        weather_box.append(self._weather_city_entry)
-        weather_box.append(weather_apply_btn)
-        weather_custom_row.add_suffix(weather_box)
+        weather_entry_box.append(self._weather_city_entry)
+        weather_entry_box.append(weather_apply_btn)
+        weather_custom_row.add_suffix(weather_entry_box)
         g_wf.add(weather_custom_row)
         favorites = Adw.ComboRow(title='收藏地点', enable_search=True)
         def reload_places(*_):
@@ -987,7 +1311,8 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             button.connect('clicked', change_places, remove)
             favorites.add_suffix(button)
         g_wf.add(favorites)
-        weather_page = g_wf
+        weather_box.append(g_wf)
+        weather_page = weather_box
 
         g_dev = Adw.PreferencesGroup(
             title='开发者神器与多设备协同生态',
@@ -1022,6 +1347,34 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
     # ---------------- Page 3: Appearance ----------------
     def _build_appearance_page(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        box.append(self._make_tutorial_banner(
+            '昼夜配色与玻璃质感',
+            [
+                '为白天（浅色主题）和晚上（深色主题）分别设置「玻璃背景色」与「文字颜色」，彻底避免黑底黑字或白底白字。',
+                '点击画布下方的「白天 / 晚上」切换按钮可立刻预览两种模式下的文字清晰度。',
+            ],
+            '一键恢复美学默认配色',
+            lambda: self._on_reset_day_night_colors(None),
+        ))
+
+        g_tint = Adw.PreferencesGroup(
+            title='白天与晚上模式配色（背景色与文字色）',
+            description='独立调配日间清透霜白与夜间深空曜石配色，保证任意背景下菜单与通知文字清晰可读',
+        )
+        self._add_color_row(g_tint, 'tint-color', '白天模式玻璃背景色', '浅色桌面下推荐高透霜白底色（默认 rgba(245,248,254,0.74)）')
+        self._add_color_row(g_tint, 'light-mode-text-color', '白天模式文字颜色', '浅色玻璃上的菜单与通知文字颜色（默认深炭墨）')
+        self._add_switch_row(g_tint, 'adaptive-theme-tint', '跟随系统深浅色自动切换昼夜配色', '开启后系统切换深浅主题时自动在白天与晚上两套配色间平滑切换')
+        self._row_dark_tint = self._add_color_row(g_tint, 'dark-mode-tint-color', '晚上模式玻璃背景色', '深色桌面下推荐深空曜石蓝灰半透底色（默认 rgba(22,27,39,0.78)）')
+        self._row_dark_text = self._add_color_row(g_tint, 'dark-mode-text-color', '晚上模式文字颜色', '深色玻璃上的菜单与通知文字颜色（默认柔亮雪白）')
+        reset_color_row = Adw.ActionRow(
+            title='恢复推荐美学昼夜配色',
+            subtitle='将白天/晚上背景色与文字色一键恢复为经过对比度校验的默认配色',
+        )
+        reset_color_btn = Gtk.Button(label='恢复美学默认', valign=Gtk.Align.CENTER)
+        reset_color_btn.connect('clicked', self._on_reset_day_night_colors)
+        reset_color_row.add_suffix(reset_color_btn)
+        g_tint.add(reset_color_row)
+        box.append(g_tint)
 
         g_basic = Adw.PreferencesGroup(
             title='常用外观调节（新手调这 5 项就够了）',
@@ -1029,13 +1382,13 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         )
         self._add_slider_row(
             g_basic, 'tint-strength', '底色遮罩浓度（透明 ↔ 清晰）',
-            '往左更透明像水晶，往右磨砂遮罩更浓、白字更清楚',
-            0.0, 0.85, 0.01, as_percent=True, recommend='15% ~ 35%',
+            '往左更透明像水晶，往右磨砂遮罩更浓、文字更清楚',
+            0.0, 0.85, 0.01, as_percent=True, recommend='20% ~ 35%',
         )
         self._add_slider_row(
             g_basic, 'blur-radius', '背景磨砂程度',
             '往左背景轮廓清楚，往右背景更朦胧柔和（0 表示纯折射不模糊）',
-            0, 32, 1, is_int=True, unit='px', recommend='4 ~ 12 px',
+            0, 32, 1, is_int=True, unit='px', recommend='6 ~ 14 px',
         )
         self._add_slider_row(
             g_basic, 'refraction-strength', '玻璃边缘立体折射感',
@@ -1053,15 +1406,6 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             6, 40, 1, is_int=True, unit='px', recommend='18 ~ 24 px',
         )
         box.append(g_basic)
-
-        g_tint = Adw.PreferencesGroup(
-            title='玻璃色调（跟随系统明暗主题）',
-            description='可分别设置浅色桌面和深色桌面下的玻璃底色',
-        )
-        self._add_color_row(g_tint, 'tint-color', '浅色模式玻璃底色', '系统使用浅色主题时的玻璃底色与透明度')
-        self._add_switch_row(g_tint, 'adaptive-theme-tint', '深色模式自动切换专用色调', '系统切到深色主题时自动改用下方暗色玻璃配色')
-        self._row_dark_tint = self._add_color_row(g_tint, 'dark-mode-tint-color', '深色模式玻璃底色', '深色主题下推荐偏深灰蓝的半透明底色，既高级又不刺眼')
-        box.append(g_tint)
 
         g_shim = Adw.PreferencesGroup(
             title='触碰流光（仅鼠标移入/点击时闪过，平时 0 耗电）',
@@ -1183,12 +1527,23 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
     # ---------------- Page 3: Surfaces & Interaction ----------------
     def _build_surfaces_page(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        box.append(self._make_tutorial_banner(
+            '生效位置与顶栏',
+            [
+                '在这里按部位单独开关顶栏、Dock、通知中心、应用菜单和 Alt+Tab 弹窗的玻璃效果。',
+                '全屏打开白色网页时，建议打开「智能自适应顶栏」，窗口最大化时会自动加深顶栏保证文字清晰。',
+            ],
+        ))
 
         g_topbar = Adw.PreferencesGroup(
             title='顶部状态栏',
             description='平时保持静态省电，鼠标滑过状态栏按钮时亮起胶囊高光',
         )
         self._add_switch_row(g_topbar, 'apply-top-bar', '开启顶部状态栏玻璃', '控制屏幕最上方状态栏是否应用玻璃样式')
+        self._row_topbar_borderless = self._add_switch_row(
+            g_topbar, 'top-bar-borderless', '通知栏无边框沉浸模式（手机状态栏风格）',
+            '去掉顶部通知栏整体底框与上下边线，图标与灵动岛直接悬浮；鼠标移到某个图标时仅在局部亮起液态玻璃胶囊',
+        )
         self._row_topbar_smart = self._add_switch_row(
             g_topbar, 'top-bar-smart-adaptive', '智能自适应顶栏（桌面轻透 ↔ 最大化加深）',
             '窗口最大化贴顶时自动加深通栏顶栏不透明度；“顶部悬浮玻璃岛”模式下有窗口最大化时自动贴边展开',
@@ -1276,6 +1631,15 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
     # ---------------- Page 4: Power & Maintenance ----------------
     def _build_power_page(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        box.append(self._make_tutorial_banner(
+            '性能与维护',
+            [
+                '默认「触碰即渲」平时 0 GPU 占用，鼠标悬停或弹窗打开时才激活折射着色器。',
+                '如果你刚同步了云端或本地代码，点击下方「立即同步」可立刻刷新桌面样式。',
+            ],
+            '立即同步桌面样式',
+            lambda: self._on_force_sync(None),
+        ))
 
         g_render = Adw.PreferencesGroup(
             title='性能与省电模式',
@@ -1528,7 +1892,12 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
                     card.remove_css_class('lgs-preset-active')
 
             # Adaptive dark tint toggle
-            self._row_dark_tint.set_sensitive(bool(cfg.get('adaptive-theme-tint', True)))
+            adaptive_on = bool(cfg.get('adaptive-theme-tint', True))
+            self._row_dark_tint.set_sensitive(adaptive_on)
+            self._row_dark_text.set_sensitive(adaptive_on)
+            tut_on = bool(cfg.get('tutorial-mode', False))
+            for rev in self._tutorial_revealers:
+                rev.set_reveal_child(tut_on)
 
             # Shimmer progressive visibility
             shimmer_style = cfg.get('shimmer-style', 'none')
@@ -1544,8 +1913,11 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
 
             # Topbar sub-controls sensitivity
             topbar_on = bool(cfg.get('apply-top-bar', True))
-            for r in (self._row_topbar_smart, self._row_topbar_style, self._row_topbar_touch, self._row_topbar_tint, self._row_topbar_opacity):
-                r.set_sensitive(topbar_on)
+            topbar_borderless = bool(cfg.get('top-bar-borderless', False))
+            self._row_topbar_borderless.set_sensitive(topbar_on)
+            self._row_topbar_touch.set_sensitive(topbar_on)
+            for r in (self._row_topbar_smart, self._row_topbar_style, self._row_topbar_tint, self._row_topbar_opacity):
+                r.set_sensitive(topbar_on and not topbar_borderless)
 
             # Battery auto-downgrade sensitivity
             bat_auto = bool(cfg.get('battery-auto-downgrade', True))
@@ -1589,6 +1961,71 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
                     self._weather_city_combo.set_selected(target_idx)
         finally:
             self._syncing_ui = False
+
+    def _on_reset_day_night_colors(self, _btn):
+        self.bridge.suppress_custom_mark = True
+        try:
+            for k in ('tint-color', 'dark-mode-tint-color', 'light-mode-text-color', 'dark-mode-text-color'):
+                self.bridge.settings.reset(k)
+        finally:
+            self.bridge.suppress_custom_mark = False
+        self.bridge.call_extension_dbus('ForceSync')
+        self._show_toast('已恢复默认昼夜美学背景色与文字色')
+
+    def _launch_drop_hub(self):
+        exe = shutil.which('liquid-drop-hub')
+        cmd = [exe] if exe else [sys.executable, str(APP_DIR / 'drop_hub.py')]
+        try:
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self._show_toast('已启动屏幕边缘中转站（查看屏幕右侧边缘细条）')
+        except Exception:
+            self._show_toast('无法启动文件中转站')
+
+    def _on_sys_location_toggled(self, row, _pspec):
+        if getattr(self, '_syncing_ui', False):
+            return
+        want = bool(row.get_active())
+        if set_system_location_enabled(want):
+            self._show_toast('已开启系统位置服务，GeoClue2 设备定位已就绪' if want else '已关闭系统位置服务')
+        else:
+            self._show_toast('无法写入 org.gnome.system.location，请在系统设置中手动开启')
+
+    def _open_location_privacy_settings(self):
+        for args in (['gnome-control-center', 'location'], ['gnome-control-center', 'privacy']):
+            try:
+                subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return
+            except Exception:
+                continue
+        self._show_toast('未找到 gnome-control-center')
+
+    def _on_probe_device_location(self):
+        if hasattr(self, '_loc_probe_row'):
+            self._loc_probe_row.set_subtitle('正在通过系统 GeoClue2 读取设备坐标…')
+
+        def work():
+            res = probe_device_location(timeout_sec=5.5)
+            GLib.idle_add(self._on_probe_device_location_done, res)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_probe_device_location_done(self, res: dict):
+        if self._closing:
+            return GLib.SOURCE_REMOVE
+        if res.get('ok'):
+            city = res.get('city', '')
+            lat, lon = res.get('lat', 0.0), res.get('lon', 0.0)
+            src = 'GeoClue2' if res.get('source') == 'geoclue2' else '系统静态坐标 (/etc/geolocation)'
+            if hasattr(self, '_loc_probe_row'):
+                self._loc_probe_row.set_subtitle(f'{city}（{lat:.4f}, {lon:.4f} · {src}）')
+            self.bridge.set_value('island-weather-city', 'auto:device', mark_custom=False)
+            self._show_toast(f'设备定位成功：{city}')
+        else:
+            err = res.get('error', '设备定位失败')
+            if hasattr(self, '_loc_probe_row'):
+                self._loc_probe_row.set_subtitle(err)
+            self._show_toast(err)
+        return GLib.SOURCE_REMOVE
 
     def _on_shimmer_style_changed(self, style: str):
         if style == 'none':

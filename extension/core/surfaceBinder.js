@@ -268,16 +268,24 @@ export class SurfaceBinder {
         else if (kind === 'overview-folder')
             actor.add_style_class_name('lgs-glass-folder');
         else if (kind === 'panel') {
-            const wantFloating = this._shouldPanelFloat();
-            const wantSolidStatic = !wantFloating && Boolean(
-                this._config?.topBarSmartAdaptive && this._hasMaximizedPrimary && !this._overviewVisible
-            );
-            actor.remove_style_class_name(wantFloating ? 'lgs-panel-static' : 'lgs-panel-floating');
-            actor.add_style_class_name(wantFloating ? 'lgs-panel-floating' : 'lgs-panel-static');
-            if (wantSolidStatic)
-                actor.add_style_class_name('lgs-panel-static-solid');
-            else
+            if (this._config?.topBarBorderless) {
+                actor.remove_style_class_name('lgs-panel-static');
                 actor.remove_style_class_name('lgs-panel-static-solid');
+                actor.remove_style_class_name('lgs-panel-floating');
+                actor.add_style_class_name('lgs-panel-borderless');
+            } else {
+                actor.remove_style_class_name('lgs-panel-borderless');
+                const wantFloating = this._shouldPanelFloat();
+                const wantSolidStatic = !wantFloating && Boolean(
+                    this._config?.topBarSmartAdaptive && this._hasMaximizedPrimary && !this._overviewVisible
+                );
+                actor.remove_style_class_name(wantFloating ? 'lgs-panel-static' : 'lgs-panel-floating');
+                actor.add_style_class_name(wantFloating ? 'lgs-panel-floating' : 'lgs-panel-static');
+                if (wantSolidStatic)
+                    actor.add_style_class_name('lgs-panel-static-solid');
+                else
+                    actor.remove_style_class_name('lgs-panel-static-solid');
+            }
             actor.queue_relayout?.();
         } else if (kind === 'panel-btn') {
             actor.add_style_class_name('lgs-panel-button');
@@ -307,6 +315,7 @@ export class SurfaceBinder {
             'lgs-panel-static',
             'lgs-panel-static-solid',
             'lgs-panel-floating',
+            'lgs-panel-borderless',
             'lgs-panel-button',
             'lgs-hovered',
             'lgs-pressed',
@@ -319,7 +328,8 @@ export class SurfaceBinder {
     _ensureEffect(rec) {
         if (rec.destroyed || rec.cleaning || !this._shadersAllowed())
             return null;
-        if (rec.kind === 'panel' && !this._config?.topBarTouchLiquid)
+        // Never attach full-bar edge highlight lens to Main.panel; only local panel buttons glow on hover.
+        if (rec.kind === 'panel')
             return null;
 
         if (!rec.effect) {
@@ -699,7 +709,7 @@ export class SurfaceBinder {
 
     _bindTopBar() {
         this._bindInteractive(Main.panel, 'panel', {
-            interactive: true,
+            interactive: false,
             scalable: false,
         });
 

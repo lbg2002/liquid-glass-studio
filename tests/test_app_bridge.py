@@ -142,6 +142,7 @@ try:
         'island-pill-wheel-action': 'track',
         'panel-double-click-action': 'lock',
         'top-bar-smart-adaptive': False,
+        'top-bar-borderless': True,
         'apply-system-osds': False,
         'apply-focus-border': True,
         'wallpaper-adaptive-tint': True,
@@ -158,6 +159,9 @@ try:
         'island-card-font-size': 16,
         'island-toast-duration-sec': 6,
         'island-card-style': 'frosted-css',
+        'light-mode-text-color': 'rgba(20,26,38,0.96)',
+        'dark-mode-text-color': 'rgba(243,246,252,0.96)',
+        'tutorial-mode': True,
     }
     for k, v in modular_updates.items():
         bridge.set_value(k, v, mark_custom=False)

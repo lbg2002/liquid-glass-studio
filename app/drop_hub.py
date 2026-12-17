@@ -40,6 +40,7 @@ if __name__=='__main__':
         raise SystemExit(1)
 
 from drop_hub_dnd import DropHubDndController
+from drop_hub_flow import DropHubFlowWindow
 from drop_hub_reveal import reveal_file
 from drop_hub_logic import (drag_zone, duplicates, HubItem, HubStore, compute_window_geometry,
                             format_size, safe_zip_items, safe_display_text, short_hub_title)
@@ -1128,6 +1129,9 @@ class DropHubWindow(Gtk.ApplicationWindow):
         if item.kind in ('image', 'text') or item.path.lower().endswith(('.txt', '.md', '.log')):
             self._action(pop, box, '预览', lambda: self._preview_item(item))
         if item.path:
+            flow_items = self._resolve_flow_items(item)
+            flow_label = f'流转已选 {len(flow_items)} 项到设备…' if len(flow_items) > 1 else '流转到设备…'
+            self._action(pop, box, flow_label, lambda items=flow_items: self._open_flow_window(items))
             self._action(pop, box, '打开', lambda: self._open_path(item.path))
             self._action(pop, box, '打开所在文件夹', lambda: self._reveal_path(item.path))
             self._action(pop, box, '复制路径', lambda: self._copy_path(item.path))
@@ -1273,6 +1277,36 @@ class DropHubWindow(Gtk.ApplicationWindow):
             pass
         if not self._pointer_in_drawer:
             self._schedule_collapse(PICK_FILES_COLLAPSE_MS)
+
+    def _resolve_flow_items(self, anchor_item: HubItem) -> list[HubItem]:
+        if anchor_item.selected:
+            selected = [i for i in self._drag_items(anchor_item.id) if i.path and os.path.exists(i.path)]
+            if selected:
+                return selected
+        if anchor_item.path and os.path.exists(anchor_item.path):
+            return [anchor_item]
+        return []
+
+    def _open_flow_window(self, items: list[HubItem]) -> None:
+        paths = [i.path for i in items if i.path and os.path.exists(i.path)]
+        if not paths:
+            self._set_status('所选条目暂无可流转的本地文件')
+            return
+        self._dialog_open = True
+        self._cancel_collapse_timer()
+
+        def on_closed():
+            self._dialog_open = False
+            if not self._closed and not self._pointer_in_drawer and self._expanded:
+                self._schedule_collapse(PICK_FILES_COLLAPSE_MS)
+
+        win = DropHubFlowWindow(
+            parent=self,
+            paths=paths,
+            on_closed=on_closed,
+            on_status=lambda msg: None if self._closed else self._set_status(msg, 4500),
+        )
+        win.present()
 
     def _reveal_path(self, path: str) -> None:
         reveal_file(path, lambda message: None if self._closed else self._set_status(message))

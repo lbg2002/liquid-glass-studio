@@ -35,10 +35,10 @@ function palette(pixbuf, isDark) {
         !winner || bucket.weight > winner.weight ? bucket : winner, null);
     const rgb = (best?.sum ?? average).map(value => Math.round(value / (best?.count ?? count)));
     const tint = (base, mix, alpha) => `rgba(${rgb.map(value => Math.round(base * (1 - mix) + value * mix)).join(', ')}, ${alpha})`;
-    const darkTintColor = tint(19, 0.28, 0.66);
+    const darkTintColor = tint(20, 0.24, 0.78);
     return {
         accentHex: `#${rgb.map(value => value.toString(16).padStart(2, '0')).join('')}`,
-        tintColor: isDark ? darkTintColor : tint(245, 0.22, 0.48),
+        tintColor: tint(245, 0.16, 0.74),
         darkTintColor,
     };
 }

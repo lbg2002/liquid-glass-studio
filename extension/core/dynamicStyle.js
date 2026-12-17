@@ -45,8 +45,9 @@ export class DynamicStyle {
         if (config.islandEnabled === false)
             return '';
         const {
-            dark, rimHighlight, rimSide, rimBottom, rimShimmer,
-            cardSurface, spec, durationMs,
+            dark, surfaceIsDark, rimHighlight, rimSide, rimBottom, rimShimmer,
+            cardSurface, spec, durationMs, fgPrimary, fgMuted,
+            chipBg, chipHoverBg, trackBg, r255, g255, b255, ta,
         } = tokens;
         const paused = effectiveMode === 'paused';
         const monitorW = Math.max(480, Math.round(Main.layoutManager?.primaryMonitor?.width || global.stage?.get_width?.() || 1920));
@@ -63,26 +64,21 @@ export class DynamicStyle {
         const artSz = Math.max(36, Math.min(76, cardH - 28));
         const scrollMaxH = Math.round(cardH * 4 + 64);
         const pillBg = paused
-            ? (dark ? 'rgba(18, 22, 32, 0.94)' : 'rgba(246, 249, 255, 0.96)')
-            : (dark ? 'rgba(18, 23, 33, 0.84)' : 'rgba(248, 251, 255, 0.88)');
+            ? `rgba(${r255}, ${g255}, ${b255}, ${Math.max(0.92, ta).toFixed(3)})`
+            : `rgba(${r255}, ${g255}, ${b255}, ${Math.max(0.84, ta).toFixed(3)})`;
         const pillHoverBg = paused
-            ? (dark ? 'rgba(28, 34, 46, 0.97)' : 'rgba(255, 255, 255, 0.98)')
-            : (dark ? 'rgba(28, 34, 48, 0.92)' : 'rgba(255, 255, 255, 0.94)');
+            ? (surfaceIsDark ? 'rgba(32, 39, 54, 0.97)' : 'rgba(255, 255, 255, 0.98)')
+            : (surfaceIsDark ? 'rgba(32, 39, 54, 0.94)' : 'rgba(255, 255, 255, 0.95)');
         const cardBg = paused
-            ? (dark ? 'rgba(20, 25, 36, 0.96)' : 'rgba(250, 252, 255, 0.97)')
-            : (dark ? 'rgba(20, 26, 38, 0.78)' : 'rgba(244, 248, 255, 0.80)');
-        const fgPrimary = dark ? '#F7F9FC' : '#141923';
-        const fgMuted = dark ? 'rgba(232, 238, 248, 0.82)' : 'rgba(26, 34, 48, 0.78)';
-        const chipBg = dark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(18, 24, 36, 0.10)';
-        const chipHoverBg = dark ? 'rgba(255, 255, 255, 0.24)' : 'rgba(18, 24, 36, 0.18)';
-        const trackBg = dark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(18, 24, 36, 0.14)';
-        const badgeBg = dark ? 'rgba(255, 159, 10, 0.24)' : 'rgba(255, 149, 0, 0.20)';
-        const badgeBorder = dark ? 'rgba(255, 184, 77, 0.72)' : 'rgba(217, 119, 6, 0.55)';
-        const badgeText = dark ? '#FFD68A' : '#9A5700';
-        const shadowPill = dark
+            ? `rgba(${r255}, ${g255}, ${b255}, ${Math.max(0.94, ta).toFixed(3)})`
+            : `rgba(${r255}, ${g255}, ${b255}, ${Math.max(0.78, Math.min(0.92, ta)).toFixed(3)})`;
+        const badgeBg = surfaceIsDark ? 'rgba(255, 159, 10, 0.24)' : 'rgba(255, 149, 0, 0.20)';
+        const badgeBorder = surfaceIsDark ? 'rgba(255, 184, 77, 0.72)' : 'rgba(217, 119, 6, 0.55)';
+        const badgeText = surfaceIsDark ? '#FFD68A' : '#9A5700';
+        const shadowPill = surfaceIsDark
             ? '0 4px 14px rgba(0, 0, 0, 0.30)'
             : '0 4px 14px rgba(15, 23, 42, 0.14)';
-        const shadowCard = dark
+        const shadowCard = surfaceIsDark
             ? '0 8px 20px rgba(0, 0, 0, 0.38)'
             : '0 8px 20px rgba(15, 23, 42, 0.16)';
 
@@ -684,16 +680,42 @@ export class DynamicStyle {
         const activeTintStr = (config.adaptiveThemeTint && dark)
             ? config.darkModeTintColor
             : config.tintColor;
-        const [tr, tg, tb, ta] = parseRgbaColor(activeTintStr, [1, 1, 1, 0.22]);
+        const [tr, tg, tb, ta] = parseRgbaColor(
+            activeTintStr,
+            dark ? [22 / 255, 27 / 255, 39 / 255, 0.78] : [245 / 255, 248 / 255, 254 / 255, 0.74]
+        );
         const r255 = Math.round(tr * 255);
         const g255 = Math.round(tg * 255);
         const b255 = Math.round(tb * 255);
+        const luma = 0.2126 * tr + 0.7152 * tg + 0.0722 * tb;
+        const surfaceIsDark = config.adaptiveThemeTint ? dark : luma < 0.52;
+
+        const textFallback = surfaceIsDark
+            ? [243 / 255, 246 / 255, 252 / 255, 0.96]
+            : [20 / 255, 26 / 255, 38 / 255, 0.96];
+        const activeTextStr = surfaceIsDark
+            ? (config.darkModeTextColor || 'rgba(243,246,252,0.96)')
+            : (config.lightModeTextColor || 'rgba(20,26,38,0.96)');
+        const [fr, fg, fb, fa] = parseRgbaColor(activeTextStr, textFallback);
+        const fr255 = Math.round(fr * 255);
+        const fg255 = Math.round(fg * 255);
+        const fb255 = Math.round(fb * 255);
+        const fgPrimary = `rgba(${fr255}, ${fg255}, ${fb255}, ${Math.max(0.86, fa).toFixed(3)})`;
+        const fgMuted = `rgba(${fr255}, ${fg255}, ${fb255}, 0.76)`;
+        const chipBg = surfaceIsDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.09)';
+        const chipHoverBg = surfaceIsDark ? 'rgba(255, 255, 255, 0.24)' : 'rgba(15, 23, 42, 0.16)';
+        const trackBg = surfaceIsDark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(15, 23, 42, 0.14)';
+        const sepColor = surfaceIsDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.12)';
+        const menuHoverBg = surfaceIsDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.09)';
+        const menuPressBg = surfaceIsDark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(15, 23, 42, 0.15)';
 
         const [ptr, ptg, ptb] = parseRgbaColor(config.topBarTintColor, [0.09, 0.11, 0.14, 0.24]);
         const pr255 = Math.round(ptr * 255);
         const pg255 = Math.round(ptg * 255);
         const pb255 = Math.round(ptb * 255);
         const panelAlpha = Math.max(0.0, Math.min(0.85, Number(config.topBarOpacity) ?? 0.38));
+        const panelLuma = 0.2126 * ptr + 0.7152 * ptg + 0.0722 * ptb;
+        const panelFg = panelLuma < 0.54 ? '#F4F7FD' : '#141A26';
 
         const shimmer = resolveShimmerColors(config);
         const sr = Math.round(shimmer.primary[0] * 255);
@@ -704,29 +726,35 @@ export class DynamicStyle {
         const radius = Math.max(6, Number(config.cornerRadius) || 22);
         const spec = Math.max(0.06, Number(config.specularStrength) || 0.26);
         const borderStrength = Math.max(0.1, Number(config.edgeBorder) || 0.45);
-        const tintAlpha = Math.max(0.05, Math.min(0.65, Number(config.tintStrength) * 0.85 + ta * 0.35));
+        const tintStrength = Math.max(0.0, Math.min(1.0, Number(config.tintStrength) ?? 0.24));
+        const tintAlpha = Math.max(0.08, Math.min(0.86, tintStrength * 0.85 + ta * 0.45));
+        const popoverAlpha = Math.max(ta, Math.min(0.90, 0.60 + tintStrength * 0.40));
         const durationMs = config.reduceMotion ? 0 : Math.max(80, Number(config.springDurationMs) || 190);
 
-        const rimHighlight = `rgba(255, 255, 255, ${(0.22 + spec * 0.55).toFixed(3)})`;
+        const rimHighlight = surfaceIsDark
+            ? `rgba(255, 255, 255, ${(0.22 + spec * 0.50).toFixed(3)})`
+            : `rgba(255, 255, 255, ${(0.55 + spec * 0.35).toFixed(3)})`;
         const shimmerEnabled = config.shimmerStyle !== 'none' && shimmer.intensity > 0.001;
         const rimShimmer = shimmerEnabled
             ? `rgba(${sr}, ${sg}, ${sb}, ${shimBorderAlpha.toFixed(3)})`
             : rimHighlight;
-        const rimSide = `rgba(255, 255, 255, ${(0.12 + borderStrength * 0.25).toFixed(3)})`;
-        const rimBottom = dark
+        const rimSide = surfaceIsDark
+            ? `rgba(255, 255, 255, ${(0.12 + borderStrength * 0.25).toFixed(3)})`
+            : `rgba(18, 26, 40, ${(0.10 + borderStrength * 0.16).toFixed(3)})`;
+        const rimBottom = surfaceIsDark
             ? `rgba(255, 255, 255, ${(0.08 + spec * 0.22).toFixed(3)})`
-            : `rgba(18, 22, 28, ${(0.08 + borderStrength * 0.14).toFixed(3)})`;
+            : `rgba(18, 22, 28, ${(0.10 + borderStrength * 0.16).toFixed(3)})`;
         const surfaceTint = `rgba(${r255}, ${g255}, ${b255}, ${tintAlpha.toFixed(3)})`;
-        const cardSurface = dark
-            ? `rgba(38, 42, 52, ${(0.36 + tintAlpha * 0.45).toFixed(3)})`
-            : `rgba(255, 255, 255, ${(0.42 + tintAlpha * 0.45).toFixed(3)})`;
-        const cardHover = dark
+        const popoverSurface = `rgba(${r255}, ${g255}, ${b255}, ${popoverAlpha.toFixed(3)})`;
+        const cardSurface = `rgba(${r255}, ${g255}, ${b255}, ${Math.max(0.68, Math.min(0.90, ta * 0.72 + tintStrength * 0.42)).toFixed(3)})`;
+        const cardHover = surfaceIsDark
             ? `rgba(255, 255, 255, ${(0.14 + spec * 0.28).toFixed(3)})`
-            : `rgba(255, 255, 255, ${(0.58 + spec * 0.24).toFixed(3)})`;
+            : `rgba(255, 255, 255, ${(0.72 + spec * 0.22).toFixed(3)})`;
 
         const islandCss = this._buildIslandCss(config, effectiveMode, {
-            dark, rimHighlight, rimSide, rimBottom, rimShimmer,
-            cardSurface, spec, durationMs,
+            dark, surfaceIsDark, rimHighlight, rimSide, rimBottom, rimShimmer,
+            cardSurface, spec, durationMs, fgPrimary, fgMuted,
+            chipBg, chipHoverBg, trackBg, r255, g255, b255, ta,
         });
 
         if (effectiveMode === 'paused')
@@ -775,6 +803,7 @@ ${islandCss}
 .lgs-glass-preview {
     border-radius: ${radius}px;
     background-color: ${cardSurface};
+    color: ${fgPrimary};
     border-top: 1px solid ${rimHighlight};
     border-left: 1px solid ${rimSide};
     border-right: 1px solid ${rimSide};
@@ -782,9 +811,15 @@ ${islandCss}
     box-shadow: inset 0 1px 0 0 ${rimHighlight};
 }
 
+.lgs-glass-preview StLabel,
+.lgs-glass-preview StIcon {
+    color: ${fgPrimary};
+}
+
 .lgs-glass-preview-card {
     border-radius: ${Math.max(10, radius - 6)}px;
-    border: 1px solid rgba(255, 255, 255, 0.18);
+    border: 1px solid ${rimSide};
+    color: ${fgPrimary};
     transition-duration: ${durationMs}ms;
 }
 
@@ -797,12 +832,18 @@ ${islandCss}
 .lgs-glass-notification {
     border-radius: ${radius}px;
     background-color: ${cardSurface};
+    color: ${fgPrimary};
     border-top: 1px solid ${rimHighlight};
     border-left: 1px solid ${rimSide};
     border-right: 1px solid ${rimSide};
     border-bottom: 1px solid ${rimBottom};
     box-shadow: inset 0 1px 0 0 ${rimHighlight};
     transition-duration: ${durationMs}ms;
+}
+
+.lgs-glass-notification StLabel,
+.lgs-glass-notification StIcon {
+    color: ${fgPrimary};
 }
 
 .lgs-glass-notification.lgs-hovered {
@@ -812,6 +853,8 @@ ${islandCss}
 
 .lgs-glass-popover {
     border-radius: ${Math.min(34, radius + 4)}px;
+    background-color: ${popoverSurface};
+    color: ${fgPrimary};
     border-top: 1px solid ${rimHighlight};
     border-left: 1px solid ${rimSide};
     border-right: 1px solid ${rimSide};
@@ -819,7 +862,7 @@ ${islandCss}
     box-shadow: inset 0 1px 0 0 ${rimHighlight};
 }
 
-/* Compound selectors beat BMS's important border/shadow reset. */
+/* Compound selectors beat BMS's important border/shadow/color overrides. */
 .lgs-glass-popover.bms-popup-liquid-glass,
 .lgs-glass-notification.bms-popup-liquid-glass,
 .lgs-glass-preview.bms-popup-liquid-glass {
@@ -830,30 +873,80 @@ ${islandCss}
     box-shadow: inset 0 1px 0 0 ${rimHighlight} !important;
 }
 
+.lgs-glass-popover.bms-popup-liquid-glass,
+.lgs-glass-popover.bms-popup-liquid-glass .popup-menu-content,
+.lgs-glass-popover .popup-menu-content,
+.lgs-glass-popover .popup-sub-menu,
+.lgs-glass-popover .quick-settings,
+.lgs-glass-popover .quick-toggle-menu,
+.lgs-glass-popover .message-list,
+.lgs-glass-popover .calendar {
+    background-color: ${popoverSurface} !important;
+    color: ${fgPrimary} !important;
+}
+
+.lgs-glass-popover .popup-menu-item,
+.lgs-glass-popover .popup-menu-item StLabel,
+.lgs-glass-popover .popup-menu-item StIcon,
+.lgs-glass-popover StLabel,
+.lgs-glass-popover StIcon {
+    color: ${fgPrimary} !important;
+}
+
+.lgs-glass-popover .popup-menu-item:insensitive,
+.lgs-glass-popover .popup-menu-item:insensitive StLabel,
+.lgs-glass-popover .popup-inactive-menu-item,
+.lgs-glass-popover .popup-inactive-menu-item StLabel,
+.lgs-glass-popover .dim-label {
+    color: ${fgMuted} !important;
+}
+
+.lgs-glass-popover .popup-separator-menu-item .popup-separator-menu-item-separator {
+    background-color: ${sepColor} !important;
+}
+
 .lgs-menu-item {
     border-radius: 99px;
+    color: ${fgPrimary} !important;
     transition-duration: ${durationMs}ms;
 }
 
+.lgs-menu-item StLabel,
+.lgs-menu-item StIcon {
+    color: ${fgPrimary} !important;
+}
+
+.lgs-menu-item:hover,
 .lgs-menu-item.lgs-hovered {
-    background-color: rgba(255, 255, 255, 0.12);
+    background-color: ${menuHoverBg} !important;
+    color: ${fgPrimary} !important;
     box-shadow: inset 0 1px 0 0 ${rimShimmer};
 }
 
+.lgs-menu-item:active,
 .lgs-menu-item.lgs-pressed {
-    background-color: rgba(255, 255, 255, 0.20);
+    background-color: ${menuPressBg} !important;
+    color: ${fgPrimary} !important;
     box-shadow: inset 0 0 0 1px ${rimShimmer};
 }
 
 .lgs-glass-search,
 .lgs-glass-folder {
     background-color: ${surfaceTint};
+    color: ${fgPrimary};
     border-top: 1px solid ${rimHighlight};
     border-left: 1px solid ${rimSide};
     border-right: 1px solid ${rimSide};
     border-bottom: 1px solid ${rimBottom};
     box-shadow: inset 0 1px 0 0 ${rimHighlight};
     transition-duration: ${durationMs}ms;
+}
+
+.lgs-glass-search StLabel,
+.lgs-glass-search StIcon,
+.lgs-glass-folder StLabel,
+.lgs-glass-folder StIcon {
+    color: ${fgPrimary};
 }
 
 .lgs-glass-search {
@@ -871,13 +964,35 @@ ${islandCss}
     box-shadow: inset 0 1px 2px 0 ${rimShimmer};
 }
 
-/* Top Bar: Ultra-low-power static glass + touch liquid pills */
+/* Top Bar: Borderless phone-style or soft static glass + localized hover pills */
+.lgs-panel-borderless {
+    margin: 0 !important;
+    border-radius: 0 !important;
+    background-color: transparent !important;
+    background-gradient-direction: none !important;
+    border: none !important;
+    border-top: none !important;
+    border-bottom: none !important;
+    border-left: none !important;
+    border-right: none !important;
+    box-shadow: none !important;
+    color: #F4F7FD;
+    transition-duration: ${durationMs}ms;
+}
+
+.lgs-panel-borderless .panel-button {
+    color: #F4F7FD;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+    icon-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
 .lgs-panel-static {
     margin: 0;
     border-radius: 0;
     background-color: rgba(${pr255}, ${pg255}, ${pb255}, ${panelAlpha.toFixed(3)});
-    border-bottom: 1px solid ${rimSide};
-    box-shadow: inset 0 -1px 0 0 rgba(255, 255, 255, 0.14);
+    color: ${panelFg};
+    border: none;
+    box-shadow: none;
     transition-duration: ${durationMs}ms;
 }
 
@@ -885,14 +1000,11 @@ ${islandCss}
     background-color: rgba(${pr255}, ${pg255}, ${pb255}, ${Math.min(0.88, panelAlpha + 0.18).toFixed(3)});
 }
 
-.lgs-panel-static.lgs-hovered {
-    border-bottom-color: ${rimShimmer};
-}
-
 .lgs-panel-floating {
     margin: 4px 10px 0 10px;
     border-radius: 16px;
     background-color: rgba(${pr255}, ${pg255}, ${pb255}, ${panelAlpha.toFixed(3)});
+    color: ${panelFg};
     border-top: 1px solid ${rimHighlight};
     border-left: 1px solid ${rimSide};
     border-right: 1px solid ${rimSide};
@@ -901,8 +1013,9 @@ ${islandCss}
     transition-duration: ${durationMs}ms;
 }
 
-.lgs-panel-floating.lgs-hovered {
-    border-top-color: ${rimShimmer};
+.lgs-panel-static .panel-button,
+.lgs-panel-floating .panel-button {
+    color: ${panelFg};
 }
 
 .lgs-panel-button {
@@ -911,12 +1024,14 @@ ${islandCss}
 }
 
 .lgs-panel-button.lgs-hovered {
-    background-color: rgba(255, 255, 255, ${(0.14 + spec * 0.22).toFixed(3)});
-    box-shadow: inset 0 1px 0 0 ${rimShimmer};
+    background-color: ${surfaceIsDark ? 'rgba(255, 255, 255, 0.18)' : 'rgba(255, 255, 255, 0.28)'};
+    border: 1px solid ${rimHighlight};
+    box-shadow: inset 0 1px 0 0 ${rimHighlight}, 0 2px 8px rgba(0, 0, 0, 0.18);
 }
 
 .lgs-panel-button.lgs-pressed {
-    background-color: rgba(255, 255, 255, ${(0.22 + spec * 0.28).toFixed(3)});
+    background-color: ${surfaceIsDark ? 'rgba(255, 255, 255, 0.26)' : 'rgba(255, 255, 255, 0.38)'};
+    border: 1px solid ${rimShimmer};
     box-shadow: inset 0 0 0 1px ${rimShimmer};
 }
 

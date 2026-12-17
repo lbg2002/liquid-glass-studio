@@ -113,6 +113,16 @@ export default class LiquidGlassStudioExtension extends Extension {
         this._powerState = this._powerMonitor.state;
         this._displaySigs = [];
         this._suppressApplyCount = 0;
+        this._interfaceSettings = null;
+        this._interfaceSchemeSigId = 0;
+        try {
+            this._interfaceSettings = new Gio.Settings({ schema_id: 'org.gnome.desktop.interface' });
+            this._interfaceSchemeSigId = this._interfaceSettings.connect('changed::color-scheme', () => {
+                this._scheduleApply(40);
+            });
+        } catch (_e) {
+            this._interfaceSettings = null;
+        }
 
         this._settingsSigId = this._settings.connect('changed', (_s, key) => {
             if (SKIP_CONFIG_KEYS.has(key) || this._suppressApplyCount > 0)
@@ -191,6 +201,7 @@ export default class LiquidGlassStudioExtension extends Extension {
             applyQuickSettings: s.get_boolean('apply-quick-settings'),
             applyTopBar: s.get_boolean('apply-top-bar'),
             topBarStyle: s.get_string('top-bar-style'),
+            topBarBorderless: s.settings_schema?.has_key('top-bar-borderless') ? s.get_boolean('top-bar-borderless') : false,
             topBarTouchLiquid: s.get_boolean('top-bar-touch-liquid'),
             topBarTintColor: s.get_string('top-bar-tint-color'),
             topBarOpacity: s.get_double('top-bar-opacity'),
@@ -209,6 +220,12 @@ export default class LiquidGlassStudioExtension extends Extension {
             tintStrength: s.get_double('tint-strength'),
             tintColor: s.get_string('tint-color'),
             darkModeTintColor: s.get_string('dark-mode-tint-color'),
+            lightModeTextColor: s.settings_schema?.has_key('light-mode-text-color')
+                ? s.get_string('light-mode-text-color')
+                : 'rgba(20,26,38,0.96)',
+            darkModeTextColor: s.settings_schema?.has_key('dark-mode-text-color')
+                ? s.get_string('dark-mode-text-color')
+                : 'rgba(243,246,252,0.96)',
             adaptiveThemeTint: s.get_boolean('adaptive-theme-tint'),
             shimmerStyle: s.get_string('shimmer-style'),
             shimmerPrimaryColor: s.get_string('shimmer-primary-color'),
@@ -668,6 +685,15 @@ export default class LiquidGlassStudioExtension extends Extension {
             }
         }
         this._displaySigs = [];
+        if (this._interfaceSchemeSigId && this._interfaceSettings) {
+            try {
+                this._interfaceSettings.disconnect(this._interfaceSchemeSigId);
+            } catch (_e) {
+                // ignore
+            }
+            this._interfaceSchemeSigId = 0;
+        }
+        this._interfaceSettings = null;
 
         this._wallpaper?.destroy();
         this._wallpaper = null;
