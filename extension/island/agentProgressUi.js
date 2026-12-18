@@ -69,7 +69,15 @@ export function buildProgressCard(onClose) {
     body.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
     body.clutter_text.single_line_mode = false;
     body.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
-    box.add_child(body);
+    // Keep the title/close affordance and the meter pinned if a detailed note scrolls.
+    const noteContent = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, x_expand: true});
+    noteContent.add_child(body);
+    const noteScroll = new St.ScrollView({
+        hscrollbar_policy: St.PolicyType.NEVER, vscrollbar_policy: St.PolicyType.AUTOMATIC,
+        overlay_scrollbars: true, x_expand: true, visible: false,
+    });
+    noteScroll.set_child(noteContent);
+    box.add_child(noteScroll);
     const line = new St.BoxLayout({style_class: 'ls-agent-progress-line'});
     const stage = text('ls-agent-progress-stage', true);
     const pct = text('ls-agent-progress-percent');
@@ -78,14 +86,17 @@ export function buildProgressCard(onClose) {
     box.add_child(line);
     const bar = track('ls-agent-card-track');
     box.add_child(bar.rail);
-    return {box, update(activity, value, accent) {
+    return {box, limitNote(maxHeight) {
+        const css = 'max-height: ' + maxHeight + 'px;';
+        if (noteScroll.get_style() !== css) noteScroll.set_style(css);
+    }, update(activity, value, accent) {
         const label = activity.agentComponents[0].label || '进度';
         write(title, activity.title);
         write(stage, label);
         write(pct, percent(value));
         const note = activity.subtitle || activity.body || '';
-        body.visible = Boolean(note && note !== activity.title && note !== label);
-        if (body.visible)
+        noteScroll.visible = Boolean(note && note !== activity.title && note !== label);
+        if (noteScroll.visible)
             write(body, note);
         close.visible = Boolean(activity.canDismiss);
         bar.update(value, accent);

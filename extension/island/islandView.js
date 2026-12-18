@@ -793,10 +793,13 @@ export class IslandView {
         midRow.add_child(subLabel);
         midRow.add_child(timeLabel);
 
-        textCol.add_child(topRow);
-        if (!adaptive) textCol.add_child(midRow);
+        if (!adaptive) {
+            textCol.add_child(topRow);
+            textCol.add_child(midRow);
+        }
 
-        const bodyBtn = new St.Button({
+        // Managed close is a regular focusable child, not inside another button.
+        const bodyBtn = adaptive ? topRow : new St.Button({
             style_class: 'ls-island-card-body-btn',
             reactive: false,
             can_focus: false,
@@ -985,7 +988,7 @@ export class IslandView {
         };
 
         iconBtn.connect('clicked', activateCard);
-        bodyBtn.connect('clicked', () => {
+        if (!adaptive) bodyBtn.connect('clicked', () => {
             if (rec.activity?.kind === 'notification' || directActionId(rec.activity))
                 activateCard();
         });
@@ -1227,9 +1230,7 @@ export class IslandView {
                     bar.connect('notify::width',sync);sync();
                     rec.agentRows.add_child(bar);
                 }else{
-                    const text=label(item.value);
-                    text.clutter_text.line_wrap=true;text.clutter_text.line_wrap_mode=Pango.WrapMode.WORD_CHAR;
-                    rec.agentRows.add_child(text);
+                    rec.agentRows.add_child(label(item.value));
                 }
             }
         }else{
@@ -2042,18 +2043,25 @@ export class IslandView {
         const cardH = Math.max(64, Math.min(160, Number(this._config?.islandCardHeight) || 104));
         const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor || 1;
         const workArea = layout.getWorkAreaForMonitor?.(monitor.index) || monitor;
-        const width = Math.min(workArea.width, monitor.width);
-        const availableHeight = Math.max(1, Math.floor((monitor.height - panelH -
-            (this._footerRow?.visible ? 44 : 14) - 24) / scale));
-        const scrollHeight = Math.min(Math.round(cardH * 4 + 68), availableHeight);
+        const records = [...this._cardMap.values()];
+        const hasManaged = records.some(rec => rec.adaptive);
+        const width = hasManaged ? Math.min(workArea.width, monitor.width) : monitor.width;
+        const top = hasManaged ? Math.max(workArea.y, monitor.y + panelH) : monitor.y + panelH;
+        const bottom = hasManaged ? Math.min(workArea.y + workArea.height, monitor.y + monitor.height) : monitor.y + monitor.height;
+        const chrome = [this._tools?.stripActor, this._toolWrap, this._replyRow, this._footerRow]
+            .filter(actor => actor?.visible);
+        const extras = hasManaged ? chrome.reduce((sum, actor) =>
+            sum + Math.ceil(actor.get_preferred_height(-1)[1] / scale) + 6, 0) : (this._footerRow?.visible ? 44 : 14);
+        const maxScroll = Math.round(cardH * 4 + 68);
+        const availableHeight = Math.floor((bottom - top - 24) / scale) - extras;
+        const scrollHeight = hasManaged ? Math.max(1, Math.min(maxScroll, availableHeight))
+            : Math.max(160, Math.min(maxScroll, availableHeight));
         const stackBudget = scrollHeight - 44;
         const {cardW: progressW} = compactAgentGeometry(rawCardW, width, scale);
-        const records = [...this._cardMap.values()];
         const compactOnly = records.length > 0 && !this._toolWrap?.visible &&
             !this._replyRow?.visible && !this._footerRow?.visible && records.every(rec => rec.adaptive);
         let contentW = 0;
         const naturalWidth = actor => actor.visible ? actor.get_preferred_width(-1)[1] / scale : 0;
-        const hasManaged = records.some(rec => rec.adaptive);
         const availableW = Math.max(1, Math.floor((width - 16) / scale));
         const normalWidth = Math.max(1, availableW - 48);
         for (const rec of records) {
@@ -2065,7 +2073,9 @@ export class IslandView {
                 continue;
             }
             let cardW = progressW;
-            if (!rec.compactProgress?.box.visible) {
+            if (rec.compactProgress?.box.visible) {
+                rec.compactProgress.limitNote(Math.max(24, stackBudget - 96));
+            } else {
                 const content = Math.max(naturalWidth(rec.bodyBtn), naturalWidth(rec.subLabel),
                     naturalWidth(rec.agentRows), naturalWidth(rec.actionsBox));
                 ({cardW} = adaptiveAgentGeometry(rawCardW, width, scale, content + 80));
@@ -2081,7 +2091,9 @@ export class IslandView {
             if (rec.root.get_style() !== css) rec.root.set_style(css);
             contentW = Math.max(contentW, cardW);
         }
-        const overlayLogicalW = Math.min(availableW, compactOnly ? contentW + 48 : rawCardW + 44);
+        const toolWidth = this._tools?.stripActor ? naturalWidth(this._tools.stripActor) : 0;
+        const overlayLogicalW = Math.min(availableW, compactOnly
+            ? Math.max(contentW + 48, Math.ceil(toolWidth)) : rawCardW + 44);
         const overlayW = hasManaged ? overlayLogicalW * scale :
             Math.min(rawCardW + 44, Math.max(300, monitor.width - 16));
         const overlayCss = hasManaged
@@ -2108,12 +2120,10 @@ export class IslandView {
             anchorX = bx + bw / 2;
         }
 
-        const localX = Math.round(Math.max(
-            8,
-            Math.min(monitor.width - overlayW - 8, anchorX - monitor.x - overlayW / 2),
-        ));
-        this._overlay.set_pivot_point(Math.max(0,Math.min(1,(anchorX-monitor.x-localX)/overlayW)),0);
-        this._overlay.set_position(monitor.x + localX, monitor.y + panelH);
+        const left = hasManaged ? Math.max(workArea.x, monitor.x) : monitor.x;
+        const localX = Math.round(Math.max(8, Math.min(width - overlayW - 8, anchorX - left - overlayW / 2)));
+        this._overlay.set_pivot_point(Math.max(0, Math.min(1, (anchorX - left - localX) / overlayW)), 0);
+        this._overlay.set_position(left + localX, top);
     }
 
     _acquireModal() {
