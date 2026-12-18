@@ -83,3 +83,36 @@ assert(revCn.country==='CN' && revCn.city==='浙江省 · 杭州市' && revCn.di
 const revMunicipality=parseReverseGeocode({address:{country_code:'cn',state:'上海市',city:'上海市',city_district:'闵行区'}},31.11,121.38);
 assert(revMunicipality.city==='上海市 · 闵行区','reverse geocode municipality');
 print('DEVICE_LOCATION_MODEL_OK');
+
+const liveTable=(st, rows, date='12-18 12:00')=>'<title>'+st+'-天气预报</title> 上海市 '+st+' 发布时间：'+date+
+    '<div id="hours_title">降水 气温 风速 风向 气压 湿度 云量</div><div id=hourValues><div id=day0>'+rows+'</div></div>';
+const liveCol=(time,tc,rain='0.7mm',icon='7',humidity='90.3%')=>'<div class="hour3 hbg"><div>'+time+
+    '</div><div class=hourimg><img src="https://image.nmc.cn/assets/img/w/40x40/3/'+icon+'.png"></div>'+
+    '<div>'+rain+'</div><div class=tmp_lte_10>'+tc+'℃</div><div>3.3m/s</div><div>东北风</div>'+
+    '<div class=hide>1027.7hPa</div><div>'+humidity+'</div><div class="text hide">94.4%</div></div>';
+const stamp=Date.parse('2026-12-18T05:20:00Z');
+const districtTable=liveTable('闵行',liveCol('11:00',9)+liveCol('14:00',7.3)+liveCol('17:00',8,'-','9999','9999%')+
+    liveCol('20:00','9999')+liveCol('23:00',8.4,'无降水')+liveCol('19日02:00',8.4)+liveCol('05:00',8.3));
+const district=parseNmcHourlyPage(districtTable,stamp,'闵行');
+assert(district.length===5&&district[0].time==='2026-12-18T14:00'&&district[0].temperature===7.3&&
+    district[0].wind==='东北风'&&district[0].description==='小雨'&&district[0].humidity===90.3&&
+    district[0].precipitation===0.7&&district[0].windSpeed===3.3,'official hour3 visible cells and condition code');
+assert(district[1].description===''&&district[1].precipitation===null&&district[1].humidity===null&&
+    district[2].precipitation===0&&district[3].time==='2026-12-19T02:00','sentinel, true zero, cross midnight');
+assert(!district.some(r=>r.time.endsWith('11:00')||r.time.endsWith('20:00')),'past slots and invalid temperatures omitted');
+assert(!parseNmcHourlyPage(districtTable.replace('闵行-天气预报','徐家汇-天气预报'),stamp,'闵行').length,'district not verified by unrelated text');
+assert(!parseNmcHourlyPage(districtTable,stamp+86400000*10,'闵行').length,'reject stale table');
+assert(parseNmcHourlyPage(liveTable('闵行',liveCol('23:00',-1)+liveCol('01日02:00',0),'12-31 12:00'),
+   Date.parse('2026-12-31T14:00:00Z'),'闵行')[1].time==='2027-01-01T02:00','structured year rollover');
+assert(!parseNmcHourlyPage(liveTable('闵行','')+'<div>历史</div>'+liveCol('14:00',26),stamp,'闵行').length,'ignore rows outside forecast');
+const realSample={code:0,data:{real:{station:{code:'ttcsH',city:'闵行',province:'上海市'},publish_time:'2026-12-18 13:20',
+    weather:{temperature:8.5,humidity:93,rain:1.3,airpressure:9999,feelst:7.3,info:'小雨',img:'7'},wind:{direct:'东北风',speed:0.7}},
+    predict:{station:{code:'bwUMl',city:'徐家汇'},detail:[{date:'2026-12-18',day:{weather:{temperature:20}}}]},passedchart:[{time:'14:00',temperature:99}]}};
+const r=normalizeNmc(realSample,'上海 闵行',stamp);
+assert(r.stationCode==='ttcsH'&&r.temperatureC===8.5&&r.description==='小雨'&&r.observedRainMm===1.3&&
+    r.pressureHpa===null&&r.observedAt==='2026-12-18 13:20'&&!r.daily.length&&!r.hourly.length,'real source isolated from history and foreign forecast');
+realSample.data.real.weather.rain=0; realSample.data.real.weather.airpressure=1018;
+assert(normalizeNmc(realSample,'闵行',stamp).observedRainMm===0 && normalizeNmc(realSample,'闵行',stamp).pressureHpa===1018,'observed zero and pressure');
+realSample.data.real.weather.rain='9999';
+assert(normalizeNmc(realSample,'闵行',stamp).observedRainMm===null,'missing observed rainfall');
+print('NMC_LIVE_LAYOUT_OK');

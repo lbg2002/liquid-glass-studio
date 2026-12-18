@@ -603,6 +603,11 @@ export class IslandToolsPanel {
             if(daylight!==null)this._panel.add_child(label('日照进度  '+ '━'.repeat(Math.round(daylight/5))+'●'+'─'.repeat(20-Math.round(daylight/5))+'  '+daylight+'%'));
             if(w.samples?.length>1)this._panel.add_child(label('近期气温  '+trendBars(w.samples.slice(-24).map(x=>x.temp))));
             this._panel.add_child(label('日出 '+(w.sunrise||'—')+'   日落 '+(w.sunset||'—')+'   '+(w.windDirection||'')+' '+(w.windPower||fmt(w.windSpeed,'m/s'))));
+            if(w.source==='中央气象台') {
+                const metrics=[['降水量',w.observedRainMm,'mm'],['风速',w.windSpeed,'m/s'],['气压',w.pressureHpa,'hPa']]
+                    .filter(([,v])=>Number.isFinite(v)).map(([text,v,unit])=>text+' '+fmt(v,unit));
+                if(metrics.length)this._panel.add_child(label(metrics.join('   ')));
+            }
             this._panel.add_child(label('今日 '+fmt(w.minTempC,'°')+' / '+fmt(w.maxTempC,'°')));
             if(w.alertText)this._panel.add_child(label(w.alertText.slice(0,80)));
         } else {
