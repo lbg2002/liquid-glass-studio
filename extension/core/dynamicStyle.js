@@ -282,7 +282,6 @@ export class DynamicStyle {
 .ls-agent-card-auto .ls-island-card-title { max-height: ${Math.ceil(cardFontPx * 3.1)}px; }
 .ls-agent-card-auto .ls-island-card-center, .ls-agent-card-content { spacing: 6px; }
 .ls-agent-card-auto .ls-island-agent-rows { padding: 1px 0; }
-.ls-agent-card-auto .ls-island-mini-action { min-height: 34px; padding: 5px 9px; }
 .ls-agent-stable-percent { min-width: 44px; text-align: right; }
 
 /* Determinate agent progress: natural height, existing glass/lens and motion policy. */
@@ -408,9 +407,10 @@ export class DynamicStyle {
     opacity: 0.90;
 }
 
-.ls-island-mini-action {
-    height: 36px;
-    padding: 0 15px;
+.ls-island-mini-action { height: 36px; padding: 0 15px; }
+.ls-agent-option { min-height: 34px; padding: 5px 9px; }
+
+.ls-island-mini-action, .ls-agent-option {
     border-radius: 999px;
     font-size: ${Math.max(13, cardFontPx - 3)}px;
     font-weight: 600;
@@ -420,7 +420,9 @@ export class DynamicStyle {
 }
 
 .ls-island-mini-action:focus,
-.ls-island-mini-action:hover {
+.ls-island-mini-action:hover,
+.ls-agent-option:focus,
+.ls-agent-option:hover {
     background-color: ${chipHoverBg};
 }
 
@@ -599,7 +601,7 @@ export class DynamicStyle {
     background-color: rgba(62, 145, 238, 0.23);
 }
 
-.ls-island-tool-icon-btn:active, .ls-island-mini-action:active {
+.ls-island-tool-icon-btn:active, .ls-island-mini-action:active, .ls-agent-option:active {
     background-color: rgba(70, 148, 238, 0.34);
 }
 

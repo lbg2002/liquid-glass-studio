@@ -720,9 +720,9 @@ export class IslandView {
         });
         const iconBtn = new St.Button({
             style_class: 'ls-island-card-icon-btn',
-            reactive: true,
-            can_focus: true,
-            y_align: Clutter.ActorAlign.CENTER,
+            reactive: !adaptive,
+            can_focus: !adaptive,
+            y_align: adaptive ? Clutter.ActorAlign.START : Clutter.ActorAlign.CENTER,
             child: fallbackIcon,
         });
 
@@ -1245,6 +1245,8 @@ export class IslandView {
     }
 
     _wrapManagedButton(button) {
+        button.remove_style_class_name('ls-island-mini-action');
+        button.add_style_class_name('ls-agent-option');
         const text = button.get_child()?.clutter_text;
         if (!text) return;
         text.single_line_mode = false;
@@ -1307,6 +1309,7 @@ export class IslandView {
                 reactive: true,
                 can_focus: true,
             });
+            if (rec.adaptive) this._wrapManagedButton(replyBtn);
             replyBtn.connect('clicked', () => {
                 const target = rec.activity;
                 if (!target)
