@@ -22,7 +22,7 @@ import {
     pushToastId,
     resolveIslandCardStyle,
     selectToastActivities,
-    isSingleProgressCard, agentProgressValue,
+    isSingleProgressCard, agentProgressValue, compactAgentGeometry,
 } from './islandLogic.js';
 import {buildProgressCard, buildPillMeter} from './agentProgressUi.js';
 import {directActionId} from './activationLogic.js';
@@ -1987,11 +1987,22 @@ export class IslandView {
         const panelH = Math.max(28, Math.round(Main.panel?.height || 32));
         const rawCardW = Math.max(360, Math.min(820, Number(this._config?.islandCardWidth) || 640));
         const cardH = Math.max(64, Math.min(160, Number(this._config?.islandCardHeight) || 104));
-        const overlayW = Math.min(rawCardW + 44, Math.max(300, monitor.width - 16));
+        let overlayW = Math.min(rawCardW + 44, Math.max(300, monitor.width - 16));
         // Bound each progress card to the monitor actually hosting this overlay.
         const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor || 1;
-        const compactW = Math.max(1, Math.min(rawCardW, 408,
-            Math.floor((monitor.width - 16) / scale) - 48));
+        const {cardW: compactW, overlayW: compactOverlayW} = compactAgentGeometry(rawCardW, monitor.width, scale);
+        const compactOnly = this._cardMap.size > 0 && !this._toolWrap?.visible &&
+            !this._replyRow?.visible && !this._footerRow?.visible &&
+            [...this._cardMap.values()].every(rec => rec.compactProgress?.box.visible);
+        if (compactOnly) {
+            // The underlying normal overlay has a fixed min-width as well as a width.
+            // Constrain its chrome/input region too, not just the visible glass.
+            overlayW = compactOverlayW * scale;
+            const css = 'width: ' + compactOverlayW + 'px; min-width: 0; max-width: ' + compactOverlayW + 'px;';
+            if (this._overlay.get_style() !== css) this._overlay.set_style(css);
+        } else if (this._overlay.get_style()) {
+            this._overlay.set_style('');
+        }
         for (const rec of this._cardMap.values()) {
             if (rec.compactProgress?.box.visible) {
                 const css = 'width: ' + compactW + 'px;';
@@ -2726,7 +2737,7 @@ export class IslandView {
         const fullWidthIdle = idle && ['whale','wave','signature'].includes(activity.idleStyle);
         this._smCoverWrap.visible = !fullWidthIdle;
         const progressValue = agentProgressValue(activity);
-        this._pillMeter.update(progressValue, accent);
+        this._pillMeter.update(progressValue, followAccent ? activity.accentHex : '');
         this._statusDot.visible = !idle && progressValue === null;
         this._smFallbackIcon.set_style(activity.iconColor ? `color: ${activity.iconColor};` : '');
         this._pillLabel.visible = !this._idleAnimationKey;

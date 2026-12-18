@@ -30,7 +30,8 @@ function write(actor, value) {
 }
 
 function percent(value) {
-    return Math.round(value * 100) + '%';
+    // Rounding must not report a completed job while the last step is running.
+    return (value === 1 ? 100 : Math.min(99, Math.round(value * 100))) + '%';
 }
 
 export function buildPillMeter() {

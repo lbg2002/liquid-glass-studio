@@ -594,6 +594,14 @@ export function idlePillActivity(config = {}, weather = null) {
 }
 
 // Presentation only: preserve real activity IDs, actions and selection.
+export function compactAgentGeometry(configuredWidth, monitorWidth, scale) {
+    // 16 physical pixels outside the overlay; 44 logical pixels stack padding
+    // plus a small rim/rounding allowance. Only applies to a progress-only stack.
+    const usable = Math.max(1, Math.floor((monitorWidth - 16) / Math.max(1, scale)));
+    const cardW = Math.min(Math.max(1, configuredWidth), 408, Math.max(1, usable - 48));
+    return {cardW, overlayW: Math.min(usable, cardW + 48)};
+}
+
 // Components carry their own progress; a plain finish is reported by the API
 // as status/1 even if a previous component remains present. Never coerce null to 0.
 export function isSingleProgressCard(a) {

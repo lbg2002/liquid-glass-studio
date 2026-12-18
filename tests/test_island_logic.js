@@ -21,7 +21,7 @@ import {
     idleSignatureColor,
     selectPrimaryActivity,
     agentPillPresentation,
-    isSingleProgressCard, agentProgressValue,
+    isSingleProgressCard, agentProgressValue, compactAgentGeometry,
     selectToastActivities,
     shouldRelocateClock,
     shouldToastDbusActivity,
@@ -369,6 +369,11 @@ for (const extra of [{agentInteraction:'input'}, {kind:'mpris'}, {agentGeneratio
     {actions:[{id:'cancel'}]}, {kind:'alert'}, {agentComponents:[...ca.agentComponents,{type:'metric'}]}]) {
     assert(!isSingleProgressCard({...ca,...extra}) && agentProgressValue({...ca,...extra})===null,
         'other presentations unchanged: ' + JSON.stringify(extra));
+}
+for (const [monitor,scale,card,outer] of [[1920,1,408,456],[360,1,296,344],[720,2,304,352],[1920,2,408,456]]) {
+    const bounds=compactAgentGeometry(640,monitor,scale);
+    assert(bounds.cardW===card && bounds.overlayW===outer && bounds.overlayW*scale<=monitor-16,
+        'current monitor bounds ' + monitor + '/' + scale);
 }
 print('AGENT_PROGRESS_PRESENTATION_OK');
 
