@@ -541,7 +541,20 @@ export class DynamicStyle {
 .ls-island-solar-edge { font-size: 10px; font-weight: 500; spacing: 3px; }
 .ls-island-weather-glass-layer { margin: 0 16px; border-radius: 16px; background-color: transparent; }
 .ls-island-tool-panel.ls-island-weather-native { background-color: transparent; border-color: transparent; box-shadow: none; }
-.ls-island-weather-hero { spacing: 12px; padding: 8px; }
+.ls-weather-current-box { spacing: 14px; padding: 7px 0; }
+.ls-weather-main { spacing: 10px; }
+.ls-weather-current-temp { font-size: 38px; font-weight: 700; }
+.ls-weather-current-temp.compact { font-size: 32px; }
+.ls-weather-condition { font-size: 14px; font-weight: 600; }
+.ls-weather-overview { spacing: 10px; padding: 3px 0; }
+.ls-weather-metrics { spacing: 6px; }
+.ls-weather-metric-group { spacing: 6px; }
+.ls-weather-metric { background-color: ${chipBg}; border-radius: 9px; padding: 5px 7px; spacing: 5px; }
+.ls-weather-metric-label { color: ${fgMuted}; font-size: 12px; }
+.ls-weather-metric-value { color: ${fgPrimary}; font-size: 14px; font-weight: 600; }
+.ls-weather-plot { background-color: ${chipBg}; border-radius: 9px; color: ${fgPrimary}; }
+.ls-weather-chart-title { color: ${fgMuted}; font-size: 12px; padding: 0 2px; }
+.ls-weather-view-switch { spacing: 6px; padding: 1px 0; }
 .ls-island-weather-temp { font-size: 25px; font-weight: 700; }
 .ls-island-weather-forecast { spacing: 5px; padding: 4px 0; }
 .ls-island-weather-column { min-width: 66px; padding: 7px 5px; spacing: 5px; border-radius: 12px; background-color: rgba(126,160,197,0.11); }

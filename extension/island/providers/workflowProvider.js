@@ -9,7 +9,7 @@ import {FileWorkQueue} from '../bridge/fileWorkQueue.js';
 import {observeSystemTasks} from '../bridge/systemTasks.js';
 import {normalizeSources} from '../bridge/calendar.js';
 import {observeSharedCalendar} from '../bridge/calendarObserver.js';
-import {nmcQuery, selectNmcStation, normalizeNmc, normalizeMeteo, solarPhase, nmcForecastPage, parseNmcHourlyPage, normalizeNmcAir, isDeviceLocationQuery, parseStaticGeolocation, parseReverseGeocode} from '../weatherModel.js';
+import {nmcQuery, selectNmcStation, normalizeNmc, normalizeMeteo, solarPhase, nmcForecastPage, parseNmcHourlyPage, retainNmcHourly, normalizeNmcAir, isDeviceLocationQuery, parseStaticGeolocation, parseReverseGeocode} from '../weatherModel.js';
 import {PROPERTIES, ProviderScope, callBus, gioAsync, property, putCard, removeCard,
     safely, watchObjects} from './providerScope.js';
 
@@ -789,6 +789,8 @@ export class WorkflowProvider {
                     }
                 }catch(error){ /* Keep valid current and daily data. */ }
             }
+            if(summary.hourly.length)summary.hourlyFetchedAtMs=Date.now();
+            else retainNmcHourly(summary,scope.summary);
             if(!summary.hourly.length)summary.hourlyUnavailable='当前站点分时数据暂不可用；可刷新重试，七天预报仍正常。';
             return summary;
         };

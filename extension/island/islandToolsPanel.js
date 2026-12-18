@@ -1,3 +1,4 @@
+import Cairo from 'cairo';
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -7,7 +8,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {formatMs, idleWeatherColor} from './islandLogic.js';
-import {daylightPercent,trendBars,rideWindow,forecastMode,weatherIcon,solarPhase,solarPalette,weatherDisplayCondition} from './weatherModel.js';
+import {daylightPercent,trendBars,rideWindow,forecastMode,weatherIcon,solarPhase,solarPalette,weatherDisplayCondition,weatherChart,futureWeatherSlots} from './weatherModel.js';
 
 const TOOL_SPECS = [
     {id: 'pomodoro', icon: 'alarm-symbolic', tip: '番茄专注', check: c => c.islandEnableQuickTools !== false},
@@ -37,6 +38,7 @@ export class IslandToolsPanel {
         this._calcExpr = '';
         this._scratchDraft = null;
         this._pinnedWins = new Set();
+        this._weatherView = 'temperature';
         this._toolButtons = new Map();
 
         this._strip = new St.BoxLayout({
@@ -206,6 +208,7 @@ export class IslandToolsPanel {
             return;
         }
         this._renderedTool = this._activeTool;
+        this._restoreWeatherViewFocus=this._activeTool==='weather'?global.stage.get_key_focus()?._weatherViewId:null;
         this._panel.destroy_all_children();
         this._panel.visible = true;
 
@@ -545,6 +548,144 @@ export class IslandToolsPanel {
         }
     }
 
+
+    _weatherLayout() {
+        const monitor=Main.layoutManager.currentMonitor??Main.layoutManager.primaryMonitor;
+        const scale=St.ThemeContext.get_for_stage(global.stage).scale_factor||1;
+        const area=monitor?(Main.layoutManager.getWorkAreaForMonitor?.(monitor.index)||monitor):null;
+        const width=Math.min(Number(this._config.islandCardWidth)||640,(area?.width||640)/scale-60);
+        const height=(area?.height||720)/scale;
+        return {compact:width<500, short:height<600, chartHeight:Math.max(108,Math.min(190,Math.round(height*.31)))*scale};
+    }
+
+    _addWeatherHero(w, mode, layout, fmt, icon) {
+        const current=mode==='current';
+        const main=new St.BoxLayout({style_class:'ls-island-weather-main',x_expand:true,
+            x_align:current&&layout.compact?Clutter.ActorAlign.CENTER:Clutter.ActorAlign.FILL,
+            y_align:Clutter.ActorAlign.CENTER});
+        main.add_child(icon(w.iconName==='weather-severe-alert-symbolic'?'weather-few-clouds-symbolic':
+            w.iconName||'weather-few-clouds-symbolic',current?(layout.compact?38:48):28));
+        const copy=new St.BoxLayout({orientation:Clutter.Orientation.VERTICAL,y_align:Clutter.ActorAlign.CENTER});
+        copy.add_child(new St.Label({text:fmt(w.temperatureC,'°C'),
+            style_class:current?(layout.compact?'ls-weather-current-temp compact':'ls-weather-current-temp'):'ls-island-weather-temp'}));
+        copy.add_child(new St.Label({text:weatherDisplayCondition(w),style_class:'ls-weather-condition'}));
+        main.add_child(copy);
+        const hero=new St.BoxLayout({style_class:current?'ls-weather-current-box':'ls-weather-overview',
+            orientation:current&&layout.compact?Clutter.Orientation.VERTICAL:Clutter.Orientation.HORIZONTAL,x_expand:true});
+        hero.add_child(main);
+        if(current){
+            const items=[
+                ['体感',fmt(w.feelsLikeC,'°C')],['湿度',fmt(w.humidity,'%')],
+                ['降水量',fmt(w.observedRainMm,' mm')],['风速',fmt(w.windSpeed,w.windSpeedUnit==='m/s'?' m/s':' km/h')],
+            ];
+            if(Number.isFinite(w.pressureHpa))items.push(['气压',fmt(w.pressureHpa,' hPa')]);
+            if(Number.isFinite(w.aqi))items.push(['AQI',fmt(w.aqi)+' '+(w.airQuality||'')]);
+            const metrics=new St.BoxLayout({style_class:'ls-weather-metrics',x_expand:true});
+            for(let column=0;column<2;column++){
+                const group=new St.BoxLayout({style_class:'ls-weather-metric-group',x_expand:true,orientation:Clutter.Orientation.VERTICAL});
+                for(let i=column;i<items.length;i+=2){
+                    const [name,value]=items[i];
+                    const tile=new St.BoxLayout({style_class:'ls-weather-metric',x_expand:true});
+                    tile.add_child(new St.Label({text:name,style_class:'ls-weather-metric-label',x_expand:true}));
+                    tile.add_child(new St.Label({text:value,style_class:'ls-weather-metric-value'}));
+                    group.add_child(tile);
+                }
+                metrics.add_child(group);
+            }
+            hero.add_child(metrics);
+        }else{
+            hero.add_child(new St.Label({text:'体感 '+fmt(w.feelsLikeC,'°')+'  湿度 '+fmt(w.humidity,'%'),style_class:'ls-weather-condition',
+                y_align:Clutter.ActorAlign.CENTER}));
+        }
+        this._panel.add_child(hero);
+    }
+
+    _addForecastChart(w, metric, layout) {
+        const chart=weatherChart(w,metric);
+        if(!chart){
+            const label=new St.Label({text:metric==='temperature'?'本站暂无可绘制的气温数据':'本站暂无可绘制的降水量数据',
+                style_class:'ls-island-tool-sub',x_align:Clutter.ActorAlign.CENTER});
+            this._panel.add_child(label);
+            return;
+        }
+        const rain=metric==='precipitation',unit=rain?'mm':'°C';
+        const plot=new St.DrawingArea({style_class:'ls-weather-plot',x_expand:true,height:layout.chartHeight,
+            accessible_name:(rain?'降水量柱状图':'气温折线图')+'；完整数值见分时详情'});
+        plot.connect('repaint',()=>{
+            const [width,height]=plot.get_surface_size();
+            const cr=plot.get_context();
+            try {
+                const color=plot.get_theme_node().get_foreground_color();
+                const ink=(alpha=1)=>cr.setSourceRGBA(color.red/255,color.green/255,color.blue/255,alpha);
+                const accent=()=>rain?cr.setSourceRGB(.19,.67,.84):cr.setSourceRGB(.96,.57,.19);
+                const left=44,right=width-14,top=13,bottom=height-38;
+                if(right<left+20||bottom<top+20)return;
+                const px=at=>left+(right-left)*(at-chart.from)/(chart.to-chart.from);
+                const py=value=>bottom-(bottom-top)*(value-chart.low)/(chart.high-chart.low);
+                const HOUR=3600000;
+                cr.selectFontFace('sans-serif',Cairo.FontSlant.NORMAL,Cairo.FontWeight.NORMAL);
+                cr.setFontSize(12);
+                for(let i=0;i<3;i++){
+                    const value=chart.low+(chart.high-chart.low)*i/2, y=py(value);
+                    cr.setLineWidth(1);ink(.2);cr.moveTo(left,y);cr.lineTo(right,y);cr.stroke();
+                    ink(.82);cr.moveTo(5,y+4);cr.showText(String(+value.toFixed(1)));
+                }
+                const step=(width<410?6:4)*HOUR;
+                const midnight=Math.floor(chart.from/(24*HOUR))*24*HOUR;
+                const first=midnight+Math.ceil((chart.from-midnight)/step)*step;
+                for(let at=first;at<=chart.to;at+=step){
+                    const x=px(at),local=new Date(at).toISOString();
+                    cr.setLineWidth(1);ink(.16);cr.moveTo(x,top);cr.lineTo(x,bottom);cr.stroke();
+                    const tx=Math.max(left-12,Math.min(right-29,x-15));
+                    ink(.87);cr.moveTo(tx,bottom+16);cr.showText(local.slice(11,16));
+                    if(local.slice(11,16)==='00:00'){ cr.moveTo(tx,bottom+31);cr.showText(local.slice(5,10)); }
+                }
+                accent();
+                if(rain) {
+                    const bar=Math.min(20,Math.max(3,(right-left)*chart.intervalHours/24*.36));
+                    for(const {at,value} of chart.known){
+                        const x=px(at),y=py(value);
+                        if(value===0){cr.arc(x,bottom,2.8,0,Math.PI*2);cr.fill();}
+                        else {const x0=Math.max(left,x-bar/2);cr.rectangle(x0,y,Math.min(right,x+bar/2)-x0,Math.max(1,bottom-y));cr.fill();}
+                    }
+                }else{
+                    cr.setLineWidth(2.3);
+                    for(const line of chart.series){
+                        for(let i=0;i<line.length;i++){
+                            const {at,value}=line[i];
+                            if(i===0)cr.moveTo(px(at),py(value));else cr.lineTo(px(at),py(value));
+                        }
+                        cr.stroke();
+                        for(const {at,value} of line){cr.arc(px(at),py(value),3.1,0,Math.PI*2);cr.fill();}
+                    }
+                }
+            } finally {
+                cr.$dispose();
+            }
+        });
+        const title=rain?'降水量 / '+unit:'气温 / '+unit;
+        const hint=[title,'当地时间',rain?'圆点表示 0':'',chart.missing?'缺测留空':''].filter(Boolean).join('   ·   ');
+        this._panel.add_child(new St.Label({text:hint,style_class:'ls-weather-chart-title'}));
+        this._panel.add_child(plot);
+    }
+
+    _addForecastSwitch() {
+        const menu=new St.BoxLayout({style_class:'ls-weather-view-switch',x_expand:true});
+        for(const [id,name] of [['temperature','气温'],['precipitation','降水'],['detail','分时详情']]){
+            const button=this._makePill(name,this._weatherView===id,()=>{
+                this._weatherView=id;
+                this.refresh();
+                this._onLayoutChanged?.();
+            });
+            button._weatherViewId=id;
+            button.x_expand=true;
+            menu.add_child(button);
+        }
+        this._panel.add_child(menu);
+        for(const button of menu.get_children())
+            if(this._restoreWeatherViewFocus===button._weatherViewId)button.grab_key_focus();
+    }
+
     _renderWeather() {
         const w=this._handlers.getToolState?.()?.weather;
         const hasWeather = w && Number.isFinite(w.temperatureC);
@@ -562,18 +703,10 @@ export class IslandToolsPanel {
         const label=(text,style='ls-island-tool-sub')=>new St.Label({text:String(text),style_class:style,x_align:Clutter.ActorAlign.CENTER});
         const fmt=(n,unit='')=>Number.isFinite(n)?n+unit:'—';
         const icon=(name,size)=>new St.Icon({icon_name:name,icon_size:size,style:'color: '+idleWeatherColor(name)+';'});
-        const row=new St.BoxLayout({style_class:'ls-island-weather-hero',y_align:Clutter.ActorAlign.CENTER});
-        row.add_child(icon(w.iconName==='weather-severe-alert-symbolic'?'weather-few-clouds-symbolic':w.iconName||'weather-few-clouds-symbolic',32));
-        row.add_child(label(fmt(w.temperatureC,'°C')+'  '+weatherDisplayCondition(w),'ls-island-weather-temp'));
-        row.add_child(label('体感 '+fmt(w.feelsLikeC,'°')+'   湿度 '+fmt(w.humidity,'%')));
-        this._panel.add_child(row);
-        if(Number.isFinite(w.aqi)){
-            const aqi=label('AQI '+w.aqi+' '+(w.airQuality||''));
-            aqi.set_style('color: '+(w.aqi<=50?'#91D6A1':w.aqi<=100?'#F0CF83':w.aqi<=150?'#F4B57D':'#EDA2A1')+';');
-            this._panel.add_child(aqi);
-        }
-        const tabs=new St.BoxLayout({style_class:'ls-island-tool-row'});
+        const layout=this._weatherLayout();
         const mode=this._weatherMode==='ride'?'ride':forecastMode(this._weatherMode||this._config.islandWeatherCardMode||'auto',w);
+        this._addWeatherHero(w,mode,layout,fmt,icon);
+        const tabs=new St.BoxLayout({style_class:'ls-island-tool-row'});
         for(const [id,name] of [['current','实况'],['hourly','未来24小时'],['weekly','未来7天'],['ride','骑行']]) {
             const btn=this._makePill(name,mode===id,()=>{this._weatherMode=id;this.refresh();this._onLayoutChanged?.();});
             // Always allow opening tabs; show a truthful empty state instead of a dead button.
@@ -603,27 +736,18 @@ export class IslandToolsPanel {
             if(daylight!==null)this._panel.add_child(label('日照进度  '+ '━'.repeat(Math.round(daylight/5))+'●'+'─'.repeat(20-Math.round(daylight/5))+'  '+daylight+'%'));
             if(w.samples?.length>1)this._panel.add_child(label('近期气温  '+trendBars(w.samples.slice(-24).map(x=>x.temp))));
             this._panel.add_child(label('日出 '+(w.sunrise||'—')+'   日落 '+(w.sunset||'—')+'   '+(w.windDirection||'')+' '+(w.windPower||fmt(w.windSpeed,'m/s'))));
-            if(w.source==='中央气象台') {
-                const metrics=[['降水量',w.observedRainMm,'mm'],['风速',w.windSpeed,'m/s'],['气压',w.pressureHpa,'hPa']]
-                    .filter(([,v])=>Number.isFinite(v)).map(([text,v,unit])=>text+' '+fmt(v,unit));
-                if(metrics.length)this._panel.add_child(label(metrics.join('   ')));
-            }
             this._panel.add_child(label('今日 '+fmt(w.minTempC,'°')+' / '+fmt(w.maxTempC,'°')));
             if(w.alertText)this._panel.add_child(label(w.alertText.slice(0,80)));
         } else {
             const days=mode==='weekly';
-            const data=(days?w.daily:w.hourly)||[];
+            const data=days?w.daily||[]:futureWeatherSlots(w);
             if(!data.length){
                 const empty=label(days?'本站暂未发布逐日数据':w.hourlyUnavailable||'本站暂未发布分时数据，可刷新重试');
                 empty.clutter_text.line_wrap=true;
                 this._panel.add_child(empty);
+            }else if(!days&&this._weatherView!=='detail'){
+                this._addForecastChart(w,this._weatherView,layout);
             }else{
-            if(!days) {
-                const temps=trendBars(data.slice(0,24).map(x=>x.temperature));
-                const rain=trendBars(data.slice(0,24).map(x=>x.precipitation),true);
-                if(temps)this._panel.add_child(label('气温趋势  '+temps));
-                if(rain)this._panel.add_child(label('降水趋势  '+rain));
-            }
             const sc=new St.ScrollView({hscrollbar_policy:St.PolicyType.AUTOMATIC,vscrollbar_policy:St.PolicyType.NEVER,overlay_scrollbars:true,x_expand:true});
             const strip=new St.BoxLayout({style_class:'ls-island-weather-forecast'});
             for(const item of data.slice(0,days?7:24)) {
@@ -641,7 +765,11 @@ export class IslandToolsPanel {
             }
             sc.set_child(strip);
             this._panel.add_child(sc);
-            this._panel.add_child(label('数据来源：'+(days?w.dailySource:w.hourlySource)));
+            }
+            if(!days)this._addForecastSwitch();
+            if(data.length){
+                const source=(days?w.dailySource:w.hourlySource)||w.source;
+                this._panel.add_child(label('数据来源：'+source+(!days&&w.hourlyCached?' · 上次缓存':'')));
             }
         }
         const age=Math.max(0,Math.floor((Date.now()-w.updatedAtMs)/60000));

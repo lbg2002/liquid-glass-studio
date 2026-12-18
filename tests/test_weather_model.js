@@ -94,12 +94,12 @@ const stamp=Date.parse('2026-12-18T05:20:00Z');
 const districtTable=liveTable('闵行',liveCol('11:00',9)+liveCol('14:00',7.3)+liveCol('17:00',8,'-','9999','9999%')+
     liveCol('20:00','9999')+liveCol('23:00',8.4,'无降水')+liveCol('19日02:00',8.4)+liveCol('05:00',8.3));
 const district=parseNmcHourlyPage(districtTable,stamp,'闵行');
-assert(district.length===5&&district[0].time==='2026-12-18T14:00'&&district[0].temperature===7.3&&
+assert(district.length===6&&district[0].time==='2026-12-18T14:00'&&district[0].temperature===7.3&&
     district[0].wind==='东北风'&&district[0].description==='小雨'&&district[0].humidity===90.3&&
     district[0].precipitation===0.7&&district[0].windSpeed===3.3,'official hour3 visible cells and condition code');
 assert(district[1].description===''&&district[1].precipitation===null&&district[1].humidity===null&&
-    district[2].precipitation===0&&district[3].time==='2026-12-19T02:00','sentinel, true zero, cross midnight');
-assert(!district.some(r=>r.time.endsWith('11:00')||r.time.endsWith('20:00')),'past slots and invalid temperatures omitted');
+    district[3].precipitation===0&&district[4].time==='2026-12-19T02:00','sentinel, true zero, cross midnight');
+assert(!district.some(r=>r.time.endsWith('11:00'))&&district[2].time.endsWith('20:00')&&district[2].temperature===null,'past slots removed; missing temperature preserves other measurements');
 assert(!parseNmcHourlyPage(districtTable.replace('闵行-天气预报','徐家汇-天气预报'),stamp,'闵行').length,'district not verified by unrelated text');
 assert(!parseNmcHourlyPage(districtTable,stamp+86400000*10,'闵行').length,'reject stale table');
 assert(parseNmcHourlyPage(liveTable('闵行',liveCol('23:00',-1)+liveCol('01日02:00',0),'12-31 12:00'),
@@ -116,3 +116,31 @@ assert(normalizeNmc(realSample,'闵行',stamp).observedRainMm===0 && normalizeNm
 realSample.data.real.weather.rain='9999';
 assert(normalizeNmc(realSample,'闵行',stamp).observedRainMm===null,'missing observed rainfall');
 print('NMC_LIVE_LAYOUT_OK');
+
+import {futureWeatherSlots,weatherChart,retainNmcHourly} from '../extension/island/weatherModel.js';
+const chartWeather={utcOffsetSeconds:28800,hourlySource:'中央气象台 · 3小时',hourly:district,
+    source:'中央气象台',queryCity:'上海 闵行',stationCode:'ttcsH',updatedAtMs:stamp};
+const temperatures=weatherChart(chartWeather,'temperature',stamp);
+const rainBars=weatherChart(chartWeather,'precipitation',stamp);
+assert(temperatures.series.length===2&&temperatures.series[0].length===2&&
+    temperatures.series[1].length===3&&temperatures.missing===1,'known temperature runs split for missing 20:00');
+assert(rainBars.known.some(x=>x.value===0.7)&&rainBars.known.some(x=>x.value===0)&&
+    !rainBars.known.some(x=>new Date(x.at).getUTCHours()===17)&&rainBars.missing===1,'missing rainfall is not a zero bar');
+const localDist=(temperatures.series[1][1].at-temperatures.series[0][1].at)/3600000;
+assert(localDist===9&&new Date(temperatures.series[1][1].at).toISOString().startsWith('2026-12-19T02:00'),
+    'time-proportional segments cross midnight in station local time');
+const previous={...chartWeather,hourlyFetchedAtMs:stamp};
+const after={...chartWeather,hourly:[]};
+retainNmcHourly(after,previous,Date.parse('2026-12-18T09:01:00Z'));
+assert(after.hourlyCached&&after.hourly.length===4&&after.hourly[0].time==='2026-12-18T20:00'&&after.hourlyFetchedAtMs===stamp,
+    'retaining forecast drops elapsed points without freshening cached data');
+const other={...chartWeather,stationCode:'bwUMl',hourly:[]};
+retainNmcHourly(other,previous,stamp);
+assert(!other.hourlyCached&&!other.hourly.length,'no cross-station cache');
+const mid={utcOffsetSeconds:32400,hourly:[{time:'2026-12-19T00:00',temperature:4,precipitation:0},
+    {time:'2026-12-19T00:00',temperature:99},{time:'2026-12-19T01:00',temperature:null},
+    {time:'2026-12-19T02:00',temperature:2},{time:'2026-02-31T11:00',temperature:3}]};
+assert(futureWeatherSlots(mid,Date.parse('2026-12-18T14:30:00Z')).length===3&&
+    weatherChart(mid,'temperature',Date.parse('2026-12-18T14:30:00Z')).series.length===2,
+    'other provider valid hourly times, stable duplicates, missing temperature splits');
+print('WEATHER_CHART_MODEL_OK');

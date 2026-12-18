@@ -127,11 +127,12 @@ export function parseNmcHourlyPage(html,now=Date.now(),stationName='') {
         const stamp=new Date(day).toISOString().slice(0,10)+'T'+time;
         if(stamp>limit)break;
         if(stamp<current||out.has(stamp))continue;
-        const temperature=num(temp,/^(-?\d+(?:\.\d+)?)\s*(?:℃|°\s*C)$/);
-        if(temperature===null||temperature<-90||temperature>65)continue;
+        const value=num(temp,/^(-?\d+(?:\.\d+)?)\s*(?:℃|°\s*C)$/);
+        const temperature=value!==null&&value>=-90&&value<=65?value:null;
         const direction=/^(?:无持续风向|静风|[东西南北]{1,3}风|偏[东西南北]风|[-—])$/.test(wind)?str(wind):'';
         const h=num(humidity,/^(\d+(?:\.\d+)?)\s*%$/), p=rain==='无降水'?0:num(rain,/^(\d+(?:\.\d+)?)\s*mm$/);
         const ws=num(speed,/^(\d+(?:\.\d+)?)\s*m\s*\/\s*s$/);
+        if(temperature===null && p===null && ws===null && !description && !direction && (h===null||h>100))continue;
         out.set(stamp,{time:stamp,temperature,description:description||'',precipitation:p,windSpeed:ws,
             wind:direction,humidity:h!==null&&h<=100?h:null});
     }
@@ -371,4 +372,61 @@ export function parseReverseGeocode(raw, lat, lon) {
         country,
         admin: province,
     };
+}
+
+// Providers store forecast times as wall-clock ISO strings plus a fixed offset.
+// Parse the wall-clock as a UTC-shaped value for drawing only, so the host
+// timezone cannot move ticks or change the size of gaps.
+const FORECAST_HOUR = 3600000;
+function weatherSlotTime(time) {
+    if (typeof time!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(time))return NaN;
+    const ms=Date.parse(time+'Z');
+    return Number.isFinite(ms)&&new Date(ms).toISOString().slice(0,16)===time?ms:NaN;
+}
+export function futureWeatherSlots(summary, now=Date.now()) {
+    const offset=summary?.utcOffsetSeconds;
+    if(!Number.isFinite(offset))return [];
+    const from=Math.floor((now+offset*1000)/60000)*60000, to=from+24*FORECAST_HOUR;
+    const records=new Map();
+    for(const row of summary.hourly||[]) {
+        const ts=weatherSlotTime(row?.time);
+        if(ts>=from&&ts<=to&&!records.has(ts))records.set(ts,row);
+    }
+    return [...records].sort(([a],[b])=>a-b).map(([,row])=>row).slice(0,24);
+}
+export function weatherChart(summary, metric, now=Date.now()) {
+    if(!['temperature','precipitation'].includes(metric)||!Number.isFinite(summary?.utcOffsetSeconds))return null;
+    const rows=futureWeatherSlots(summary,now);
+    const rain=metric==='precipitation';
+    const samples=rows.map(row=>{
+        const value=row[metric], at=weatherSlotTime(row.time);
+        return {at,value:Number.isFinite(value)&&(!rain||value>=0)?value:null};
+    });
+    const known=samples.filter(p=>p.value!==null);
+    if(!known.length)return null;
+    const intervalHours=summary.hourlySource==='中央气象台 · 3小时'?3:1;
+    const interval=intervalHours*FORECAST_HOUR;
+    const from=Math.floor((now+summary.utcOffsetSeconds*1000)/60000)*60000, to=from+24*FORECAST_HOUR;
+    const series=[];
+    for(const sample of samples) {
+        if(sample.value===null)continue;
+        let tail=series.at(-1);
+        if(!tail||sample.at-tail.at(-1).at!==interval)series.push(tail=[]);
+        tail.push(sample);
+    }
+    const values=known.map(p=>p.value);
+    let low=rain?0:Math.floor(Math.min(...values)),high=Math.ceil(Math.max(...values));
+    if(high-low<3 && !rain){low-=1;high+=1;}
+    if(rain&&high<1)high=1;
+    return {from,to,low,high,intervalHours,known,series,
+        missing:samples.filter(p=>p.value===null).length+Math.max(0,Math.floor((samples.at(-1).at-samples[0].at)/interval)+1-samples.length)};
+}
+export function retainNmcHourly(summary, previous, now=Date.now()) {
+    if(summary.hourly.length||!summary.stationCode||previous?.stationCode!==summary.stationCode||
+        previous.queryCity!==summary.queryCity||previous.source!=='中央气象台')return;
+    const hourly=futureWeatherSlots(previous,now);
+    if(!hourly.length)return;
+    Object.assign(summary,{hourly,hourlySource:previous.hourlySource,hourlyCached:true,
+        hourlyFetchedAtMs:previous.hourlyFetchedAtMs??previous.updatedAtMs,
+        hourlyDiagnostic:'NMC_SAME_STATION_CACHE'});
 }
