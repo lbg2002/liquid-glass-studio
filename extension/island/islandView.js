@@ -973,7 +973,10 @@ export class IslandView {
             return Clutter.EVENT_PROPAGATE;
         });
 
-        agentClose?.connect('clicked', () => this._dismissRenderedCard(rec));
+        if (agentClose) {
+            this._watchManagedFocus(agentClose);
+            agentClose.connect('clicked', () => this._dismissRenderedCard(rec));
+        }
         const activateCard = () => {
             const target = rec.activity;
             if (!target)
@@ -1245,7 +1248,24 @@ export class IslandView {
         }
     }
 
+    _watchManagedFocus(actor) {
+        actor.connect('key-focus-in', () => {
+            const scroll = this._scrollView;
+            const adjustment = scroll?.vadjustment;
+            if (!actor.mapped || !scroll?.mapped || !adjustment || adjustment.page_size >= adjustment.upper)
+                return;
+            const [, y] = actor.get_transformed_position();
+            const [, height] = actor.get_transformed_size();
+            const [, top] = scroll.get_transformed_position();
+            const [, page] = scroll.get_transformed_size();
+            const delta = y < top ? y - top : Math.max(0, y + height - top - page);
+            if (delta) adjustment.set_value(Math.min(adjustment.upper - adjustment.page_size,
+                Math.max(adjustment.lower, adjustment.value + delta)));
+        });
+    }
+
     _wrapManagedButton(button) {
+        this._watchManagedFocus(button);
         button.remove_style_class_name('ls-island-mini-action');
         button.add_style_class_name('ls-agent-option');
         const text = button.get_child()?.clutter_text;
@@ -1366,6 +1386,7 @@ export class IslandView {
                     const entry = new St.Entry({hint_text:item.label, accessible_name:item.label,
                         style_class:'ls-island-reply-entry',can_focus:true,x_expand:true});
                     entry.clutter_text.set_max_length(120);
+                    if (rec.adaptive) this._watchManagedFocus(entry);
                     fields.set(item.id,entry);
                     rec.actionsBox.add_child(entry);
                 } else {
@@ -2110,8 +2131,13 @@ export class IslandView {
                 const height = actor => actor.visible ? actor.get_preferred_height(innerWidth)[1] / scale : 0;
                 // Keep the header and action buttons outside a long body's scroll region.
                 const essentials = Math.ceil(height(rec.bodyBtn) + height(rec.actionsBox)) + 32;
-                const maxBodyH = Math.max(24, stackBudget - essentials);
-                const bodyCss = 'max-height: ' + maxBodyH + 'px;';
+                const naturalBodyH = Math.ceil(height(rec.subLabel) + height(rec.agentRows) + height(rec.progressHit));
+                const font = Math.max(12, Math.min(26, Number(this._config?.islandCardFontSize) || 18));
+                // On a very short screen, the outer stack can scroll the whole
+                // card. Do not shrink a real prompt to a zero-height viewport.
+                const minBodyH = rec.agentScroll.visible ? Math.min(naturalBodyH, Math.max(42, Math.ceil(font * 1.9))) : 0;
+                const maxBodyH = Math.max(24, minBodyH, stackBudget - essentials);
+                const bodyCss = 'min-height: ' + minBodyH + 'px; max-height: ' + maxBodyH + 'px;';
                 if (rec.agentScroll.get_style() !== bodyCss) rec.agentScroll.set_style(bodyCss);
             }
             const css = 'width: ' + cardW + 'px; min-width: 0; max-width: ' + cardW + 'px;';
