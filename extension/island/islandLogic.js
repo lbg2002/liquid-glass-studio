@@ -594,6 +594,15 @@ export function idlePillActivity(config = {}, weather = null) {
 }
 
 // Presentation only: preserve real activity IDs, actions and selection.
+// measuredWidth is St's natural width plus the card's chrome, in logical pixels.
+// Round up in small buckets so sub-pixel font changes do not jitter the overlay.
+export function adaptiveAgentGeometry(configuredWidth, monitorWidth, scale, measuredWidth) {
+    const usable = Math.max(1, Math.floor((monitorWidth - 16) / Math.max(1, scale)));
+    const preferred = Math.max(256, Math.ceil(measuredWidth / 16) * 16);
+    const cardW = Math.min(configuredWidth, preferred, Math.max(1, usable - 48));
+    return {cardW, overlayW: Math.min(usable, cardW + 48)};
+}
+
 export function compactAgentGeometry(configuredWidth, monitorWidth, scale) {
     // 16 physical pixels outside the overlay; 44 logical pixels stack padding
     // plus a small rim/rounding allowance. Only applies to a progress-only stack.

@@ -23,6 +23,7 @@ import {
     resolveIslandCardStyle,
     selectToastActivities,
     isSingleProgressCard, agentProgressValue, compactAgentGeometry, hasDuplicateAgentTrack,
+    adaptiveAgentGeometry,
 } from './islandLogic.js';
 import {buildProgressCard, buildPillMeter} from './agentProgressUi.js';
 import {directActionId} from './activationLogic.js';
@@ -676,8 +677,9 @@ export class IslandView {
     }
 
     _createCardRecord(act) {
+        const adaptive = Boolean(act.agentGeneration);
         const root = new St.Widget({
-            style_class: 'ls-island-card-item ls-island-standard-size',
+            style_class: 'ls-island-card-item ' + (adaptive ? 'ls-agent-card-auto' : 'ls-island-standard-size'),
             layout_manager: new Clutter.BinLayout(),
             reactive: true,
             track_hover: true,
@@ -712,7 +714,7 @@ export class IslandView {
         });
         const fallbackIcon = new St.Icon({
             icon_name: 'audio-x-generic-symbolic',
-            icon_size: 34,
+            icon_size: adaptive ? 16 : 34,
             x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
         });
@@ -756,6 +758,18 @@ export class IslandView {
 
         topRow.add_child(titleLabel);
         topRow.add_child(tagLabel);
+        const agentClose = adaptive ? new St.Button({
+            style_class: 'ls-agent-progress-close',
+            child: new St.Icon({icon_name: 'window-close-symbolic', icon_size: 13}),
+            accessible_name: '关闭卡片', reactive: true, can_focus: true,
+            y_align: Clutter.ActorAlign.START, visible: false,
+        }) : null;
+        if (adaptive) {
+            titleLabel.clutter_text.single_line_mode = false;
+            titleLabel.clutter_text.line_wrap = true;
+            titleLabel.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+            topRow.add_child(agentClose);
+        }
 
         const midRow = new St.BoxLayout({
             style_class: 'ls-island-card-mid',
@@ -780,7 +794,7 @@ export class IslandView {
         midRow.add_child(timeLabel);
 
         textCol.add_child(topRow);
-        textCol.add_child(midRow);
+        if (!adaptive) textCol.add_child(midRow);
 
         const bodyBtn = new St.Button({
             style_class: 'ls-island-card-body-btn',
@@ -815,10 +829,22 @@ export class IslandView {
         progressHit.add_child(progressKnob);
 
         centerCol.add_child(bodyBtn);
-        centerCol.add_child(progressHit);
-        const agentRows=new St.BoxLayout({orientation:Clutter.Orientation.VERTICAL,
-            style_class:'ls-island-agent-rows',visible:false,x_expand:true});
-        centerCol.add_child(agentRows);
+        const agentRows = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL,
+            style_class: 'ls-island-agent-rows', visible: false, x_expand: true});
+        const agentBody = adaptive ? new St.BoxLayout({
+            orientation: Clutter.Orientation.VERTICAL, style_class: 'ls-agent-card-content', x_expand: true,
+        }) : centerCol;
+        if (adaptive) agentBody.add_child(midRow);
+        agentBody.add_child(progressHit);
+        agentBody.add_child(agentRows);
+        const agentScroll = adaptive ? new St.ScrollView({
+            hscrollbar_policy: St.PolicyType.NEVER, vscrollbar_policy: St.PolicyType.AUTOMATIC,
+            overlay_scrollbars: true, x_expand: true, visible: false,
+        }) : null;
+        if (agentScroll) {
+            agentScroll.set_child(agentBody);
+            centerCol.add_child(agentScroll);
+        }
 
         const rightBox = new St.BoxLayout({
             style_class: 'ls-island-card-right',
@@ -849,6 +875,10 @@ export class IslandView {
             glassLayer,
             contentBox,
             centerCol,
+            adaptive,
+            agentClose,
+            agentScroll,
+            midRow,
             agentRows,
             lensLayer,
             iconBtn,
@@ -939,6 +969,7 @@ export class IslandView {
             return Clutter.EVENT_PROPAGATE;
         });
 
+        agentClose?.connect('clicked', () => this._dismissRenderedCard(rec));
         const activateCard = () => {
             const target = rec.activity;
             if (!target)
@@ -1005,6 +1036,13 @@ export class IslandView {
         return rec;
     }
 
+    _dismissRenderedCard(rec) {
+        const target = rec.activity;
+        if (!target) return;
+        this._toastIds = this._toastIds.filter(id => id !== target.id);
+        this._callbacks.onDismissActivity?.(target);
+    }
+
     _updateCardRecord(rec, act) {
         rec.activity = act;
         const last = rec.last;
@@ -1014,13 +1052,12 @@ export class IslandView {
                 rec.compactProgress = buildProgressCard(() => {
                     const target = rec.activity;
                     if (!target?.canDismiss) return;
-                    this._toastIds = this._toastIds.filter(id => id !== target.id);
-                    this._callbacks.onDismissActivity?.(target);
+                    this._dismissRenderedCard(rec);
                 });
                 rec.root.insert_child_below(rec.compactProgress.box, rec.lensLayer);
             }
             if (rec.contentBox.visible) {
-                rec.root.remove_style_class_name('ls-island-standard-size');
+                rec.root.remove_style_class_name('ls-agent-card-auto');
                 rec.root.add_style_class_name('ls-agent-progress-surface');
                 rec.root.set_style('');
                 rec.root.x_align = Clutter.ActorAlign.CENTER;
@@ -1036,7 +1073,7 @@ export class IslandView {
             rec.contentBox.show();
             rec.root.x_align = Clutter.ActorAlign.FILL;
             rec.root.remove_style_class_name('ls-agent-progress-surface');
-            rec.root.add_style_class_name('ls-island-standard-size');
+            rec.root.add_style_class_name('ls-agent-card-auto');
             rec.root.set_style('');
             delete last.agentRows;
         }
@@ -1090,12 +1127,12 @@ export class IslandView {
             ? (act.body || act.subtitle || '')
             : (act.subtitle || act.body || '');
         const rich=Boolean(act.agentGeneration&&(act.agentInteraction||act.agentComponents?.length));
-        const multiLine = rich || (isNotif && (Number(this._config?.islandCardHeight) || 104) >= 84);
+        const multiLine = rec.adaptive || (isNotif && (Number(this._config?.islandCardHeight) || 104) >= 84);
         if (last.multiLine !== multiLine) {
             last.multiLine = multiLine;
             rec.subLabel.clutter_text.single_line_mode = !multiLine;
             rec.subLabel.clutter_text.line_wrap = multiLine;
-            rec.subLabel.clutter_text.ellipsize = rich ? Pango.EllipsizeMode.NONE : Pango.EllipsizeMode.END;
+            rec.subLabel.clutter_text.ellipsize = rec.adaptive ? Pango.EllipsizeMode.NONE : Pango.EllipsizeMode.END;
         }
         if (last.sub !== subText) {
             last.sub = subText;
@@ -1128,12 +1165,18 @@ export class IslandView {
         this._rebuildCardActions(rec, act);
         this._updateCardProgress(rec);
         this._syncCardKnob(rec);
+        if (rec.adaptive) {
+            rec.root.x_align = Clutter.ActorAlign.CENTER;
+            rec.agentClose.visible = Boolean(act.canDismiss);
+            rec.midRow.visible = Boolean(subText || rec.timeLabel.visible);
+            rec.agentScroll.visible = rec.midRow.visible || rec.progressHit.visible || rec.agentRows.visible;
+        }
     }
 
     _syncAgentRows(rec,act,rich){
         const components=rich?(act.agentComponents||[]):[];
-        const sig=JSON.stringify([rich,components,act.agentInteraction||'',act.body||'',act.subtitle||'',act.actions?.length||0,
-            act.accentHex||'',this._config?.islandCardWidth,this._config?.islandCardFontSize]);
+        const accent = this._config?.islandFollowAccent !== false ? act.accentHex : '';
+        const sig = JSON.stringify([rich, components, accent]);
         if(sig===rec.last.agentRows)return;
         rec.last.agentRows=sig;
         rec.agentRows.destroy_all_children();
@@ -1152,10 +1195,11 @@ export class IslandView {
             rec.rightBox.visible=false;
             rec.actionsBox.x_align=Clutter.ActorAlign.FILL;
             rec.actionsBox.y_align=Clutter.ActorAlign.START;
-            let rows=0;
-            const label=(text,cls='ls-island-card-sub')=>{
-                const actor=new St.Label({text,style_class:cls,x_expand:true});
-                actor.clutter_text.ellipsize=Pango.EllipsizeMode.END;
+            const label = (text, cls = 'ls-island-card-sub', wrap = true) => {
+                const actor = new St.Label({text, style_class: cls, x_expand: wrap});
+                actor.clutter_text.ellipsize = wrap ? Pango.EllipsizeMode.NONE : Pango.EllipsizeMode.END;
+                actor.clutter_text.line_wrap = wrap;
+                actor.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
                 return actor;
             };
             for(const item of components){
@@ -1164,35 +1208,30 @@ export class IslandView {
                     const row=new St.BoxLayout({style_class:'ls-island-agent-metric',x_expand:true});
                     row.add_child(label(item.label));
                     row.add_child(label(item.value,'ls-island-agent-value'));
-                    rec.agentRows.add_child(row);rows++;
+                    rec.agentRows.add_child(row);
                 }else if(item.type==='list'){
-                    for(const text of item.items){rec.agentRows.add_child(label('• '+text));rows++;}
+                    for(const text of item.items){rec.agentRows.add_child(label('• '+text));}
                 }else if(item.type==='checklist'){
-                    for(const entry of item.items){rec.agentRows.add_child(label((entry.done?'✓ ':'○ ')+entry.label));rows++;}
+                    for(const entry of item.items){rec.agentRows.add_child(label((entry.done?'✓ ':'○ ')+entry.label));}
                 }else if(item.type==='progress'){
                     const row=new St.BoxLayout({style_class:'ls-island-agent-metric'});
                     row.add_child(label(item.label||'进度'));
-                    row.add_child(label(Math.round(item.value*100)+'%','ls-island-agent-value'));
+                    row.add_child(label((item.value === 1 ? 100 : Math.min(99, Math.round(item.value * 100))) + '%',
+                        'ls-island-agent-value ls-agent-stable-percent', false));
                     rec.agentRows.add_child(row);
                     const bar=new St.Widget({style_class:'ls-island-agent-progress',layout_manager:new Clutter.FixedLayout(),x_expand:true,height:5});
                     const fill=new St.Widget({style_class:'ls-island-agent-fill',height:5});
-                    if(/^#[0-9a-fA-F]{6}$/.test(act.accentHex||''))fill.set_style('background-color: '+act.accentHex+';');
+                    if (/^#[0-9a-fA-F]{6}$/.test(accent || '')) fill.set_style('background-color: ' + accent + ';');
                     bar.add_child(fill);
                     const sync=()=>fill.set_width(Math.round(Math.max(0,bar.width)*item.value));
                     bar.connect('notify::width',sync);sync();
-                    rec.agentRows.add_child(bar);rows+=2;
+                    rec.agentRows.add_child(bar);
                 }else{
                     const text=label(item.value);
                     text.clutter_text.line_wrap=true;text.clutter_text.line_wrap_mode=Pango.WrapMode.WORD_CHAR;
-                    rec.agentRows.add_child(text);rows+=2;
+                    rec.agentRows.add_child(text);
                 }
             }
-            const font=Math.max(13,Number(this._config?.islandCardFontSize)||16);
-            const prompt=act.body||act.subtitle||'';
-            const charsPerLine=Math.max(12,Math.floor(((Number(this._config?.islandCardWidth)||640)-160)/font));
-            const promptLines=Math.max(1,Math.ceil(prompt.length/charsPerLine),prompt.split('\n').length);
-            const height=Math.min(620,Math.max(120,Math.ceil(68+promptLines*(font+6)+rows*(font+9)+((act.actions?.length||0)+(act.canDismiss?1:0))*42+(['input','form','multi'].includes(act.agentInteraction)?52:0)+40)));
-            rec.root.set_style('height: '+height+'px; min-height: '+height+'px; max-height: '+height+'px;');
         }else{
             if(rec.actionsBox!==rec.normalActionsBox){
                 rec.richActionsBox.destroy_all_children();
@@ -1200,9 +1239,17 @@ export class IslandView {
                 rec.actionsBox=rec.normalActionsBox;
                 rec.last.actionsSig=null;
             }
-            rec.rightBox.visible=true;
-            rec.root.set_style('');
+            rec.rightBox.visible = !rec.adaptive;
         }
+    }
+
+    _wrapManagedButton(button) {
+        const text = button.get_child()?.clutter_text;
+        if (!text) return;
+        text.single_line_mode = false;
+        text.line_wrap = true;
+        text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+        text.ellipsize = Pango.EllipsizeMode.NONE;
     }
 
     _rebuildCardActions(rec, act) {
@@ -1308,6 +1355,7 @@ export class IslandView {
             const fields = new Map();
             const submit = new St.Button({label:'提交', style_class:'ls-island-mini-action',
                 reactive:true, can_focus:true, x_expand:true});
+            if (rec.adaptive) this._wrapManagedButton(submit);
             for (const item of actions) {
                 if (form) {
                     const entry = new St.Entry({hint_text:item.label, accessible_name:item.label,
@@ -1318,6 +1366,7 @@ export class IslandView {
                 } else {
                     const toggle = new St.Button({label:'○  '+item.label,reactive:true,
                         can_focus:true,x_expand:true,style_class:'ls-island-mini-action ls-island-choice'});
+                    if (rec.adaptive) this._wrapManagedButton(toggle);
                     toggle.connect('clicked',()=>{
                         if (!selected.delete(item.id)) selected.add(item.id);
                         toggle.label=(selected.has(item.id)?'✓  ':'○  ')+item.label;
@@ -1350,6 +1399,10 @@ export class IslandView {
                 reactive: true,
                 can_focus: true,
             });
+            if (rec.adaptive) {
+                btn.x_expand = true;
+                this._wrapManagedButton(btn);
+            }
             btn.connect('clicked', () => {
                 const target = rec.activity;
                 if (!target)
@@ -1372,7 +1425,7 @@ export class IslandView {
             count++;
         }
 
-        if (canDismiss) {
+        if (canDismiss && !rec.adaptive) {
             const closeBtn = new St.Button({
                 style_class: 'ls-island-mini-close',
                 child: new St.Icon({icon_name: 'window-close-symbolic', icon_size: 13}),
@@ -1987,33 +2040,56 @@ export class IslandView {
         const panelH = Math.max(28, Math.round(Main.panel?.height || 32));
         const rawCardW = Math.max(360, Math.min(820, Number(this._config?.islandCardWidth) || 640));
         const cardH = Math.max(64, Math.min(160, Number(this._config?.islandCardHeight) || 104));
-        let overlayW = Math.min(rawCardW + 44, Math.max(300, monitor.width - 16));
-        // Bound each progress card to the monitor actually hosting this overlay.
         const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor || 1;
-        const {cardW: compactW, overlayW: compactOverlayW} = compactAgentGeometry(rawCardW, monitor.width, scale);
-        const compactOnly = this._cardMap.size > 0 && !this._toolWrap?.visible &&
-            !this._replyRow?.visible && !this._footerRow?.visible &&
-            [...this._cardMap.values()].every(rec => rec.compactProgress?.box.visible);
-        if (compactOnly) {
-            // The underlying normal overlay has a fixed min-width as well as a width.
-            // Constrain its chrome/input region too, not just the visible glass.
-            overlayW = compactOverlayW * scale;
-            const css = 'width: ' + compactOverlayW + 'px; min-width: 0; max-width: ' + compactOverlayW + 'px;';
-            if (this._overlay.get_style() !== css) this._overlay.set_style(css);
-        } else if (this._overlay.get_style()) {
-            this._overlay.set_style('');
-        }
-        for (const rec of this._cardMap.values()) {
-            if (rec.compactProgress?.box.visible) {
-                const css = 'width: ' + compactW + 'px;';
+        const workArea = layout.getWorkAreaForMonitor?.(monitor.index) || monitor;
+        const width = Math.min(workArea.width, monitor.width);
+        const availableHeight = Math.max(1, Math.floor((monitor.height - panelH -
+            (this._footerRow?.visible ? 44 : 14) - 24) / scale));
+        const scrollHeight = Math.min(Math.round(cardH * 4 + 68), availableHeight);
+        const stackBudget = scrollHeight - 44;
+        const {cardW: progressW} = compactAgentGeometry(rawCardW, width, scale);
+        const records = [...this._cardMap.values()];
+        const compactOnly = records.length > 0 && !this._toolWrap?.visible &&
+            !this._replyRow?.visible && !this._footerRow?.visible && records.every(rec => rec.adaptive);
+        let contentW = 0;
+        const naturalWidth = actor => actor.visible ? actor.get_preferred_width(-1)[1] / scale : 0;
+        const hasManaged = records.some(rec => rec.adaptive);
+        const availableW = Math.max(1, Math.floor((width - 16) / scale));
+        const normalWidth = Math.max(1, availableW - 48);
+        for (const rec of records) {
+            if (!rec.adaptive) {
+                // In a mixed stack only, fit an old-style card on unusually narrow displays.
+                const css = hasManaged && normalWidth < rawCardW - 2
+                    ? 'width: ' + normalWidth + 'px; min-width: 0; max-width: ' + normalWidth + 'px;' : '';
                 if (rec.root.get_style() !== css) rec.root.set_style(css);
+                continue;
             }
+            let cardW = progressW;
+            if (!rec.compactProgress?.box.visible) {
+                const content = Math.max(naturalWidth(rec.bodyBtn), naturalWidth(rec.subLabel),
+                    naturalWidth(rec.agentRows), naturalWidth(rec.actionsBox));
+                ({cardW} = adaptiveAgentGeometry(rawCardW, width, scale, content + 80));
+                const innerWidth = Math.max(1, (cardW - 80) * scale);
+                const height = actor => actor.visible ? actor.get_preferred_height(innerWidth)[1] / scale : 0;
+                // Keep the header and action buttons outside a long body's scroll region.
+                const essentials = Math.ceil(height(rec.bodyBtn) + height(rec.actionsBox)) + 32;
+                const maxBodyH = Math.max(24, stackBudget - essentials);
+                const bodyCss = 'max-height: ' + maxBodyH + 'px;';
+                if (rec.agentScroll.get_style() !== bodyCss) rec.agentScroll.set_style(bodyCss);
+            }
+            const css = 'width: ' + cardW + 'px; min-width: 0; max-width: ' + cardW + 'px;';
+            if (rec.root.get_style() !== css) rec.root.set_style(css);
+            contentW = Math.max(contentW, cardW);
         }
-        const footerReserve = this._footerRow?.visible ? 44 : 14;
-        const maxScrollH = Math.max(160, Math.min(Math.round(cardH * 4 + 68), monitor.height - panelH - footerReserve - 24));
-        if(this._scrollView && this._scrollHeightLimit!==maxScrollH) {
-            this._scrollHeightLimit=maxScrollH;
-            this._scrollView.set_style(`max-height: ${maxScrollH}px;`);
+        const overlayLogicalW = Math.min(availableW, compactOnly ? contentW + 48 : rawCardW + 44);
+        const overlayW = hasManaged ? overlayLogicalW * scale :
+            Math.min(rawCardW + 44, Math.max(300, monitor.width - 16));
+        const overlayCss = hasManaged
+            ? 'width: ' + overlayLogicalW + 'px; min-width: 0; max-width: ' + overlayLogicalW + 'px;' : '';
+        if (this._overlay.get_style() !== overlayCss) this._overlay.set_style(overlayCss);
+        if (this._scrollView && this._scrollHeightLimit !== scrollHeight) {
+            this._scrollHeightLimit = scrollHeight;
+            this._scrollView.set_style('max-height: ' + scrollHeight + 'px;');
         }
         if (Math.round(this._overlay.get_width()) !== Math.round(overlayW))
             this._overlay.set_width(overlayW);

@@ -273,6 +273,18 @@ export class DynamicStyle {
 .ls-island-card-center {
     spacing: 4px;
 }
+/* Managed cards use content allocation rather than the standard notification size. */
+.ls-agent-card-auto .ls-island-card-inner { padding: 10px 15px; spacing: 10px; }
+.ls-agent-card-auto .ls-island-card-icon-btn,
+.ls-agent-card-auto .ls-island-card-art { width: 30px; min-width: 30px; height: 30px; min-height: 30px; border-radius: 9px; }
+.ls-agent-card-auto .ls-island-card-icon-btn { margin-top: 1px; }
+.ls-agent-card-auto .ls-island-card-tag { max-width: 106px; padding: 2px 7px; }
+.ls-agent-card-auto .ls-island-card-title { max-height: ${Math.ceil(cardFontPx * 3.1)}px; }
+.ls-agent-card-auto .ls-island-card-center, .ls-agent-card-content { spacing: 6px; }
+.ls-agent-card-auto .ls-island-agent-rows { padding: 1px 0; }
+.ls-agent-card-auto .ls-island-mini-action { min-height: 34px; padding: 5px 9px; }
+.ls-agent-stable-percent { min-width: 44px; text-align: right; }
+
 /* Determinate agent progress: natural height, existing glass/lens and motion policy. */
 .ls-agent-progress-surface { width: ${Math.min(408, cardContentW)}px; }
 .ls-agent-progress-card-body { padding: 10px 17px 15px; spacing: 5px; }
