@@ -25,7 +25,7 @@ import {
     isSingleProgressCard, agentProgressValue, compactAgentGeometry, hasDuplicateAgentTrack,
     adaptiveAgentGeometry,
 } from './islandLogic.js';
-import {buildProgressCard, buildPillMeter} from './agentProgressUi.js';
+import {buildProgressCard, buildPillMeter, fitManagedText} from './agentProgressUi.js';
 import {directActionId} from './activationLogic.js';
 import { IslandToolsPanel } from './islandToolsPanel.js';
 import {solarPhase, solarPalette, weatherEdge, weatherIcon} from './weatherModel.js';
@@ -773,13 +773,14 @@ export class IslandView {
 
         const midRow = new St.BoxLayout({
             style_class: 'ls-island-card-mid',
-            y_align: Clutter.ActorAlign.CENTER,
+            orientation: adaptive ? Clutter.Orientation.VERTICAL : Clutter.Orientation.HORIZONTAL,
+            y_align: adaptive ? Clutter.ActorAlign.FILL : Clutter.ActorAlign.CENTER,
         });
         const subLabel = new St.Label({
             text: '',
             style_class: 'ls-island-card-sub',
             x_expand: true,
-            y_align: Clutter.ActorAlign.CENTER,
+            y_align: adaptive ? Clutter.ActorAlign.FILL : Clutter.ActorAlign.CENTER,
         });
         subLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         subLabel.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
@@ -2077,12 +2078,35 @@ export class IslandView {
             }
             let cardW = progressW;
             if (rec.compactProgress?.box.visible) {
-                rec.compactProgress.limitNote(Math.max(24, stackBudget - 96));
+                rec.compactProgress.limitNote(Math.max(24, stackBudget - 96), (cardW - 38) * scale);
             } else {
                 const content = Math.max(naturalWidth(rec.bodyBtn), naturalWidth(rec.subLabel),
                     naturalWidth(rec.agentRows), naturalWidth(rec.actionsBox));
                 ({cardW} = adaptiveAgentGeometry(rawCardW, width, scale, content + 80));
-                const innerWidth = Math.max(1, (cardW - 80) * scale);
+                const innerWidth = Math.max(1, (cardW - 72) * scale);
+                if (rec.midRow.visible) fitManagedText(rec.subLabel, innerWidth - 2 * scale);
+                const nonTitleWidth = rec.bodyBtn.get_children().slice(1).reduce((sum, actor) =>
+                    sum + (actor.visible ? Math.min(actor.get_preferred_width(-1)[1],
+                        (actor === rec.tagLabel ? 106 : 30) * scale) + 8 * scale : 0), 0);
+                fitManagedText(rec.titleLabel, innerWidth - nonTitleWidth,
+                    Math.ceil((Number(this._config?.islandCardFontSize) || 18) * 3.1 * scale));
+                for (const row of rec.agentRows.get_children()) {
+                    if (row instanceof St.Label) {
+                        fitManagedText(row, innerWidth - 2 * scale);
+                    } else if (row.has_style_class_name?.('ls-island-agent-metric')) {
+                        const [left, right] = row.get_children();
+                        if (right?.has_style_class_name('ls-agent-stable-percent')) {
+                            fitManagedText(left, innerWidth - 56 * scale);
+                        } else {
+                            fitManagedText(left, (innerWidth - 10 * scale) / 2);
+                            fitManagedText(right, (innerWidth - 10 * scale) / 2);
+                        }
+                    }
+                }
+                for (const actor of rec.actionsBox.get_children()) {
+                    if (actor.has_style_class_name?.('ls-agent-option'))
+                        fitManagedText(actor.get_child(), innerWidth - 20 * scale);
+                }
                 const height = actor => actor.visible ? actor.get_preferred_height(innerWidth)[1] / scale : 0;
                 // Keep the header and action buttons outside a long body's scroll region.
                 const essentials = Math.ceil(height(rec.bodyBtn) + height(rec.actionsBox)) + 32;

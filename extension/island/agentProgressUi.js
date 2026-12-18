@@ -3,6 +3,31 @@ import Clutter from 'gi://Clutter';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 
+const wrappedGeometry = new WeakMap();
+
+// Horizontal St containers may allocate only an unconstrained single line.
+// Use the already themed Pango layout at the computed content width. Do not
+// mutate the live layout or resize an actor when its allocation is unchanged.
+export function fitManagedText(label, width, maximum = Infinity) {
+    const text = label?.clutter_text;
+    if (!text?.line_wrap || !label.visible) return;
+    width = Math.max(1, Math.floor(width));
+    label.ensure_style?.();
+    const font = text.font_name;
+    const previous = wrappedGeometry.get(label);
+    if (previous && previous.width === width && previous.text === label.text &&
+        previous.font === font && previous.maximum === maximum) return;
+    const layout = text.get_layout().copy();
+    layout.set_wrap(Pango.WrapMode.WORD_CHAR);
+    layout.set_ellipsize(Pango.EllipsizeMode.NONE);
+    layout.set_width(width * Pango.SCALE);
+    layout.set_height(-1);
+    const [, measured] = layout.get_pixel_size();
+    const height = Math.min(Math.ceil(measured), maximum);
+    if (height !== previous?.height) label.set_height(height);
+    wrappedGeometry.set(label, {width, text: label.text, font, maximum, height});
+}
+
 function track(className) {
     const fill = new St.Widget({style_class: 'ls-agent-track-fill', x_expand: true, y_expand: true});
     const rail = new St.Bin({style_class: className, x_expand: true, child: fill, clip_to_allocation: true});
@@ -86,9 +111,10 @@ export function buildProgressCard(onClose) {
     box.add_child(line);
     const bar = track('ls-agent-card-track');
     box.add_child(bar.rail);
-    return {box, limitNote(maxHeight) {
+    return {box, limitNote(maxHeight, noteWidth) {
         const css = 'max-height: ' + maxHeight + 'px;';
         if (noteScroll.get_style() !== css) noteScroll.set_style(css);
+        if (noteScroll.visible) fitManagedText(body, noteWidth);
     }, update(activity, value, accent) {
         const label = activity.agentComponents[0].label || '进度';
         write(title, activity.title);
