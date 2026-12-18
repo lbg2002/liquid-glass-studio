@@ -51,9 +51,14 @@ try:
             call('card','update','--file',str(card),env=env)
             row=call('activity','list')['activities'][0]
             assert row['components'][0]['value']==value and 'progress' not in row
+        time.sleep(.31)
+        card.write_text(json.dumps({'id':payload['id'],'progress':.68,'components':stage(.68)}))
+        call('card','update','--file',str(card),env=env)
+        row=call('activity','list')['activities'][0]
+        assert row['progress']==row['components'][0]['value']==.68
         call('activity','finish',payload['id'],'--title','完成',env=env)
         row=call('activity','list')['activities'][0]
-        assert row['kind']=='status' and row['progress']==1 and row['components'][0]['value']==.65
+        assert row['kind']=='status' and row['progress']==1 and row['components'][0]['value']==.68
         call('activity','clear',payload['id'],env=env)
     print('AGENT_PROGRESS_CLI_ROUNDTRIP_OK')
     print('AGENT_DBUS_ROUNDTRIP_OK')

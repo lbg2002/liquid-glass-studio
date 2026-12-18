@@ -22,7 +22,7 @@ import {
     pushToastId,
     resolveIslandCardStyle,
     selectToastActivities,
-    isSingleProgressCard, agentProgressValue, compactAgentGeometry,
+    isSingleProgressCard, agentProgressValue, compactAgentGeometry, hasDuplicateAgentTrack,
 } from './islandLogic.js';
 import {buildProgressCard, buildPillMeter} from './agentProgressUi.js';
 import {directActionId} from './activationLogic.js';
@@ -1462,7 +1462,7 @@ export class IslandView {
             this._applyCardProgressVisuals(rec, frac, pos, true);
             return;
         }
-        if (typeof act.progress === 'number' && Number.isFinite(act.progress)) {
+        if (typeof act.progress === 'number' && Number.isFinite(act.progress) && !hasDuplicateAgentTrack(act)) {
             rec.progressHit.visible = true;
             this._applyCardProgressVisuals(rec, Math.max(0, Math.min(1, act.progress)), 0, false);
             return;

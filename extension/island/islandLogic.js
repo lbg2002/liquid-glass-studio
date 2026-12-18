@@ -612,6 +612,15 @@ export function isSingleProgressCard(a) {
         a.agentComponents[0].value >= 0 && a.agentComponents[0].value <= 1);
 }
 
+// The generic track has no separate phase name. If a rich component already
+// renders the very same value, suppress only the generic duplicate; never
+// discard named components (even two stages at the same percentage).
+export function hasDuplicateAgentTrack(a) {
+    return Boolean(a?.agentGeneration && Number.isFinite(a.progress) &&
+        a.agentComponents?.some(item => item.type === 'progress' &&
+            Number.isFinite(item.value) && Math.abs(item.value - a.progress) < 1e-9));
+}
+
 export function agentProgressValue(a) {
     if (!a?.agentGeneration || a.agentAggregate || a.agentInteraction || a.actions?.length ||
         !['progress', 'status'].includes(a.kind)) return null;

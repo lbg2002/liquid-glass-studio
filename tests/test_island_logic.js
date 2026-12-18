@@ -21,7 +21,7 @@ import {
     idleSignatureColor,
     selectPrimaryActivity,
     agentPillPresentation,
-    isSingleProgressCard, agentProgressValue, compactAgentGeometry,
+    isSingleProgressCard, agentProgressValue, compactAgentGeometry, hasDuplicateAgentTrack,
     selectToastActivities,
     shouldRelocateClock,
     shouldToastDbusActivity,
@@ -375,6 +375,15 @@ for (const [monitor,scale,card,outer] of [[1920,1,408,456],[360,1,296,344],[720,
     assert(bounds.cardW===card && bounds.overlayW===outer && bounds.overlayW*scale<=monitor-16,
         'current monitor bounds ' + monitor + '/' + scale);
 }
+const dual=componentProgress(.68,{progress:.68});
+assert(hasDuplicateAgentTrack(dual) && isSingleProgressCard(dual) && agentProgressValue(dual)===.68,
+    'top-level and component 68% represent the same progress in the pill and card');
+const rich={...dual,agentComponents:[...dual.agentComponents,{type:'metric',label:'Tests',value:'3/5'},
+    {type:'progress',label:'第二阶段',value:.68}]};
+assert(!isSingleProgressCard(rich) && hasDuplicateAgentTrack(rich) &&
+    rich.agentComponents.filter(item=>item.type==='progress').length===2,'keep both named stage meters; hide only generic copy');
+assert(!hasDuplicateAgentTrack({...dual,progress:.24}), 'different total and phase values both survive in generic rich cards');
+assert(!hasDuplicateAgentTrack({...dual,agentGeneration:undefined}), 'untouched non-agent meter');
 print('AGENT_PROGRESS_PRESENTATION_OK');
 
 assert(resolveAutomationOverrides({islandFocusApps:'Wps, Code'},{focusIds:['code']}).suppressNonCriticalToast,'focus case');
