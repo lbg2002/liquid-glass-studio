@@ -144,3 +144,19 @@ assert(futureWeatherSlots(mid,Date.parse('2026-12-18T14:30:00Z')).length===3&&
     weatherChart(mid,'temperature',Date.parse('2026-12-18T14:30:00Z')).series.length===2,
     'other provider valid hourly times, stable duplicates, missing temperature splits');
 print('WEATHER_CHART_MODEL_OK');
+
+import {weatherTrend} from '../extension/island/weatherModel.js';
+const combo=weatherTrend(chartWeather,stamp);
+assert(combo.from===combo.temperature.from&&combo.from===combo.rain.from&&combo.to===combo.rain.to&&
+    combo.rain.hasZero&&combo.temperature.series.length===2&&combo.rain.missing===1,
+    'dual axes share time and preserve separate data availability');
+const rainMissing={...chartWeather,hourly:chartWeather.hourly.map(x=>({...x,precipitation:null}))};
+const missingRainTrend=weatherTrend(rainMissing,stamp);
+assert(missingRainTrend.temperature&&!missingRainTrend.rain,'missing rain leaves no fabricated axis or zero');
+const noRain={...chartWeather,hourly:chartWeather.hourly.map(x=>({...x,temperature:-5,precipitation:0}))};
+const dryTrend=weatherTrend(noRain,stamp);
+assert(dryTrend.temperature.high<0&&dryTrend.rain.low===0&&dryTrend.rain.high>0&&
+    dryTrend.rain.hasZero&&dryTrend.rain.known.every(x=>x.value===0),'negative temperatures use independent scale from all-zero rain');
+const rainOnly={...chartWeather,hourly:chartWeather.hourly.map(x=>({...x,temperature:null}))};
+assert(!weatherTrend(rainOnly,stamp).temperature&&weatherTrend(rainOnly,stamp).rain,'keep useful rain-only view');
+print('WEATHER_DUAL_AXIS_OK');

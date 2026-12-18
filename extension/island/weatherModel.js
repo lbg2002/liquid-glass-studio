@@ -421,6 +421,17 @@ export function weatherChart(summary, metric, now=Date.now()) {
     return {from,to,low,high,intervalHours,known,series,
         missing:samples.filter(p=>p.value===null).length+Math.max(0,Math.floor((samples.at(-1).at-samples[0].at)/interval)+1-samples.length)};
 }
+export function weatherTrend(summary, now=Date.now()) {
+    const temperature=weatherChart(summary,'temperature',now);
+    const rain=weatherChart(summary,'precipitation',now);
+    if(!temperature&&!rain)return null;
+    // Keep all markers off the plot bottom for temperatures. That baseline
+    // belongs to the rain axis; a genuine zero rain still draws a baseline dot.
+    if(temperature)temperature.low-=.5;
+    if(rain)rain.hasZero=rain.known.some(p=>p.value===0);
+    const {from,to}=temperature??rain;
+    return {from,to,temperature,rain};
+}
 export function retainNmcHourly(summary, previous, now=Date.now()) {
     if(summary.hourly.length||!summary.stationCode||previous?.stationCode!==summary.stationCode||
         previous.queryCity!==summary.queryCity||previous.source!=='中央气象台')return;

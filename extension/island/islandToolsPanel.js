@@ -8,7 +8,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {formatMs, idleWeatherColor} from './islandLogic.js';
-import {daylightPercent,trendBars,rideWindow,forecastMode,weatherIcon,solarPhase,solarPalette,weatherDisplayCondition,weatherChart,futureWeatherSlots} from './weatherModel.js';
+import {daylightPercent,trendBars,rideWindow,forecastMode,weatherIcon,solarPhase,solarPalette,weatherDisplayCondition,weatherTrend,futureWeatherSlots} from './weatherModel.js';
 
 const TOOL_SPECS = [
     {id: 'pomodoro', icon: 'alarm-symbolic', tip: '番茄专注', check: c => c.islandEnableQuickTools !== false},
@@ -38,7 +38,7 @@ export class IslandToolsPanel {
         this._calcExpr = '';
         this._scratchDraft = null;
         this._pinnedWins = new Set();
-        this._weatherView = 'temperature';
+        this._weatherView = 'trend';
         this._toolButtons = new Map();
 
         this._strip = new St.BoxLayout({
@@ -603,78 +603,99 @@ export class IslandToolsPanel {
         this._panel.add_child(hero);
     }
 
-    _addForecastChart(w, metric, layout) {
-        const chart=weatherChart(w,metric);
-        if(!chart){
-            const label=new St.Label({text:metric==='temperature'?'本站暂无可绘制的气温数据':'本站暂无可绘制的降水量数据',
-                style_class:'ls-island-tool-sub',x_align:Clutter.ActorAlign.CENTER});
-            this._panel.add_child(label);
+
+    _addForecastChart(w, layout) {
+        const trend=weatherTrend(w);
+        if(!trend){
+            this._panel.add_child(new St.Label({text:'本站暂无可绘制的气温或降水数据',
+                style_class:'ls-island-tool-sub',x_align:Clutter.ActorAlign.CENTER}));
             return;
         }
-        const rain=metric==='precipitation',unit=rain?'mm':'°C';
+        const {temperature,rain,from,to}=trend;
+        const legend=new St.BoxLayout({style_class:'ls-weather-chart-legend',x_expand:true});
+        legend.add_child(new St.Label({text:'━ 气温 °C'+(temperature?'':' · 未报'),style_class:'ls-weather-axis-temp'}));
+        legend.add_child(new St.Label({text:'当地时间'+(temperature?.missing||rain?.missing?' · 缺测留空':''),
+            style_class:'ls-weather-chart-time',x_expand:true,x_align:Clutter.ActorAlign.CENTER}));
+        legend.add_child(new St.Label({text:'▮ 降水 mm'+(!rain?' · 未报':rain.hasZero?' · 圆点为 0':''),
+            style_class:'ls-weather-axis-rain'}));
+        this._panel.add_child(legend);
         const plot=new St.DrawingArea({style_class:'ls-weather-plot',x_expand:true,height:layout.chartHeight,
-            accessible_name:(rain?'降水量柱状图':'气温折线图')+'；完整数值见分时详情'});
+            accessible_name:'当地时间的气温折线与降水柱；左轴摄氏度、右轴毫米，缺测留空。完整数值见分时详情。'});
         plot.connect('repaint',()=>{
             const [width,height]=plot.get_surface_size();
             const cr=plot.get_context();
             try {
                 const color=plot.get_theme_node().get_foreground_color();
                 const ink=(alpha=1)=>cr.setSourceRGBA(color.red/255,color.green/255,color.blue/255,alpha);
-                const accent=()=>rain?cr.setSourceRGB(.19,.67,.84):cr.setSourceRGB(.96,.57,.19);
-                const left=44,right=width-14,top=13,bottom=height-38;
+                const warm=(alpha=1)=>cr.setSourceRGBA(.96,.57,.19,alpha);
+                const blue=(alpha=1)=>cr.setSourceRGBA(.12,.64,.83,alpha);
+                const left=42,right=width-42,top=13,bottom=height-38;
                 if(right<left+20||bottom<top+20)return;
-                const px=at=>left+(right-left)*(at-chart.from)/(chart.to-chart.from);
-                const py=value=>bottom-(bottom-top)*(value-chart.low)/(chart.high-chart.low);
+                const px=at=>left+(right-left)*(at-from)/(to-from);
+                const position=(axis,value)=>bottom-(bottom-top)*(value-axis.low)/(axis.high-axis.low);
                 const HOUR=3600000;
                 cr.selectFontFace('sans-serif',Cairo.FontSlant.NORMAL,Cairo.FontWeight.NORMAL);
                 cr.setFontSize(12);
                 for(let i=0;i<3;i++){
-                    const value=chart.low+(chart.high-chart.low)*i/2, y=py(value);
+                    const y=bottom-(bottom-top)*i/2;
                     cr.setLineWidth(1);ink(.2);cr.moveTo(left,y);cr.lineTo(right,y);cr.stroke();
-                    ink(.82);cr.moveTo(5,y+4);cr.showText(String(+value.toFixed(1)));
+                    if(temperature){
+                        const value=temperature.low+(temperature.high-temperature.low)*i/2;
+                        ink(.92);cr.moveTo(7,y+4);cr.showText(String(+value.toFixed(1)));
+                    }
+                    if(rain){
+                        const value=rain.low+(rain.high-rain.low)*i/2;
+                        ink(.92);cr.moveTo(right+9,y+4);cr.showText(String(+value.toFixed(1)));
+                    }
                 }
                 const step=(width<410?6:4)*HOUR;
-                const midnight=Math.floor(chart.from/(24*HOUR))*24*HOUR;
-                const first=midnight+Math.ceil((chart.from-midnight)/step)*step;
-                for(let at=first;at<=chart.to;at+=step){
+                const day=Math.floor(from/(24*HOUR))*24*HOUR;
+                const first=day+Math.ceil((from-day)/step)*step;
+                for(let at=first;at<=to;at+=step){
                     const x=px(at),local=new Date(at).toISOString();
                     cr.setLineWidth(1);ink(.16);cr.moveTo(x,top);cr.lineTo(x,bottom);cr.stroke();
-                    const tx=Math.max(left-12,Math.min(right-29,x-15));
-                    ink(.87);cr.moveTo(tx,bottom+16);cr.showText(local.slice(11,16));
-                    if(local.slice(11,16)==='00:00'){ cr.moveTo(tx,bottom+31);cr.showText(local.slice(5,10)); }
+                    const tx=Math.max(left-12,Math.min(right-27,x-15));
+                    ink(.88);cr.moveTo(tx,bottom+16);cr.showText(local.slice(11,16));
+                    if(local.slice(11,16)==='00:00'){cr.moveTo(tx,bottom+31);cr.showText(local.slice(5,10));}
                 }
-                accent();
-                if(rain) {
-                    const bar=Math.min(20,Math.max(3,(right-left)*chart.intervalHours/24*.36));
-                    for(const {at,value} of chart.known){
-                        const x=px(at),y=py(value);
+                if(temperature?.low<0&&temperature.high>0){
+                    const zero=position(temperature,0);
+                    warm(.7);cr.setLineWidth(1);
+                    for(let x=left;x<right;x+=7){cr.moveTo(x,zero);cr.lineTo(Math.min(x+3,right),zero);}
+                    cr.stroke();
+                }
+                if(rain){
+                    blue(.83);
+                    const bar=Math.min(20,Math.max(3,(right-left)*rain.intervalHours/24*.42));
+                    for(const {at,value} of rain.known){
+                        const x=px(at),y=position(rain,value);
                         if(value===0){cr.arc(x,bottom,2.8,0,Math.PI*2);cr.fill();}
                         else {const x0=Math.max(left,x-bar/2);cr.rectangle(x0,y,Math.min(right,x+bar/2)-x0,Math.max(1,bottom-y));cr.fill();}
                     }
-                }else{
-                    cr.setLineWidth(2.3);
-                    for(const line of chart.series){
+                }
+                if(temperature){
+                    warm();
+                    cr.setLineWidth(2.4);
+                    for(const line of temperature.series){
                         for(let i=0;i<line.length;i++){
                             const {at,value}=line[i];
-                            if(i===0)cr.moveTo(px(at),py(value));else cr.lineTo(px(at),py(value));
+                            if(i===0)cr.moveTo(px(at),position(temperature,value));
+                            else cr.lineTo(px(at),position(temperature,value));
                         }
                         cr.stroke();
-                        for(const {at,value} of line){cr.arc(px(at),py(value),3.1,0,Math.PI*2);cr.fill();}
+                        for(const {at,value} of line){cr.arc(px(at),position(temperature,value),3.1,0,Math.PI*2);cr.fill();}
                     }
                 }
-            } finally {
+            }finally{
                 cr.$dispose();
             }
         });
-        const title=rain?'降水量 / '+unit:'气温 / '+unit;
-        const hint=[title,'当地时间',rain?'圆点表示 0':'',chart.missing?'缺测留空':''].filter(Boolean).join('   ·   ');
-        this._panel.add_child(new St.Label({text:hint,style_class:'ls-weather-chart-title'}));
         this._panel.add_child(plot);
     }
 
     _addForecastSwitch() {
         const menu=new St.BoxLayout({style_class:'ls-weather-view-switch',x_expand:true});
-        for(const [id,name] of [['temperature','气温'],['precipitation','降水'],['detail','分时详情']]){
+        for(const [id,name] of [['trend','趋势图'],['detail','分时详情']]){
             const button=this._makePill(name,this._weatherView===id,()=>{
                 this._weatherView=id;
                 this.refresh();
@@ -751,7 +772,7 @@ export class IslandToolsPanel {
                 empty.clutter_text.line_wrap=true;
                 this._panel.add_child(empty);
             }else if(!days&&this._weatherView!=='detail'){
-                this._addForecastChart(w,this._weatherView,layout);
+                this._addForecastChart(w,layout);
             }else{
             const sc=new St.ScrollView({hscrollbar_policy:St.PolicyType.AUTOMATIC,vscrollbar_policy:St.PolicyType.NEVER,overlay_scrollbars:true,x_expand:true});
             const strip=new St.BoxLayout({style_class:'ls-island-weather-forecast'});

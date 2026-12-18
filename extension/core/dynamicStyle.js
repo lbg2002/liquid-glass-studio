@@ -553,7 +553,11 @@ export class DynamicStyle {
 .ls-weather-metric-label { color: ${fgMuted}; font-size: 12px; }
 .ls-weather-metric-value { color: ${fgPrimary}; font-size: 14px; font-weight: 600; }
 .ls-weather-plot { background-color: ${chipBg}; border-radius: 9px; color: ${fgPrimary}; }
-.ls-weather-chart-title { color: ${fgMuted}; font-size: 12px; padding: 0 2px; }
+.ls-weather-chart-legend { spacing: 4px; padding: 0 3px; }
+.ls-weather-chart-legend StLabel { font-size: 12px; }
+.ls-weather-axis-temp, .ls-weather-axis-rain { font-weight: 700; color: ${fgPrimary}; }
+.ls-weather-chart-time { color: ${fgMuted}; }
+
 .ls-weather-view-switch { spacing: 6px; padding: 1px 0; }
 .ls-weather-short { spacing: 3px; padding-top: 4px; padding-bottom: 4px; }
 .ls-weather-short .ls-weather-overview { padding: 1px 0; }
