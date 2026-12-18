@@ -210,6 +210,7 @@ export class IslandToolsPanel {
         this._renderedTool = this._activeTool;
         this._restoreWeatherViewFocus=this._activeTool==='weather'?global.stage.get_key_focus()?._weatherViewId:null;
         this._panel.destroy_all_children();
+        if(this._activeTool!=='weather')this._panel.remove_style_class_name('ls-weather-short');
         this._panel.visible = true;
 
         if (this._activeTool === 'pomodoro')
@@ -555,7 +556,7 @@ export class IslandToolsPanel {
         const area=monitor?(Main.layoutManager.getWorkAreaForMonitor?.(monitor.index)||monitor):null;
         const width=Math.min(Number(this._config.islandCardWidth)||640,(area?.width||640)/scale-60);
         const height=(area?.height||720)/scale;
-        return {compact:width<500, short:height<600, chartHeight:Math.max(108,Math.min(190,Math.round(height*.31)))*scale};
+        return {compact:width<500, short:height<460, chartHeight:Math.max(100,Math.min(190,Math.round(height*.31)))*scale};
     }
 
     _addWeatherHero(w, mode, layout, fmt, icon) {
@@ -565,10 +566,12 @@ export class IslandToolsPanel {
             y_align:Clutter.ActorAlign.CENTER});
         main.add_child(icon(w.iconName==='weather-severe-alert-symbolic'?'weather-few-clouds-symbolic':
             w.iconName||'weather-few-clouds-symbolic',current?(layout.compact?38:48):28));
-        const copy=new St.BoxLayout({orientation:Clutter.Orientation.VERTICAL,y_align:Clutter.ActorAlign.CENTER});
+        const inline=!current&&layout.short;
+        const copy=new St.BoxLayout({orientation:inline?Clutter.Orientation.HORIZONTAL:Clutter.Orientation.VERTICAL,y_align:Clutter.ActorAlign.CENTER});
         copy.add_child(new St.Label({text:fmt(w.temperatureC,'°C'),
             style_class:current?(layout.compact?'ls-weather-current-temp compact':'ls-weather-current-temp'):'ls-island-weather-temp'}));
-        copy.add_child(new St.Label({text:weatherDisplayCondition(w),style_class:'ls-weather-condition'}));
+        if(inline)copy.add_child(new St.Label({text:'  '+weatherDisplayCondition(w),style_class:'ls-weather-condition',y_align:Clutter.ActorAlign.CENTER}));
+        else copy.add_child(new St.Label({text:weatherDisplayCondition(w),style_class:'ls-weather-condition'}));
         main.add_child(copy);
         const hero=new St.BoxLayout({style_class:current?'ls-weather-current-box':'ls-weather-overview',
             orientation:current&&layout.compact?Clutter.Orientation.VERTICAL:Clutter.Orientation.HORIZONTAL,x_expand:true});
@@ -704,6 +707,8 @@ export class IslandToolsPanel {
         const fmt=(n,unit='')=>Number.isFinite(n)?n+unit:'—';
         const icon=(name,size)=>new St.Icon({icon_name:name,icon_size:size,style:'color: '+idleWeatherColor(name)+';'});
         const layout=this._weatherLayout();
+        if(layout.short)this._panel.add_style_class_name('ls-weather-short');
+        else this._panel.remove_style_class_name('ls-weather-short');
         const mode=this._weatherMode==='ride'?'ride':forecastMode(this._weatherMode||this._config.islandWeatherCardMode||'auto',w);
         this._addWeatherHero(w,mode,layout,fmt,icon);
         const tabs=new St.BoxLayout({style_class:'ls-island-tool-row'});
@@ -754,7 +759,7 @@ export class IslandToolsPanel {
                 const col=new St.BoxLayout({orientation:Clutter.Orientation.VERTICAL,style_class:'ls-island-weather-column'});
                 col.add_child(label(days?item.date.slice(5):((item.time.slice(0,10)!==data[0].time.slice(0,10)?'次日 ':'')+item.time.slice(11,16))));
                 const name=weatherIcon(item.description||'');
-                col.add_child(icon(name,24));
+                col.add_child(icon(name,layout.short?18:24));
                 col.add_child(label(item.description||'—'));
                 col.add_child(label(days?fmt(item.high,'°')+' / '+fmt(item.low,'°'):fmt(item.temperature,'°'),'ls-island-weather-value'));
                 if(days)col.add_child(label(item.nightDescription||''));

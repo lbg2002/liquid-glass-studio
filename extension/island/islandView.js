@@ -2067,6 +2067,17 @@ export class IslandView {
         const width = Math.min(workArea.width, monitor.width);
         const top = Math.max(workArea.y, monitor.y + panelH);
         const bottom = Math.min(workArea.y + workArea.height, monitor.y + monitor.height);
+        // On a short monitor, reserve the visible surface for the selected
+        // weather tool. Notification records stay intact and reappear on close.
+        const focusWeather=(bottom-top)/scale<460 && this._mode==='expanded' && this._tools?.activeTool==='weather';
+        if(focusWeather||this._weatherHadStackPriority){
+            const visible=!focusWeather&&this._cardMap.size>0;
+            if (this._scrollView.visible!==visible)this._scrollView.visible=visible;
+            const footer=visible&&this._mode==='expanded'&&this._unreadNotifCount>1;
+            if (this._footerRow.visible!==footer)this._footerRow.visible=footer;
+        }
+        this._weatherHadStackPriority=focusWeather;
+
         const chrome = [this._tools?.stripActor, this._toolWrap, this._replyRow, this._footerRow]
             .filter(actor => actor?.visible);
         const extras = hasManaged ? chrome.reduce((sum, actor) =>

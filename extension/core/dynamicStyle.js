@@ -555,6 +555,14 @@ export class DynamicStyle {
 .ls-weather-plot { background-color: ${chipBg}; border-radius: 9px; color: ${fgPrimary}; }
 .ls-weather-chart-title { color: ${fgMuted}; font-size: 12px; padding: 0 2px; }
 .ls-weather-view-switch { spacing: 6px; padding: 1px 0; }
+.ls-weather-short { spacing: 3px; padding-top: 4px; padding-bottom: 4px; }
+.ls-weather-short .ls-weather-overview { padding: 1px 0; }
+.ls-weather-short .ls-island-weather-column { padding: 3px 4px; spacing: 2px; }
+.ls-weather-short .ls-island-weather-forecast { padding: 1px 0; }
+.ls-weather-short .ls-weather-current-box { padding: 4px 0; spacing: 6px; }
+.ls-weather-short .ls-weather-metric { padding: 3px 5px; }
+.ls-weather-short .ls-weather-metric-group { spacing: 3px; }
+
 .ls-island-weather-temp { font-size: 25px; font-weight: 700; }
 .ls-island-weather-forecast { spacing: 5px; padding: 4px 0; }
 .ls-island-weather-column { min-width: 66px; padding: 7px 5px; spacing: 5px; border-radius: 12px; background-color: rgba(126,160,197,0.11); }
