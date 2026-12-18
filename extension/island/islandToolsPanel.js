@@ -760,8 +760,12 @@ export class IslandToolsPanel {
                 col.add_child(label(days?item.date.slice(5):((item.time.slice(0,10)!==data[0].time.slice(0,10)?'次日 ':'')+item.time.slice(11,16))));
                 const name=weatherIcon(item.description||'');
                 col.add_child(icon(name,layout.short?18:24));
-                col.add_child(label(item.description||'—'));
-                col.add_child(label(days?fmt(item.high,'°')+' / '+fmt(item.low,'°'):fmt(item.temperature,'°'),'ls-island-weather-value'));
+                if(!days&&layout.short)
+                    col.add_child(label(fmt(item.temperature,'°')+' · '+(item.description||'—'),'ls-island-weather-value'));
+                else {
+                    col.add_child(label(item.description||'—'));
+                    col.add_child(label(days?fmt(item.high,'°')+' / '+fmt(item.low,'°'):fmt(item.temperature,'°'),'ls-island-weather-value'));
+                }
                 if(days)col.add_child(label(item.nightDescription||''));
                 col.add_child(label([item.wind,item.windPower||(!days&&Number.isFinite(item.windSpeed)?item.windSpeed+'m/s':'')].filter(Boolean).join(' ')||'—'));
                 col.add_child(label('雨 '+fmt(item.precipitation,'mm')+(Number.isFinite(item.probability)?' · '+item.probability+'%':'')));
