@@ -541,7 +541,32 @@ export class DynamicStyle {
 .ls-island-solar-edge { font-size: 10px; font-weight: 500; spacing: 3px; }
 .ls-island-weather-glass-layer { margin: 0 16px; border-radius: 16px; background-color: transparent; }
 .ls-island-tool-panel.ls-island-weather-native { background-color: transparent; border-color: transparent; box-shadow: none; }
-.ls-island-weather-hero { spacing: 12px; padding: 8px; }
+.ls-weather-current-box { spacing: 14px; padding: 7px 0; }
+.ls-weather-main { spacing: 10px; }
+.ls-weather-current-temp { font-size: 38px; font-weight: 700; }
+.ls-weather-current-temp.compact { font-size: 32px; }
+.ls-weather-condition { font-size: 14px; font-weight: 600; }
+.ls-weather-overview { spacing: 10px; padding: 3px 0; }
+.ls-weather-metrics { spacing: 6px; }
+.ls-weather-metric-group { spacing: 6px; }
+.ls-weather-metric { background-color: ${chipBg}; border-radius: 9px; padding: 5px 7px; spacing: 5px; }
+.ls-weather-metric-label { color: ${fgMuted}; font-size: 12px; }
+.ls-weather-metric-value { color: ${fgPrimary}; font-size: 14px; font-weight: 600; }
+.ls-weather-plot { background-color: ${chipBg}; border-radius: 9px; color: ${fgPrimary}; }
+.ls-weather-chart-legend { spacing: 4px; padding: 0 3px; }
+.ls-weather-chart-legend StLabel { font-size: 12px; }
+.ls-weather-axis-temp, .ls-weather-axis-rain { font-weight: 700; color: ${fgPrimary}; }
+.ls-weather-chart-time { color: ${fgMuted}; }
+
+.ls-weather-view-switch { spacing: 6px; padding: 1px 0; }
+.ls-weather-short { spacing: 3px; padding-top: 4px; padding-bottom: 4px; }
+.ls-weather-short .ls-weather-overview { padding: 1px 0; }
+.ls-weather-short .ls-island-weather-column { padding: 3px 4px; spacing: 2px; }
+.ls-weather-short .ls-island-weather-forecast { padding: 1px 0; }
+.ls-weather-short .ls-weather-current-box { padding: 4px 0; spacing: 6px; }
+.ls-weather-short .ls-weather-metric { padding: 3px 5px; }
+.ls-weather-short .ls-weather-metric-group { spacing: 3px; }
+
 .ls-island-weather-temp { font-size: 25px; font-weight: 700; }
 .ls-island-weather-forecast { spacing: 5px; padding: 4px 0; }
 .ls-island-weather-column { min-width: 66px; padding: 7px 5px; spacing: 5px; border-radius: 12px; background-color: rgba(126,160,197,0.11); }

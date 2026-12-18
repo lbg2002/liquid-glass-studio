@@ -9,7 +9,7 @@ import {FileWorkQueue} from '../bridge/fileWorkQueue.js';
 import {observeSystemTasks} from '../bridge/systemTasks.js';
 import {normalizeSources} from '../bridge/calendar.js';
 import {observeSharedCalendar} from '../bridge/calendarObserver.js';
-import {nmcQuery, selectNmcStation, normalizeNmc, normalizeMeteo, solarPhase, nmcForecastPage, parseNmcHourlyPage, normalizeNmcAir, isDeviceLocationQuery, parseStaticGeolocation, parseReverseGeocode} from '../weatherModel.js';
+import {nmcQuery, selectNmcStation, normalizeNmc, normalizeMeteo, solarPhase, nmcForecastPage, parseNmcHourlyPage, retainNmcHourly, normalizeNmcAir, isDeviceLocationQuery, parseStaticGeolocation, parseReverseGeocode} from '../weatherModel.js';
 import {PROPERTIES, ProviderScope, callBus, gioAsync, property, putCard, removeCard,
     safely, watchObjects} from './providerScope.js';
 
@@ -535,6 +535,7 @@ export class WorkflowProvider {
         let retryDelay = WEATHER_RETRY_MS;
         let cachedLocation = null;
         let cachedStation = null;
+        let cachedStationKey = '';
         let lastSolarPhase = '';
         let lastAlertKey = '';
         scope.defer(() => {
@@ -734,8 +735,10 @@ export class WorkflowProvider {
                 if(loc?.country==='CN')q=nmcQuery(loc.city,loc.admin);
             }
             if(!q)throw new Error('NMC location requires province/district or station URL');
-            if(!cachedStation) {
+            const stationKey=JSON.stringify(q);
+            if(!cachedStation || cachedStationKey!==stationKey) {
                 cachedStation=q.code?{code:q.code}:selectNmcStation(await request('https://www.nmc.cn/rest/province/'+q.province,token),q);
+                cachedStationKey=stationKey;
             }
             if(!cachedStation)throw new Error('NMC district not uniquely matched');
             const summary=normalizeNmc(await request('https://www.nmc.cn/rest/weather?stationid='+encodeURIComponent(cachedStation.code),token),city);
@@ -748,7 +751,10 @@ export class WorkflowProvider {
             // The JSON passedchart is observation history and is never a forecast.
             const page=summary.stationPage||nmcForecastPage(cachedStation.url);
             summary.hourlyDiagnostic=page?'NMC_PAGE_NO_FUTURE_SLOTS':'NMC_PAGE_MISSING';
-            if (scope.active && token === generation) {
+            // Keep the previous complete same-station snapshot while refreshing
+            // (including hourly and temperature history); never flash empty tabs.
+            if (scope.active && token === generation && (!scope.summary ||
+                scope.summary.stationCode!==summary.stationCode || scope.summary.queryCity!==city)) {
                 scope.summary = {...summary};
                 this._changed();
             }
@@ -783,6 +789,8 @@ export class WorkflowProvider {
                     }
                 }catch(error){ /* Keep valid current and daily data. */ }
             }
+            if(summary.hourly.length)summary.hourlyFetchedAtMs=Date.now();
+            else retainNmcHourly(summary,scope.summary);
             if(!summary.hourly.length)summary.hourlyUnavailable='当前站点分时数据暂不可用；可刷新重试，七天预报仍正常。';
             return summary;
         };
@@ -901,6 +909,7 @@ export class WorkflowProvider {
                 locationKey = nextKey;
                 cachedLocation = null;
                 cachedStation = null;
+                cachedStationKey = '';
                 scope.summary = null;
                 lastAlertKey = '';
                 this._removeCard(scope, 'weather:alert');

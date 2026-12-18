@@ -83,3 +83,80 @@ assert(revCn.country==='CN' && revCn.city==='浙江省 · 杭州市' && revCn.di
 const revMunicipality=parseReverseGeocode({address:{country_code:'cn',state:'上海市',city:'上海市',city_district:'闵行区'}},31.11,121.38);
 assert(revMunicipality.city==='上海市 · 闵行区','reverse geocode municipality');
 print('DEVICE_LOCATION_MODEL_OK');
+
+const liveTable=(st, rows, date='12-18 12:00')=>'<title>'+st+'-天气预报</title> 上海市 '+st+' 发布时间：'+date+
+    '<div id="hours_title">降水 气温 风速 风向 气压 湿度 云量</div><div id=hourValues><div id=day0>'+rows+'</div></div>';
+const liveCol=(time,tc,rain='0.7mm',icon='7',humidity='90.3%')=>'<div class="hour3 hbg"><div>'+time+
+    '</div><div class=hourimg><img src="https://image.nmc.cn/assets/img/w/40x40/3/'+icon+'.png"></div>'+
+    '<div>'+rain+'</div><div class=tmp_lte_10>'+tc+'℃</div><div>3.3m/s</div><div>东北风</div>'+
+    '<div class=hide>1027.7hPa</div><div>'+humidity+'</div><div class="text hide">94.4%</div></div>';
+const stamp=Date.parse('2026-12-18T05:20:00Z');
+const districtTable=liveTable('闵行',liveCol('11:00',9)+liveCol('14:00',7.3)+liveCol('17:00',8,'-','9999','9999%')+
+    liveCol('20:00','9999')+liveCol('23:00',8.4,'无降水')+liveCol('19日02:00',8.4)+liveCol('05:00',8.3));
+const district=parseNmcHourlyPage(districtTable,stamp,'闵行');
+assert(district.length===6&&district[0].time==='2026-12-18T14:00'&&district[0].temperature===7.3&&
+    district[0].wind==='东北风'&&district[0].description==='小雨'&&district[0].humidity===90.3&&
+    district[0].precipitation===0.7&&district[0].windSpeed===3.3,'official hour3 visible cells and condition code');
+assert(district[1].description===''&&district[1].precipitation===null&&district[1].humidity===null&&
+    district[3].precipitation===0&&district[4].time==='2026-12-19T02:00','sentinel, true zero, cross midnight');
+assert(!district.some(r=>r.time.endsWith('11:00'))&&district[2].time.endsWith('20:00')&&district[2].temperature===null,'past slots removed; missing temperature preserves other measurements');
+assert(!parseNmcHourlyPage(districtTable.replace('闵行-天气预报','徐家汇-天气预报'),stamp,'闵行').length,'district not verified by unrelated text');
+assert(!parseNmcHourlyPage(districtTable,stamp+86400000*10,'闵行').length,'reject stale table');
+assert(parseNmcHourlyPage(liveTable('闵行',liveCol('23:00',-1)+liveCol('01日02:00',0),'12-31 12:00'),
+   Date.parse('2026-12-31T14:00:00Z'),'闵行')[1].time==='2027-01-01T02:00','structured year rollover');
+assert(!parseNmcHourlyPage(liveTable('闵行','')+'<div>历史</div>'+liveCol('14:00',26),stamp,'闵行').length,'ignore rows outside forecast');
+const realSample={code:0,data:{real:{station:{code:'ttcsH',city:'闵行',province:'上海市'},publish_time:'2026-12-18 13:20',
+    weather:{temperature:8.5,humidity:93,rain:1.3,airpressure:9999,feelst:7.3,info:'小雨',img:'7'},wind:{direct:'东北风',speed:0.7}},
+    predict:{station:{code:'bwUMl',city:'徐家汇'},detail:[{date:'2026-12-18',day:{weather:{temperature:20}}}]},passedchart:[{time:'14:00',temperature:99}]}};
+const r=normalizeNmc(realSample,'上海 闵行',stamp);
+assert(r.stationCode==='ttcsH'&&r.temperatureC===8.5&&r.description==='小雨'&&r.observedRainMm===1.3&&
+    r.pressureHpa===null&&r.observedAt==='2026-12-18 13:20'&&!r.daily.length&&!r.hourly.length,'real source isolated from history and foreign forecast');
+realSample.data.real.weather.rain=0; realSample.data.real.weather.airpressure=1018;
+assert(normalizeNmc(realSample,'闵行',stamp).observedRainMm===0 && normalizeNmc(realSample,'闵行',stamp).pressureHpa===1018,'observed zero and pressure');
+realSample.data.real.weather.rain='9999';
+assert(normalizeNmc(realSample,'闵行',stamp).observedRainMm===null,'missing observed rainfall');
+print('NMC_LIVE_LAYOUT_OK');
+
+import {futureWeatherSlots,weatherChart,retainNmcHourly} from '../extension/island/weatherModel.js';
+const chartWeather={utcOffsetSeconds:28800,hourlySource:'中央气象台 · 3小时',hourly:district,
+    source:'中央气象台',queryCity:'上海 闵行',stationCode:'ttcsH',updatedAtMs:stamp};
+const temperatures=weatherChart(chartWeather,'temperature',stamp);
+const rainBars=weatherChart(chartWeather,'precipitation',stamp);
+assert(temperatures.series.length===2&&temperatures.series[0].length===2&&
+    temperatures.series[1].length===3&&temperatures.missing===1,'known temperature runs split for missing 20:00');
+assert(rainBars.known.some(x=>x.value===0.7)&&rainBars.known.some(x=>x.value===0)&&
+    !rainBars.known.some(x=>new Date(x.at).getUTCHours()===17)&&rainBars.missing===1,'missing rainfall is not a zero bar');
+const localDist=(temperatures.series[1][1].at-temperatures.series[0][1].at)/3600000;
+assert(localDist===9&&new Date(temperatures.series[1][1].at).toISOString().startsWith('2026-12-19T02:00'),
+    'time-proportional segments cross midnight in station local time');
+const previous={...chartWeather,hourlyFetchedAtMs:stamp};
+const after={...chartWeather,hourly:[]};
+retainNmcHourly(after,previous,Date.parse('2026-12-18T09:01:00Z'));
+assert(after.hourlyCached&&after.hourly.length===4&&after.hourly[0].time==='2026-12-18T20:00'&&after.hourlyFetchedAtMs===stamp,
+    'retaining forecast drops elapsed points without freshening cached data');
+const other={...chartWeather,stationCode:'bwUMl',hourly:[]};
+retainNmcHourly(other,previous,stamp);
+assert(!other.hourlyCached&&!other.hourly.length,'no cross-station cache');
+const mid={utcOffsetSeconds:32400,hourly:[{time:'2026-12-19T00:00',temperature:4,precipitation:0},
+    {time:'2026-12-19T00:00',temperature:99},{time:'2026-12-19T01:00',temperature:null},
+    {time:'2026-12-19T02:00',temperature:2},{time:'2026-02-31T11:00',temperature:3}]};
+assert(futureWeatherSlots(mid,Date.parse('2026-12-18T14:30:00Z')).length===3&&
+    weatherChart(mid,'temperature',Date.parse('2026-12-18T14:30:00Z')).series.length===2,
+    'other provider valid hourly times, stable duplicates, missing temperature splits');
+print('WEATHER_CHART_MODEL_OK');
+
+import {weatherTrend} from '../extension/island/weatherModel.js';
+const combo=weatherTrend(chartWeather,stamp);
+assert(combo.from===combo.temperature.from&&combo.from===combo.rain.from&&combo.to===combo.rain.to&&
+    combo.rain.hasZero&&combo.temperature.series.length===2&&combo.rain.missing===1,
+    'dual axes share time and preserve separate data availability');
+const rainMissing={...chartWeather,hourly:chartWeather.hourly.map(x=>({...x,precipitation:null}))};
+const missingRainTrend=weatherTrend(rainMissing,stamp);
+assert(missingRainTrend.temperature&&!missingRainTrend.rain,'missing rain leaves no fabricated axis or zero');
+const noRain={...chartWeather,hourly:chartWeather.hourly.map(x=>({...x,temperature:-5,precipitation:0}))};
+const dryTrend=weatherTrend(noRain,stamp);
+assert(dryTrend.temperature.high<0&&dryTrend.rain.low===0&&dryTrend.rain.high>0&&
+    dryTrend.rain.hasZero&&dryTrend.rain.known.every(x=>x.value===0),'negative temperatures use independent scale from all-zero rain');
+const rainOnly={...chartWeather,hourly:chartWeather.hourly.map(x=>({...x,temperature:null}))};
+assert(!weatherTrend(rainOnly,stamp).temperature&&weatherTrend(rainOnly,stamp).rain,'keep useful rain-only view');
+print('WEATHER_DUAL_AXIS_OK');
