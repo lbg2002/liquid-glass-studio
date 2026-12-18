@@ -381,9 +381,9 @@ assert(!hasDuplicateAgentTrack({...dual,progress:.24}), 'different total and pha
 assert(!hasDuplicateAgentTrack({...dual,agentGeneration:undefined}), 'untouched non-agent meter');
 print('AGENT_PROGRESS_PRESENTATION_OK');
 for (const [setting,monitor,scale,card,outer] of [
-    [640,1440,1,638,684], [640,640,1,578,624], [640,420,1,358,404],
-    [640,720,2,306,352], [undefined,1920,1,638,684], [280,1920,1,358,404],
-    [900,1920,1,818,864], [460,1920,1,458,504],
+    [640,1440,1,640,684], [640,640,1,580,624], [640,420,1,360,404],
+    [640,720,2,308,352], [undefined,1920,1,640,684], [280,1920,1,360,404],
+    [900,1920,1,820,864], [460,1920,1,460,504],
 ]) {
     const bounds = islandPopupGeometry(setting, monitor, scale);
     assert(bounds.cardW === card && bounds.overlayW === outer && outer * scale <= monitor - 16,

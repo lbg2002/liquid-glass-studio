@@ -602,9 +602,9 @@ export const ISLAND_STACK_SIDE_PADDING = 22;
 export function islandPopupGeometry(configuredWidth, workAreaWidth, scale = 1) {
     const requested = Math.max(360, Math.min(820, Number(configuredWidth) || 640));
     const margins = 8 * 2;
-    const chrome = ISLAND_STACK_SIDE_PADDING * 2 + 2;
+    const chrome = ISLAND_STACK_SIDE_PADDING * 2;
     const available = Math.max(1, Math.floor((workAreaWidth - margins) / Math.max(1, scale)));
-    const cardW = Math.max(1, Math.min(requested - 2, available - chrome));
+    const cardW = Math.max(1, Math.min(requested, available - chrome));
     return {cardW, overlayW: Math.min(available, cardW + chrome)};
 }
 
