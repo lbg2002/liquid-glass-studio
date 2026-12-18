@@ -62,8 +62,9 @@ class CenterTest(unittest.TestCase):
         self.assertIsNone(containing_directory('relative'))
         self.assertIsNone(containing_directory('/tmp/a\0b'))
         revealed = []
+        handed_off = []
 
-        def make_menu(item):
+        def make_menu(item, selected=()):
             popover = Gtk.Popover()
             box = Gtk.Box()
             popover.set_child(box)
@@ -71,7 +72,10 @@ class CenterTest(unittest.TestCase):
                 _make_menu=lambda _: (popover, box),
                 _action=DropHubWindow._action,
                 _reveal_path=revealed.append,
+                _drag_items=lambda _: selected,
+                _open_flow_window=lambda items: handed_off.append([entry.path for entry in items]),
             )
+            window._resolve_flow_items = lambda entry: DropHubWindow._resolve_flow_items(window, entry)
             DropHubWindow._item_menu(window, Gtk.MenuButton(), item)
             buttons = {}
             child = box.get_first_child()
@@ -81,13 +85,31 @@ class CenterTest(unittest.TestCase):
                 child = child.get_next_sibling()
             return popover, buttons
 
-        popover, buttons = make_menu(HubItem('id', 'file', 'README.md', '/tmp/README.md'))
-        self.assertEqual(list(buttons), ['预览', '打开', '打开所在文件夹', '复制路径', '固定', '移出中转站'])
-        buttons['打开所在文件夹'].emit('clicked')
-        self.assertEqual(revealed, ['/tmp/README.md'])
+        with tempfile.TemporaryDirectory() as tmp:
+            readme = Path(tmp) / 'README.md'
+            second = Path(tmp) / '第二 文件.md'
+            readme.touch()
+            second.touch()
+            item = HubItem('readme', 'file', readme.name, str(readme))
+            other = HubItem('other', 'file', second.name, str(second), selected=True)
 
-        popover, buttons = make_menu(HubItem('text', 'text', 'Note', text='hi'))
-        self.assertEqual(list(buttons), ['预览', '固定', '移出中转站'])
+            popover, buttons = make_menu(item)
+            self.assertEqual(list(buttons), [
+                '预览', '流转到设备…', '打开', '打开所在文件夹', '复制路径', '固定', '移出中转站'])
+            buttons['打开所在文件夹'].emit('clicked')
+            self.assertEqual(revealed, [str(readme)])
+            buttons['流转到设备…'].emit('clicked')
+            self.assertEqual(handed_off, [[str(readme)]])
+
+            item.selected = True
+            missing = HubItem('gone', 'file', 'gone.md', str(Path(tmp) / 'gone.md'), selected=True)
+            text = HubItem('text', 'text', 'Note', text='hi', selected=True)
+            popover, buttons = make_menu(item, [item, missing, text, other])
+            buttons['流转已选 2 项到设备…'].emit('clicked')
+            self.assertEqual(handed_off[-1], [str(readme), str(second)])
+
+            popover, buttons = make_menu(text)
+            self.assertEqual(list(buttons), ['预览', '固定', '移出中转站'])
     def test_reveal_fallback(self):
         errors=[];reveal_file('relative',errors.append)
         self.assertEqual(errors,['无效的文件路径'])
