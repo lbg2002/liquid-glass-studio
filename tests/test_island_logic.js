@@ -21,7 +21,7 @@ import {
     idleSignatureColor,
     selectPrimaryActivity,
     agentPillPresentation,
-    isSingleProgressCard, agentProgressValue, compactAgentGeometry, hasDuplicateAgentTrack,
+    isSingleProgressCard, agentProgressValue, hasDuplicateAgentTrack, islandPopupGeometry,
     selectToastActivities,
     shouldRelocateClock,
     shouldToastDbusActivity,
@@ -370,11 +370,6 @@ for (const extra of [{agentInteraction:'input'}, {kind:'mpris'}, {agentGeneratio
     assert(!isSingleProgressCard({...ca,...extra}) && agentProgressValue({...ca,...extra})===null,
         'other presentations unchanged: ' + JSON.stringify(extra));
 }
-for (const [monitor,scale,card,outer] of [[1920,1,408,456],[360,1,296,344],[720,2,304,352],[1920,2,408,456]]) {
-    const bounds=compactAgentGeometry(640,monitor,scale);
-    assert(bounds.cardW===card && bounds.overlayW===outer && bounds.overlayW*scale<=monitor-16,
-        'current monitor bounds ' + monitor + '/' + scale);
-}
 const dual=componentProgress(.68,{progress:.68});
 assert(hasDuplicateAgentTrack(dual) && isSingleProgressCard(dual) && agentProgressValue(dual)===.68,
     'top-level and component 68% represent the same progress in the pill and card');
@@ -385,6 +380,16 @@ assert(!isSingleProgressCard(rich) && hasDuplicateAgentTrack(rich) &&
 assert(!hasDuplicateAgentTrack({...dual,progress:.24}), 'different total and phase values both survive in generic rich cards');
 assert(!hasDuplicateAgentTrack({...dual,agentGeneration:undefined}), 'untouched non-agent meter');
 print('AGENT_PROGRESS_PRESENTATION_OK');
+for (const [setting,monitor,scale,card,outer] of [
+    [640,1440,1,640,684], [640,640,1,580,624], [640,420,1,360,404],
+    [640,720,2,308,352], [undefined,1920,1,640,684], [280,1920,1,360,404],
+    [900,1920,1,820,864], [460,1920,1,460,504],
+]) {
+    const bounds = islandPopupGeometry(setting, monitor, scale);
+    assert(bounds.cardW === card && bounds.overlayW === outer && outer * scale <= monitor - 16,
+        'common popup width / actual monitor bound ' + monitor + '/' + scale + ':' + setting);
+}
+print('SHARED_POPUP_GEOMETRY_OK');
 
 assert(resolveAutomationOverrides({islandFocusApps:'Wps, Code'},{focusIds:['code']}).suppressNonCriticalToast,'focus case');
 assert(!resolveAutomationOverrides({islandFocusApps:'Code'},{focusIds:['codex']}).suppressNonCriticalToast,'exact application only');
