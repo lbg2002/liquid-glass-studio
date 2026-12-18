@@ -193,13 +193,16 @@ export class DynamicStyle {
     spacing: 12px;
 }
 
-.ls-island-card-item {
+.ls-island-standard-size {
     width: ${cardContentW}px;
     min-width: ${cardContentW}px;
     max-width: ${cardContentW}px;
     height: ${cardH}px;
     min-height: ${cardH}px;
     max-height: ${cardH}px;
+}
+
+.ls-island-card-item {
     padding: 0;
     border-radius: 24px;
     background-color: ${cardBg};
@@ -270,6 +273,23 @@ export class DynamicStyle {
 .ls-island-card-center {
     spacing: 4px;
 }
+/* Determinate agent progress: natural height, existing glass/lens and motion policy. */
+.ls-agent-progress-surface { width: ${Math.min(408, cardContentW)}px; }
+.ls-agent-progress-card-body { padding: 10px 17px 15px; spacing: 5px; }
+.ls-agent-progress-line { spacing: 9px; }
+.ls-agent-progress-heading { font-size: ${cardFontPx}px; font-weight: 700; color: ${fgPrimary}; }
+.ls-agent-progress-stage, .ls-agent-progress-note { font-size: ${Math.max(12,cardFontPx - 3)}px; color: ${fgMuted}; }
+.ls-agent-progress-percent { font-size: ${cardFontPx}px; font-weight: 700; color: ${fgPrimary}; font-feature-settings: "tnum"; }
+.ls-agent-progress-close { padding: 0; width: 30px; height: 30px; border-radius: 15px; color: ${fgMuted}; background-color: transparent; }
+.ls-agent-progress-close:hover, .ls-agent-progress-close:focus { color: ${fgPrimary}; background-color: ${chipHoverBg}; }
+.ls-agent-progress-close:focus { box-shadow: inset 0 0 0 2px ${fgPrimary}; }
+.ls-agent-card-track, .ls-agent-pill-track { background-color: ${trackBg}; border-radius: 4px; }
+.ls-agent-card-track { height: 5px; }
+.ls-agent-track-fill { background-color: ${surfaceIsDark ? '#72dbea' : '#147386'}; border-radius: 4px; }
+.ls-agent-pill-meter { spacing: 1px; min-width: 30px; }
+.ls-agent-pill-percent { font-size: ${Math.max(10, Math.min(pillFontPx-1,pillH-12))}px; font-weight: 700; color: ${fgPrimary}; font-feature-settings: "tnum"; }
+.ls-agent-pill-track { height: 2px; }
+
 .ls-island-agent-rows { spacing: 6px; padding: 4px 0; }
 .ls-island-agent-metric { spacing: 10px; }
 .ls-island-agent-value { font-size: 15px; font-weight: 700; color: ${fgPrimary}; }

@@ -594,6 +594,25 @@ export function idlePillActivity(config = {}, weather = null) {
 }
 
 // Presentation only: preserve real activity IDs, actions and selection.
+// Components carry their own progress; a plain finish is reported by the API
+// as status/1 even if a previous component remains present. Never coerce null to 0.
+export function isSingleProgressCard(a) {
+    return Boolean(a?.agentGeneration && !a.agentAggregate && !a.agentInteraction &&
+        !a.actions?.length && ['progress', 'status'].includes(a.kind) &&
+        a.agentComponents?.length === 1 && a.agentComponents[0]?.type === 'progress' &&
+        Number.isFinite(a.agentComponents[0].value) &&
+        a.agentComponents[0].value >= 0 && a.agentComponents[0].value <= 1);
+}
+
+export function agentProgressValue(a) {
+    if (!a?.agentGeneration || a.agentAggregate || a.agentInteraction || a.actions?.length ||
+        !['progress', 'status'].includes(a.kind)) return null;
+    if (a.kind === 'status' && a.progress === 1) return 1;
+    if (isSingleProgressCard(a)) return a.agentComponents[0].value;
+    if (a.agentComponents?.length) return null;
+    return Number.isFinite(a.progress) && a.progress >= 0 && a.progress <= 1 ? a.progress : null;
+}
+
 export function agentPillPresentation(current, activities = [], preferredId = null) {
     if (!current?.agentGeneration || current.kind !== 'progress' || current.agentInteraction || preferredId)
         return current;
@@ -605,7 +624,7 @@ export function agentPillPresentation(current, activities = [], preferredId = nu
     return {...current,
         title: profiles.size > 1 ? profiles.size + ' 个智能体工作中 · ' + working.length + ' 项任务' : working.length + ' 项任务进行中',
         lyric: '', iconName: 'system-run-symbolic', gicon: null, accentHex: '#8EDBFF',
-        coverUri: '', coverPath: '', progress: undefined,
+        coverUri: '', coverPath: '', progress: undefined, agentAggregate: true,
     };
 }
 

@@ -1,4 +1,4 @@
-import json,os,subprocess,sys,time
+import json,os,subprocess,sys,time,tempfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 CLI=[sys.executable,str(ROOT/'bin'/'liquid-ctl')]
@@ -38,6 +38,24 @@ try:
     assert not call('activity','list')['activities']
     call('push','legacy','--title','legacy','--ttl','5')
     call('clear','legacy')
+    # Same local CLI commands used by a real agent, on a private test session bus.
+    with tempfile.TemporaryDirectory() as folder:
+        card=Path(folder)/'progress.json'
+        stage=lambda value: [{'type':'progress','label':'校验布局','value':value}]
+        payload={'id':'qa:meter','kind':'progress','title':'布局检查','components':stage(0)}
+        card.write_text(json.dumps(payload))
+        env=dict(os.environ,LIQUID_ACTIVITY_TOKEN=call('card','show','--file',str(card))['token'])
+        for value in [.28,.65]:
+            time.sleep(.31)
+            card.write_text(json.dumps({'id':payload['id'],'components':stage(value)}))
+            call('card','update','--file',str(card),env=env)
+            row=call('activity','list')['activities'][0]
+            assert row['components'][0]['value']==value and 'progress' not in row
+        call('activity','finish',payload['id'],'--title','完成',env=env)
+        row=call('activity','list')['activities'][0]
+        assert row['kind']=='status' and row['progress']==1 and row['components'][0]['value']==.65
+        call('activity','clear',payload['id'],env=env)
+    print('AGENT_PROGRESS_CLI_ROUNDTRIP_OK')
     print('AGENT_DBUS_ROUNDTRIP_OK')
 finally:
     server.terminate()

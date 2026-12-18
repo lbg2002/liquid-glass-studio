@@ -21,6 +21,7 @@ import {
     idleSignatureColor,
     selectPrimaryActivity,
     agentPillPresentation,
+    isSingleProgressCard, agentProgressValue,
     selectToastActivities,
     shouldRelocateClock,
     shouldToastDbusActivity,
@@ -350,6 +351,26 @@ assert(agentPillPresentation(wa,[wa,{...wb,kind:'status'}])===wa,'completed item
 assert(agentPillPresentation(wa,[wa,{...wb,agentInteraction:'confirm'}])===wa,'question excluded');
 assert(agentPillPresentation(merged[0],[wa,wb,merged[0]])===merged[0],'media primary not replaced');
 print('AGENT_PILL_GROUP_OK');
+const componentProgress = (value, extra={}) => ({...wa, progress:undefined,
+    agentComponents:[{type:'progress', label:'检查布局', value}], ...extra});
+for (const value of [0, .28, .65, 1]) {
+    const card = componentProgress(value);
+    assert(isSingleProgressCard(card) && agentProgressValue(card) === value, 'component-only ' + value);
+    assert(agentProgressValue({...wa,progress:value}) === value, 'plain ' + value);
+}
+const ca=componentProgress(.28);
+assert(agentProgressValue({...ca,kind:'status'})===.28,'default card kind');
+assert(agentProgressValue({...ca,kind:'status',progress:1})===1,'finish supersedes retained component');
+assert(agentProgressValue(agentPillPresentation(ca,[ca,wb]))===null,'aggregate never borrows child progress');
+assert(agentProgressValue(agentPillPresentation(ca,[ca,wb],ca.id))===.28,'explicit selection keeps progress');
+for (const bad of [undefined, null, NaN, -1, 1.1, '0.28'])
+    assert(agentProgressValue(componentProgress(bad)) === null,'no invented percentage');
+for (const extra of [{agentInteraction:'input'}, {kind:'mpris'}, {agentGeneration:0},
+    {actions:[{id:'cancel'}]}, {kind:'alert'}, {agentComponents:[...ca.agentComponents,{type:'metric'}]}]) {
+    assert(!isSingleProgressCard({...ca,...extra}) && agentProgressValue({...ca,...extra})===null,
+        'other presentations unchanged: ' + JSON.stringify(extra));
+}
+print('AGENT_PROGRESS_PRESENTATION_OK');
 
 assert(resolveAutomationOverrides({islandFocusApps:'Wps, Code'},{focusIds:['code']}).suppressNonCriticalToast,'focus case');
 assert(!resolveAutomationOverrides({islandFocusApps:'Code'},{focusIds:['codex']}).suppressNonCriticalToast,'exact application only');
