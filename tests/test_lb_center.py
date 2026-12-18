@@ -9,7 +9,7 @@ gi.require_version("Adw","1")
 from gi.repository import Adw,Gtk
 from settings_bridge import SettingsBridge
 from integration_center import IntegrationCenter,decode_status,read_prefs,KEYS,find_desktop_app
-from main import PAGE_NAMES,PAGE_LABELS
+from main import NAV_GROUPS,PAGE_NAMES,PAGE_LABELS
 from browser_setup import browser_origin,diagnostic_label
 
 class CenterTests(unittest.TestCase):
@@ -26,8 +26,15 @@ class CenterTests(unittest.TestCase):
         self.assertIn("连接未确认",diagnostic_label({"component":"verified","authorization":{"authorized":1,"match":0,"pending":0,"expired":0,"invalid":0}}))
         self.assertIn("授权状态未知",diagnostic_label({"component":"unverified","authorization":None}))
     def test_page(self):
-        self.assertEqual(len(PAGE_NAMES),len(PAGE_LABELS))
-        self.assertEqual(PAGE_NAMES[-3:],("integrations","agents","about"))
+        groups={name: tuple((page, label) for page, label, _ in items)
+                for name, items in NAV_GROUPS}
+        self.assertEqual(groups["文件与跨设备"], (
+            ("hub","中转站与流转"), ("integrations","应用联动"), ("agents","智能体")))
+        self.assertEqual(groups["性能与系统"], (
+            ("power","性能与维护"), ("about","关于")))
+        self.assertEqual(tuple(zip(PAGE_NAMES,PAGE_LABELS)),
+                         tuple(item for group in groups.values() for item in group))
+        self.assertEqual(len(PAGE_NAMES),len(set(PAGE_NAMES)))
         settings=SettingsBridge().settings
         for key in KEYS:settings.reset(key)
         center=IntegrationCenter(settings)

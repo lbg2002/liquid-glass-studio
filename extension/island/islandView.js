@@ -22,7 +22,9 @@ import {
     pushToastId,
     resolveIslandCardStyle,
     selectToastActivities,
+    isSingleProgressCard, agentProgressValue, compactAgentGeometry, hasDuplicateAgentTrack,
 } from './islandLogic.js';
+import {buildProgressCard, buildPillMeter} from './agentProgressUi.js';
 import {directActionId} from './activationLogic.js';
 import { IslandToolsPanel } from './islandToolsPanel.js';
 import {solarPhase, solarPalette, weatherEdge, weatherIcon} from './weatherModel.js';
@@ -252,6 +254,8 @@ export class IslandView {
         this._pillRoot.add_child(this._solarRight);
         this._pillRoot.add_child(this._unreadBadge);
         this._pillRoot.add_child(this._privacyDot);
+        this._pillMeter = buildPillMeter();
+        this._pillRoot.add_child(this._pillMeter.box);
         this._pillRoot.add_child(this._statusDot);
 
         this._button = new St.Button({
@@ -673,7 +677,7 @@ export class IslandView {
 
     _createCardRecord(act) {
         const root = new St.Widget({
-            style_class: 'ls-island-card-item',
+            style_class: 'ls-island-card-item ls-island-standard-size',
             layout_manager: new Clutter.BinLayout(),
             reactive: true,
             track_hover: true,
@@ -1004,6 +1008,38 @@ export class IslandView {
     _updateCardRecord(rec, act) {
         rec.activity = act;
         const last = rec.last;
+
+        if (isSingleProgressCard(act)) {
+            if (!rec.compactProgress) {
+                rec.compactProgress = buildProgressCard(() => {
+                    const target = rec.activity;
+                    if (!target?.canDismiss) return;
+                    this._toastIds = this._toastIds.filter(id => id !== target.id);
+                    this._callbacks.onDismissActivity?.(target);
+                });
+                rec.root.insert_child_below(rec.compactProgress.box, rec.lensLayer);
+            }
+            if (rec.contentBox.visible) {
+                rec.root.remove_style_class_name('ls-island-standard-size');
+                rec.root.add_style_class_name('ls-agent-progress-surface');
+                rec.root.set_style('');
+                rec.root.x_align = Clutter.ActorAlign.CENTER;
+                rec.contentBox.hide();
+            }
+            rec.compactProgress.box.show();
+            rec.compactProgress.update(act, agentProgressValue(act),
+                this._config?.islandFollowAccent !== false ? act.accentHex : '');
+            return;
+        }
+        if (rec.compactProgress?.box.visible) {
+            rec.compactProgress.box.hide();
+            rec.contentBox.show();
+            rec.root.x_align = Clutter.ActorAlign.FILL;
+            rec.root.remove_style_class_name('ls-agent-progress-surface');
+            rec.root.add_style_class_name('ls-island-standard-size');
+            rec.root.set_style('');
+            delete last.agentRows;
+        }
 
         const coverUri = this._resolveCoverUri(act);
         const iconName = act.iconName || 'audio-x-generic-symbolic';
@@ -1426,7 +1462,7 @@ export class IslandView {
             this._applyCardProgressVisuals(rec, frac, pos, true);
             return;
         }
-        if (typeof act.progress === 'number' && Number.isFinite(act.progress)) {
+        if (typeof act.progress === 'number' && Number.isFinite(act.progress) && !hasDuplicateAgentTrack(act)) {
             rec.progressHit.visible = true;
             this._applyCardProgressVisuals(rec, Math.max(0, Math.min(1, act.progress)), 0, false);
             return;
@@ -1951,7 +1987,28 @@ export class IslandView {
         const panelH = Math.max(28, Math.round(Main.panel?.height || 32));
         const rawCardW = Math.max(360, Math.min(820, Number(this._config?.islandCardWidth) || 640));
         const cardH = Math.max(64, Math.min(160, Number(this._config?.islandCardHeight) || 104));
-        const overlayW = Math.min(rawCardW + 44, Math.max(300, monitor.width - 16));
+        let overlayW = Math.min(rawCardW + 44, Math.max(300, monitor.width - 16));
+        // Bound each progress card to the monitor actually hosting this overlay.
+        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor || 1;
+        const {cardW: compactW, overlayW: compactOverlayW} = compactAgentGeometry(rawCardW, monitor.width, scale);
+        const compactOnly = this._cardMap.size > 0 && !this._toolWrap?.visible &&
+            !this._replyRow?.visible && !this._footerRow?.visible &&
+            [...this._cardMap.values()].every(rec => rec.compactProgress?.box.visible);
+        if (compactOnly) {
+            // The underlying normal overlay has a fixed min-width as well as a width.
+            // Constrain its chrome/input region too, not just the visible glass.
+            overlayW = compactOverlayW * scale;
+            const css = 'width: ' + compactOverlayW + 'px; min-width: 0; max-width: ' + compactOverlayW + 'px;';
+            if (this._overlay.get_style() !== css) this._overlay.set_style(css);
+        } else if (this._overlay.get_style()) {
+            this._overlay.set_style('');
+        }
+        for (const rec of this._cardMap.values()) {
+            if (rec.compactProgress?.box.visible) {
+                const css = 'width: ' + compactW + 'px;';
+                if (rec.root.get_style() !== css) rec.root.set_style(css);
+            }
+        }
         const footerReserve = this._footerRow?.visible ? 44 : 14;
         const maxScrollH = Math.max(160, Math.min(Math.round(cardH * 4 + 68), monitor.height - panelH - footerReserve - 24));
         if(this._scrollView && this._scrollHeightLimit!==maxScrollH) {
@@ -2679,7 +2736,9 @@ export class IslandView {
         }
         const fullWidthIdle = idle && ['whale','wave','signature'].includes(activity.idleStyle);
         this._smCoverWrap.visible = !fullWidthIdle;
-        this._statusDot.visible = !idle;
+        const progressValue = agentProgressValue(activity);
+        this._pillMeter.update(progressValue, followAccent ? activity.accentHex : '');
+        this._statusDot.visible = !idle && progressValue === null;
         this._smFallbackIcon.set_style(activity.iconColor ? `color: ${activity.iconColor};` : '');
         this._pillLabel.visible = !this._idleAnimationKey;
         const isDark = this._isDarkScheme();
@@ -2856,6 +2915,7 @@ export class IslandView {
         this._ifaceSettings = null;
         this._notifSettings = null;
         this._button = null;
+        this._pillMeter = null;
         this._pillRoot = null;
         this._cardMap.clear();
         this._activity = null;

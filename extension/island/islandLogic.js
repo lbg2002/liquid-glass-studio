@@ -594,6 +594,42 @@ export function idlePillActivity(config = {}, weather = null) {
 }
 
 // Presentation only: preserve real activity IDs, actions and selection.
+export function compactAgentGeometry(configuredWidth, monitorWidth, scale) {
+    // 16 physical pixels outside the overlay; 44 logical pixels stack padding
+    // plus a small rim/rounding allowance. Only applies to a progress-only stack.
+    const usable = Math.max(1, Math.floor((monitorWidth - 16) / Math.max(1, scale)));
+    const cardW = Math.min(Math.max(1, configuredWidth), 408, Math.max(1, usable - 48));
+    return {cardW, overlayW: Math.min(usable, cardW + 48)};
+}
+
+// Components carry their own progress; a plain finish is reported by the API
+// as status/1 even if a previous component remains present. Never coerce null to 0.
+export function isSingleProgressCard(a) {
+    return Boolean(a?.agentGeneration && !a.agentAggregate && !a.agentInteraction &&
+        !a.actions?.length && ['progress', 'status'].includes(a.kind) &&
+        a.agentComponents?.length === 1 && a.agentComponents[0]?.type === 'progress' &&
+        Number.isFinite(a.agentComponents[0].value) &&
+        a.agentComponents[0].value >= 0 && a.agentComponents[0].value <= 1);
+}
+
+// The generic track has no separate phase name. If a rich component already
+// renders the very same value, suppress only the generic duplicate; never
+// discard named components (even two stages at the same percentage).
+export function hasDuplicateAgentTrack(a) {
+    return Boolean(a?.agentGeneration && Number.isFinite(a.progress) &&
+        a.agentComponents?.some(item => item.type === 'progress' &&
+            Number.isFinite(item.value) && Math.abs(item.value - a.progress) < 1e-9));
+}
+
+export function agentProgressValue(a) {
+    if (!a?.agentGeneration || a.agentAggregate || a.agentInteraction || a.actions?.length ||
+        !['progress', 'status'].includes(a.kind)) return null;
+    if (a.kind === 'status' && a.progress === 1) return 1;
+    if (isSingleProgressCard(a)) return a.agentComponents[0].value;
+    if (a.agentComponents?.length) return null;
+    return Number.isFinite(a.progress) && a.progress >= 0 && a.progress <= 1 ? a.progress : null;
+}
+
 export function agentPillPresentation(current, activities = [], preferredId = null) {
     if (!current?.agentGeneration || current.kind !== 'progress' || current.agentInteraction || preferredId)
         return current;
@@ -605,7 +641,7 @@ export function agentPillPresentation(current, activities = [], preferredId = nu
     return {...current,
         title: profiles.size > 1 ? profiles.size + ' 个智能体工作中 · ' + working.length + ' 项任务' : working.length + ' 项任务进行中',
         lyric: '', iconName: 'system-run-symbolic', gicon: null, accentHex: '#8EDBFF',
-        coverUri: '', coverPath: '', progress: undefined,
+        coverUri: '', coverPath: '', progress: undefined, agentAggregate: true,
     };
 }
 

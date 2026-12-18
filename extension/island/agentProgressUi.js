@@ -1,0 +1,93 @@
+// Native determinate progress views. A value update only scales one existing actor.
+import Clutter from 'gi://Clutter';
+import Pango from 'gi://Pango';
+import St from 'gi://St';
+
+function track(className) {
+    const fill = new St.Widget({style_class: 'ls-agent-track-fill', x_expand: true, y_expand: true});
+    const rail = new St.Bin({style_class: className, x_expand: true, child: fill, clip_to_allocation: true});
+    fill.set_pivot_point(0, 0.5);
+    let previousAccent;
+    return {rail, update(value, accent) {
+        if (fill.scale_x !== value)
+            fill.scale_x = value;
+        if (previousAccent !== accent) {
+            previousAccent = accent;
+            fill.set_style(/^#[\da-f]{6}$/i.test(accent || '') ? 'background-color: ' + accent + ';' : '');
+        }
+    }};
+}
+
+function text(className, expand = false) {
+    const item = new St.Label({style_class: className, x_expand: expand, y_align: Clutter.ActorAlign.CENTER});
+    item.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+    return item;
+}
+
+function write(actor, value) {
+    if (actor.text !== value)
+        actor.text = value;
+}
+
+function percent(value) {
+    // Rounding must not report a completed job while the last step is running.
+    return (value === 1 ? 100 : Math.min(99, Math.round(value * 100))) + '%';
+}
+
+export function buildPillMeter() {
+    const box = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL,
+        style_class: 'ls-agent-pill-meter', y_align: Clutter.ActorAlign.CENTER, visible: false});
+    const label = text('ls-agent-pill-percent');
+    label.x_align = Clutter.ActorAlign.CENTER;
+    const bar = track('ls-agent-pill-track');
+    box.add_child(label);
+    box.add_child(bar.rail);
+    return {box, update(value, accent) {
+        box.visible = value !== null;
+        if (box.visible) {
+            write(label, percent(value));
+            bar.update(value, accent);
+        }
+    }};
+}
+
+export function buildProgressCard(onClose) {
+    const box = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL,
+        style_class: 'ls-agent-progress-card-body', x_expand: true,
+        x_align: Clutter.ActorAlign.FILL, y_align: Clutter.ActorAlign.CENTER});
+    const heading = new St.BoxLayout({style_class: 'ls-agent-progress-line'});
+    const title = text('ls-agent-progress-heading', true);
+    const close = new St.Button({style_class: 'ls-agent-progress-close',
+        child: new St.Icon({icon_name: 'window-close-symbolic', icon_size: 13}),
+        accessible_name: '关闭进度卡', reactive: true, can_focus: true, y_align: Clutter.ActorAlign.CENTER});
+    close.connect('clicked', onClose);
+    heading.add_child(title);
+    heading.add_child(close);
+    box.add_child(heading);
+    const body = text('ls-agent-progress-note', true);
+    body.clutter_text.line_wrap = true;
+    body.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+    body.clutter_text.single_line_mode = false;
+    body.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+    box.add_child(body);
+    const line = new St.BoxLayout({style_class: 'ls-agent-progress-line'});
+    const stage = text('ls-agent-progress-stage', true);
+    const pct = text('ls-agent-progress-percent');
+    line.add_child(stage);
+    line.add_child(pct);
+    box.add_child(line);
+    const bar = track('ls-agent-card-track');
+    box.add_child(bar.rail);
+    return {box, update(activity, value, accent) {
+        const label = activity.agentComponents[0].label || '进度';
+        write(title, activity.title);
+        write(stage, label);
+        write(pct, percent(value));
+        const note = activity.subtitle || activity.body || '';
+        body.visible = Boolean(note && note !== activity.title && note !== label);
+        if (body.visible)
+            write(body, note);
+        close.visible = Boolean(activity.canDismiss);
+        bar.update(value, accent);
+    }};
+}
