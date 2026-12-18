@@ -22,8 +22,7 @@ import {
     pushToastId,
     resolveIslandCardStyle,
     selectToastActivities,
-    isSingleProgressCard, agentProgressValue, compactAgentGeometry, hasDuplicateAgentTrack,
-    adaptiveAgentGeometry,
+    isSingleProgressCard, agentProgressValue, hasDuplicateAgentTrack, islandPopupGeometry,
 } from './islandLogic.js';
 import {buildProgressCard, buildPillMeter, fitManagedText} from './agentProgressUi.js';
 import {directActionId} from './activationLogic.js';
@@ -680,6 +679,7 @@ export class IslandView {
         const adaptive = Boolean(act.agentGeneration);
         const root = new St.Widget({
             style_class: 'ls-island-card-item ' + (adaptive ? 'ls-agent-card-auto' : 'ls-island-standard-size'),
+            x_align: Clutter.ActorAlign.CENTER,
             layout_manager: new Clutter.BinLayout(),
             reactive: true,
             track_hover: true,
@@ -1066,8 +1066,6 @@ export class IslandView {
             if (rec.contentBox.visible) {
                 rec.root.remove_style_class_name('ls-agent-card-auto');
                 rec.root.add_style_class_name('ls-agent-progress-surface');
-                rec.root.set_style('');
-                rec.root.x_align = Clutter.ActorAlign.CENTER;
                 rec.contentBox.hide();
             }
             rec.compactProgress.box.show();
@@ -1078,10 +1076,8 @@ export class IslandView {
         if (rec.compactProgress?.box.visible) {
             rec.compactProgress.box.hide();
             rec.contentBox.show();
-            rec.root.x_align = Clutter.ActorAlign.FILL;
             rec.root.remove_style_class_name('ls-agent-progress-surface');
             rec.root.add_style_class_name('ls-agent-card-auto');
-            rec.root.set_style('');
             delete last.agentRows;
         }
 
@@ -1173,7 +1169,6 @@ export class IslandView {
         this._updateCardProgress(rec);
         this._syncCardKnob(rec);
         if (rec.adaptive) {
-            rec.root.x_align = Clutter.ActorAlign.CENTER;
             rec.agentClose.visible = Boolean(act.canDismiss);
             rec.midRow.visible = Boolean(subText || rec.timeLabel.visible);
             rec.agentScroll.visible = rec.midRow.visible || rec.progressHit.visible || rec.agentRows.visible;
@@ -2064,15 +2059,14 @@ export class IslandView {
         if (!monitor)
             return;
         const panelH = Math.max(28, Math.round(Main.panel?.height || 32));
-        const rawCardW = Math.max(360, Math.min(820, Number(this._config?.islandCardWidth) || 640));
         const cardH = Math.max(64, Math.min(160, Number(this._config?.islandCardHeight) || 104));
         const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor || 1;
         const workArea = layout.getWorkAreaForMonitor?.(monitor.index) || monitor;
         const records = [...this._cardMap.values()];
         const hasManaged = records.some(rec => rec.adaptive);
-        const width = hasManaged ? Math.min(workArea.width, monitor.width) : monitor.width;
-        const top = hasManaged ? Math.max(workArea.y, monitor.y + panelH) : monitor.y + panelH;
-        const bottom = hasManaged ? Math.min(workArea.y + workArea.height, monitor.y + monitor.height) : monitor.y + monitor.height;
+        const width = Math.min(workArea.width, monitor.width);
+        const top = Math.max(workArea.y, monitor.y + panelH);
+        const bottom = Math.min(workArea.y + workArea.height, monitor.y + monitor.height);
         const chrome = [this._tools?.stripActor, this._toolWrap, this._replyRow, this._footerRow]
             .filter(actor => actor?.visible);
         const extras = hasManaged ? chrome.reduce((sum, actor) =>
@@ -2082,28 +2076,20 @@ export class IslandView {
         const scrollHeight = hasManaged ? Math.max(1, Math.min(maxScroll, availableHeight))
             : Math.max(160, Math.min(maxScroll, availableHeight));
         const stackBudget = scrollHeight - 44;
-        const {cardW: progressW} = compactAgentGeometry(rawCardW, width, scale);
-        const compactOnly = records.length > 0 && !this._toolWrap?.visible &&
-            !this._replyRow?.visible && !this._footerRow?.visible && records.every(rec => rec.adaptive);
-        let contentW = 0;
-        const naturalWidth = actor => actor.visible ? actor.get_preferred_width(-1)[1] / scale : 0;
-        const availableW = Math.max(1, Math.floor((width - 16) / scale));
-        const normalWidth = Math.max(1, availableW - 48);
+        const {cardW, overlayW: logicalOverlayW} = islandPopupGeometry(this._config?.islandCardWidth, width, scale);
+        const overlayW = logicalOverlayW * scale;
         for (const rec of records) {
-            if (!rec.adaptive) {
-                // In a mixed stack only, fit an old-style card on unusually narrow displays.
-                const css = hasManaged && normalWidth < rawCardW - 2
-                    ? 'width: ' + normalWidth + 'px; min-width: 0; max-width: ' + normalWidth + 'px;' : '';
-                if (rec.root.get_style() !== css) rec.root.set_style(css);
-                continue;
+            const actorWidth = cardW * scale;
+            if (rec.assignedWidth !== actorWidth) {
+                // Apply the outer actor width, so the CSS rim (or absence of it)
+                // cannot introduce a 2px discrepancy between two card types.
+                rec.root.set_width(actorWidth);
+                rec.assignedWidth = actorWidth;
             }
-            let cardW = progressW;
+            if (!rec.adaptive) continue;
             if (rec.compactProgress?.box.visible) {
                 rec.compactProgress.limitNote(Math.max(24, stackBudget - 96), (cardW - 38) * scale);
             } else {
-                const content = Math.max(naturalWidth(rec.bodyBtn), naturalWidth(rec.subLabel),
-                    naturalWidth(rec.agentRows), naturalWidth(rec.actionsBox));
-                ({cardW} = adaptiveAgentGeometry(rawCardW, width, scale, content + 80));
                 const innerWidth = Math.max(1, (cardW - 72) * scale);
                 if (rec.midRow.visible) fitManagedText(rec.subLabel, innerWidth - 2 * scale);
                 const nonTitleWidth = rec.bodyBtn.get_children().slice(1).reduce((sum, actor) =>
@@ -2140,18 +2126,7 @@ export class IslandView {
                 const bodyCss = 'min-height: ' + minBodyH + 'px; max-height: ' + maxBodyH + 'px;';
                 if (rec.agentScroll.get_style() !== bodyCss) rec.agentScroll.set_style(bodyCss);
             }
-            const css = 'width: ' + cardW + 'px; min-width: 0; max-width: ' + cardW + 'px;';
-            if (rec.root.get_style() !== css) rec.root.set_style(css);
-            contentW = Math.max(contentW, cardW);
         }
-        const toolWidth = this._tools?.stripActor ? naturalWidth(this._tools.stripActor) : 0;
-        const overlayLogicalW = Math.min(availableW, compactOnly
-            ? Math.max(contentW + 48, Math.ceil(toolWidth)) : rawCardW + 44);
-        const overlayW = hasManaged ? overlayLogicalW * scale :
-            Math.min(rawCardW + 44, Math.max(300, monitor.width - 16));
-        const overlayCss = hasManaged
-            ? 'width: ' + overlayLogicalW + 'px; min-width: 0; max-width: ' + overlayLogicalW + 'px;' : '';
-        if (this._overlay.get_style() !== overlayCss) this._overlay.set_style(overlayCss);
         if (this._scrollView && this._scrollHeightLimit !== scrollHeight) {
             this._scrollHeightLimit = scrollHeight;
             this._scrollView.set_style('max-height: ' + scrollHeight + 'px;');
@@ -2173,7 +2148,7 @@ export class IslandView {
             anchorX = bx + bw / 2;
         }
 
-        const left = hasManaged ? Math.max(workArea.x, monitor.x) : monitor.x;
+        const left = Math.max(workArea.x, monitor.x);
         const localX = Math.round(Math.max(8, Math.min(width - overlayW - 8, anchorX - left - overlayW / 2)));
         this._overlay.set_pivot_point(Math.max(0, Math.min(1, (anchorX - left - localX) / overlayW)), 0);
         this._overlay.set_position(left + localX, top);

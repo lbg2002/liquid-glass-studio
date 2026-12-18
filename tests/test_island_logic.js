@@ -21,7 +21,7 @@ import {
     idleSignatureColor,
     selectPrimaryActivity,
     agentPillPresentation,
-    isSingleProgressCard, agentProgressValue, compactAgentGeometry, hasDuplicateAgentTrack, adaptiveAgentGeometry,
+    isSingleProgressCard, agentProgressValue, hasDuplicateAgentTrack, islandPopupGeometry,
     selectToastActivities,
     shouldRelocateClock,
     shouldToastDbusActivity,
@@ -370,11 +370,6 @@ for (const extra of [{agentInteraction:'input'}, {kind:'mpris'}, {agentGeneratio
     assert(!isSingleProgressCard({...ca,...extra}) && agentProgressValue({...ca,...extra})===null,
         'other presentations unchanged: ' + JSON.stringify(extra));
 }
-for (const [monitor,scale,card,outer] of [[1920,1,408,456],[360,1,296,344],[720,2,304,352],[1920,2,408,456]]) {
-    const bounds=compactAgentGeometry(640,monitor,scale);
-    assert(bounds.cardW===card && bounds.overlayW===outer && bounds.overlayW*scale<=monitor-16,
-        'current monitor bounds ' + monitor + '/' + scale);
-}
 const dual=componentProgress(.68,{progress:.68});
 assert(hasDuplicateAgentTrack(dual) && isSingleProgressCard(dual) && agentProgressValue(dual)===.68,
     'top-level and component 68% represent the same progress in the pill and card');
@@ -385,15 +380,16 @@ assert(!isSingleProgressCard(rich) && hasDuplicateAgentTrack(rich) &&
 assert(!hasDuplicateAgentTrack({...dual,progress:.24}), 'different total and phase values both survive in generic rich cards');
 assert(!hasDuplicateAgentTrack({...dual,agentGeneration:undefined}), 'untouched non-agent meter');
 print('AGENT_PROGRESS_PRESENTATION_OK');
-for (const [monitor,scale,natural,card,outer] of [
-    [1440,1,143,256,304], [1440,1,290,304,352], [1440,1,920,640,688],
-    [360,1,920,296,344], [720,2,920,304,352], [250,1,300,186,234],
+for (const [setting,monitor,scale,card,outer] of [
+    [640,1440,1,638,684], [640,640,1,578,624], [640,420,1,358,404],
+    [640,720,2,306,352], [undefined,1920,1,638,684], [280,1920,1,358,404],
+    [900,1920,1,818,864], [460,1920,1,458,504],
 ]) {
-    const bounds = adaptiveAgentGeometry(640, monitor, scale, natural);
+    const bounds = islandPopupGeometry(setting, monitor, scale);
     assert(bounds.cardW === card && bounds.overlayW === outer && outer * scale <= monitor - 16,
-        'adaptive natural width / actual monitor bound ' + monitor + '/' + scale + ':' + natural);
+        'common popup width / actual monitor bound ' + monitor + '/' + scale + ':' + setting);
 }
-print('ADAPTIVE_AGENT_GEOMETRY_OK');
+print('SHARED_POPUP_GEOMETRY_OK');
 
 assert(resolveAutomationOverrides({islandFocusApps:'Wps, Code'},{focusIds:['code']}).suppressNonCriticalToast,'focus case');
 assert(!resolveAutomationOverrides({islandFocusApps:'Code'},{focusIds:['codex']}).suppressNonCriticalToast,'exact application only');

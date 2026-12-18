@@ -4,6 +4,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import { parseRgbaColor, resolveShimmerColors } from '../shared/presets.js';
+import { islandPopupGeometry, ISLAND_STACK_SIDE_PADDING } from '../island/islandLogic.js';
 
 export class DynamicStyle {
     constructor() {
@@ -50,17 +51,14 @@ export class DynamicStyle {
             chipBg, chipHoverBg, trackBg, r255, g255, b255, ta,
         } = tokens;
         const paused = effectiveMode === 'paused';
-        const monitorW = Math.max(480, Math.round(Main.layoutManager?.primaryMonitor?.width || global.stage?.get_width?.() || 1920));
+        const monitorW = Math.round(Main.layoutManager?.primaryMonitor?.width || global.stage?.get_width?.() || 1920);
+        const {cardW, overlayW} = islandPopupGeometry(config.islandCardWidth, monitorW, this._themeContext.scale_factor);
         const pillW = Math.max(160, Math.min(480, Number(config.islandCompactMaxWidth) || 280));
         const pillH = Math.max(22, Math.min(40, Number(config.islandPillHeight) || 30));
         const pillFontPx = Math.max(11, Math.min(20, Number(config.islandPillFontSize) || 15));
         const pillCoverSz = Math.max(16, Math.min(26, pillH - 8));
-        const rawCardW = Math.max(360, Math.min(820, Number(config.islandCardWidth) || 640));
-        const cardOuterW = Math.max(300, Math.min(rawCardW, monitorW - 56));
-        const cardContentW = Math.max(266, cardOuterW - 2);
         const cardH = Math.max(64, Math.min(160, Number(config.islandCardHeight) || 104));
         const cardFontPx = Math.max(12, Math.min(26, Number(config.islandCardFontSize) || 18));
-        const overlayW = cardOuterW + 44;
         const artSz = Math.max(36, Math.min(76, cardH - 28));
         const scrollMaxH = Math.round(cardH * 4 + 64);
         const pillBg = paused
@@ -174,8 +172,6 @@ export class DynamicStyle {
 
 .ls-island-overlay {
     width: ${overlayW}px;
-    min-width: ${overlayW}px;
-    max-width: ${overlayW}px;
     padding: 0;
     spacing: 6px;
     background-color: transparent;
@@ -189,20 +185,18 @@ export class DynamicStyle {
 }
 
 .ls-island-stack {
-    padding: 14px 22px 26px 22px;
+    padding: 14px ${ISLAND_STACK_SIDE_PADDING}px 26px;
     spacing: 12px;
 }
 
 .ls-island-standard-size {
-    width: ${cardContentW}px;
-    min-width: ${cardContentW}px;
-    max-width: ${cardContentW}px;
     height: ${cardH}px;
     min-height: ${cardH}px;
     max-height: ${cardH}px;
 }
 
 .ls-island-card-item {
+    width: ${cardW}px;
     padding: 0;
     border-radius: 24px;
     background-color: ${cardBg};
@@ -285,7 +279,6 @@ export class DynamicStyle {
 .ls-agent-stable-percent { min-width: 44px; text-align: right; }
 
 /* Determinate agent progress: natural height, existing glass/lens and motion policy. */
-.ls-agent-progress-surface { width: ${Math.min(408, cardContentW)}px; }
 .ls-agent-progress-card-body { padding: 10px 17px 15px; spacing: 5px; }
 .ls-agent-progress-line { spacing: 9px; }
 .ls-agent-progress-heading { font-size: ${cardFontPx}px; font-weight: 700; color: ${fgPrimary}; }
