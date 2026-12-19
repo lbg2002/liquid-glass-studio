@@ -126,7 +126,7 @@ def preferences(group):
     mode = Adw.ComboRow(title='运行模式', model=Gtk.StringList.new(['完全关闭', '极致省电 · 仅发送', '智能待机 · 允许接收']))
     mode.set_selected(modes.index(data['mode']))
     alias = Adw.EntryRow(title='设备名称', text=data['alias'])
-    directory = Adw.EntryRow(title='接收目录', text=data['directory'])
+    directory = Adw.EntryRow(title='接收根目录 · 自动按日期分文件夹', text=data['directory'])
     row = Adw.ActionRow(title='接收前由灵动岛确认', subtitle='智能待机使用 TCP / UDP 53317，请先退出原版 LocalSend')
     button = Gtk.Button(label='应用', valign=Gtk.Align.CENTER)
     row.add_suffix(button)

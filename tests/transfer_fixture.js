@@ -17,7 +17,8 @@ const provider = new TransferProvider(() => {
         confirmed = true;
         provider.respond(id, card.actions[1].id);
     } else if (confirmed && v.phase === 'done') {
-        done = true;
+        done = card?.actions.length === 1 && card.actions[0].id === 'open-folder' &&
+            card.transferPercent === '100%' && card.subtitle.includes(v.day);
         loop.quit();
     }
 }, () => {}, () => false);

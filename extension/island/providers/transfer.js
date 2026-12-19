@@ -13,26 +13,40 @@ export function transferCard(data, privacy = false) {
     const file = privacy ? '文件' : clean(data.current_file);
     const count = Math.max(1, Number(data.file_count) || 1);
     const size = GLib.format_size(Math.max(0, Number(data.total_bytes) || 0));
-    const fraction = Math.min(1, Math.max(0, Number(data.percent) / 100 || 0));
-    let title = data.phase === 'done' ? (data.incoming ? '接收完成' : '发送完成') :
+    const done = data.phase === 'done';
+    const received = done && data.incoming === true;
+    const failed = ['error', 'cancelled', 'rejected'].includes(data.phase);
+    const percent = done ? 100 : Math.min(99, Math.max(0, Math.floor(Number(data.percent) || 0)));
+    const fraction = Math.min(.999, Math.max(0, Number(data.percent) / 100 || 0));
+    let title = done ? (received ? '接收完成' : '发送完成') :
         ({error: '传输失败', cancelled: '传输已取消', rejected: '未接收'})[data.phase];
     let subtitle = privacy ? '' : clean(data.message);
     if (asking) {
         title = peer + ' 请求发送文件';
-        subtitle = [file, count + ' 项 · ' + size, privacy ? '' : clean(data.address)].filter(Boolean).join('  ');
+        subtitle = [file, privacy ? '' : clean(data.address)].filter(Boolean).join('  ·  ');
     } else if (active) {
         title = data.phase === 'waiting_accept' ? '等待 ' + peer + ' 确认' :
             (data.incoming ? '接收自 ' : '发送至 ') + peer;
-        subtitle = [file, size, Math.floor(fraction * 100) + '%'].filter(Boolean).join(' · ');
+        subtitle = file;
+    } else if (received) {
+        title = count > 1 ? '已接收 ' + count + ' 个文件' : '接收完成';
+        subtitle = count === 1 ? file : (privacy ? '文件已保存' : '已保存至 ' + clean(data.day));
     }
+    const iconName = failed ? 'dialog-warning-symbolic' : done ? 'object-select-symbolic' :
+        data.incoming || asking ? 'folder-download-symbolic' : 'send-to-symbolic';
+    const actions = asking ? [{id: 'reject', label: '拒绝'}, {id: 'accept', label: '接收'}] :
+        active ? [{id: 'cancel', label: '取消'}] : [];
+    if (received && !privacy)
+        actions.push(count === 1 ? {id: 'open', label: '打开'} : {id: 'open-folder', label: '打开目录'});
     return {
         id: 'transfer:' + data.id, kind: 'progress', sourceLabel: '跨端流转',
-        title: title || '跨端流转', subtitle, iconName: data.incoming ?
-            'folder-download-symbolic' : 'send-to-symbolic',
+        title: title || '跨端流转', subtitle, iconName, actions,
+        transferTag: asking || active ? count + ' 项 · ' + size : received ? size : '',
+        transferPercent: active || done ? percent + '%' : '',
+        transferTone: failed ? 'warning' : done ? 'done' : 'live',
+        accentHex: done ? '#59DFA7' : '#55DCC9',
         priority: asking ? 99 : active ? 86 : 65, updatedAtMs: Date.now(),
-        progress: active ? fraction : data.phase === 'done' ? 1 : undefined,
-        actions: asking ? [{id: 'reject', label: '拒绝'}, {id: 'accept', label: '接收'}] :
-            active ? [{id: 'cancel', label: '取消'}] : [],
+        progress: active ? fraction : done ? 1 : undefined,
     };
 }
 

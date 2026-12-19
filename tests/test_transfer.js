@@ -1,14 +1,27 @@
 import {transferCard} from '../extension/island/providers/transfer.js';
-const data = {id: 'a'.repeat(48), phase: 'ask', peer: '手机', current_file: 'secret.pdf',
+const data = {id: 'a'.repeat(48), phase: 'ask', incoming: true, peer: '手机', current_file: 'secret.pdf',
     file_count: 2, total_bytes: 4000, address: '192.168.0.10'};
 const card = transferCard(data);
-if (card.actions[1]?.id !== 'accept' || !card.subtitle.includes('secret.pdf') || !card.title.includes('手机'))
+if (card.actions[1]?.id !== 'accept' || !card.subtitle.includes('secret.pdf') ||
+    !card.title.includes('手机') || !card.transferTag.startsWith('2 项') || card.transferPercent)
     throw Error('incoming');
 if (/secret|192\.168|手机/.test(JSON.stringify(transferCard(data, true))))
     throw Error('privacy mode');
-const progress = transferCard({...data, phase: 'uploading', percent: 67});
-if (progress.progress !== .67 || progress.actions[0]?.id !== 'cancel')
+const progress = transferCard({...data, phase: 'uploading', percent: 67, current_file: '长'.repeat(200)});
+if (progress.progress !== .67 || progress.actions[0]?.id !== 'cancel' || progress.transferPercent !== '67%')
     throw Error('progress');
-if (transferCard({...data, phase: 'done', incoming: true}).actions.length)
-    throw Error('stale actions');
+if (transferCard({...data, phase: 'uploading', percent: 100}).transferPercent !== '99%')
+    throw Error('premature completion');
+const batch = {...data, phase: 'done', day: '2026-12-19'};
+const single = transferCard({...batch, file_count: 1});
+if (single.actions.length !== 1 || single.actions[0]?.id !== 'open' || single.subtitle !== 'secret.pdf' ||
+    single.transferPercent !== '100%' || single.iconName === card.iconName)
+    throw Error('open single file');
+const multiple = transferCard(batch);
+if (multiple.actions.length !== 1 || multiple.actions[0]?.id !== 'open-folder' ||
+    !multiple.subtitle.includes(batch.day) || multiple.actions[0].label !== '打开目录')
+    throw Error('open batch directory');
+for (const other of [transferCard(batch,true),transferCard({...batch,incoming:false}),
+    transferCard({...batch,phase:'error'}),transferCard({...batch,phase:'cancelled'})])
+    if (other.actions.length) throw Error('unexpected file action');
 print('TRANSFER_CARDS_OK');

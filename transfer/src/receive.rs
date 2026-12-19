@@ -22,6 +22,7 @@ struct Entry {
 }
 pub(super) struct Session {
     peer: String,
+    directory: PathBuf,
     files: HashMap<String, Entry>,
     size: u64,
     done: u64,
@@ -106,6 +107,47 @@ pub(super) fn cancel(state: &Shared, id: &str, peer: Option<&str>) -> bool {
     state.event(id, json!({"phase":"cancelled","message":"传输已取消"}));
     true
 }
+// Freeze the local calendar day once per accepted batch, even across midnight.
+fn daily_directory(root: &std::path::Path) -> Result<PathBuf> {
+    let now: libc::time_t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs()
+        .try_into()?;
+    let mut local = std::mem::MaybeUninit::<libc::tm>::uninit();
+    // SAFETY: localtime_r writes a complete tm into the caller's buffer on success.
+    let tm = unsafe {
+        if libc::localtime_r(&now, local.as_mut_ptr()).is_null() {
+            return Err(io::Error::last_os_error().into());
+        }
+        local.assume_init()
+    };
+    Ok(root.canonicalize()?.join(format!(
+        "{:04}-{:02}-{:02}",
+        tm.tm_year + 1900,
+        tm.tm_mon + 1,
+        tm.tm_mday
+    )))
+}
+
+fn save_daily(tmp: NamedTempFile, dir: &std::path::Path, name: &str) -> Result<PathBuf> {
+    use std::os::{
+        fd::AsRawFd,
+        unix::fs::{DirBuilderExt, OpenOptionsExt},
+    };
+    if let Err(e) = fs::DirBuilder::new().mode(0o700).create(dir) {
+        if e.kind() != io::ErrorKind::AlreadyExists {
+            return Err(e.into());
+        }
+    }
+    // Pin the destination until the no-clobber rename completes.
+    let handle = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+        .open(dir)?;
+    let pinned = PathBuf::from(format!("/proc/self/fd/{}", handle.as_raw_fd()));
+    let saved = save(tmp, &pinned, name)?;
+    Ok(dir.join(saved.file_name().ok_or("missing filename")?))
+}
 fn prepare(state: &Shared, peer: &str, body: V) -> Result<(u16, V)> {
     let (files, total) = parse_files(&body["files"])?;
     let dir = PathBuf::from(state.config["directory"].as_str().ok_or("directory")?);
@@ -139,6 +181,10 @@ fn prepare(state: &Shared, peer: &str, body: V) -> Result<(u16, V)> {
         );
         return Ok((403, json!({})));
     }
+    let Ok(directory) = daily_directory(&dir) else {
+        state.event(&id, json!({"phase":"error","message":"无法访问接收目录"}));
+        return Ok((500, json!({})));
+    };
     let tokens: HashMap<_, _> = files
         .iter()
         .map(|(k, f)| (k.clone(), f.token.clone()))
@@ -148,6 +194,7 @@ fn prepare(state: &Shared, peer: &str, body: V) -> Result<(u16, V)> {
         id.clone(),
         Session {
             peer: peer.into(),
+            directory,
             files,
             size: total,
             done: 0,
@@ -279,7 +326,7 @@ fn upload(
         tmp.as_file().sync_all()?;
         let mut map = state.sessions.lock().unwrap();
         let s = map.get_mut(id).ok_or("cancelled")?;
-        let file = save(tmp, &dir, &name)?;
+        let file = save_daily(tmp, &s.directory, &name)?;
         {
             let mut queue = state.received.lock().unwrap();
             if queue.len() >= 30 {
@@ -291,6 +338,15 @@ fn upload(
         s.files.remove(fid);
         if s.files.is_empty() {
             let mut v = s.card.clone();
+            let folder = v["file_count"].as_u64().unwrap_or(1) > 1;
+            v["current_file"] = json!(file.file_name().and_then(|x| x.to_str()));
+            v["day"] = json!(s.directory.file_name().and_then(|x| x.to_str()));
+            let target = if folder { s.directory.clone() } else { file };
+            state
+                .destinations
+                .lock()
+                .unwrap()
+                .insert(id.clone(), (target, folder));
             map.remove(id);
             v["phase"] = json!("done");
             v["percent"] = json!(100);
@@ -475,6 +531,7 @@ mod tests {
             base: t.path().into(),
             config: json!({"directory":t.path()}),
             bus: OnceLock::new(),
+            destinations: Default::default(),
             received: Default::default(),
             cards: Default::default(),
             sessions: Default::default(),
@@ -531,7 +588,9 @@ mod tests {
     #[test]
     fn confirm_upload_no_overwrite_or_replay() {
         let (t, s) = setup();
-        fs::write(t.path().join("文件.txt"), "old").unwrap();
+        let day = daily_directory(t.path()).unwrap();
+        fs::create_dir(&day).unwrap();
+        fs::write(day.join("文件.txt"), "old").unwrap();
         let (code, v) = offer(&s, "accept");
         assert_eq!(code, 200);
         assert_eq!(post(&s, &v, "different", "abc").unwrap().0, 403);
@@ -540,10 +599,16 @@ mod tests {
         assert_eq!(post(&s, &wrong, "peer", "abc").unwrap().0, 403);
         assert_eq!(post(&s, &v, "peer", "abc").unwrap().0, 200);
         assert!(post(&s, &v, "peer", "abc").is_err());
-        assert_eq!(Service(s.clone()).take_received().len(), 1);
+        let id = v["sessionId"].as_str().unwrap();
+        assert_eq!(s.destination(id, "open"), Some(day.join("(1) 文件.txt")));
+        assert!(s.destination(id, "open-folder").is_none());
+        assert_eq!(
+            Service(s.clone()).take_received(),
+            vec![day.join("(1) 文件.txt").to_str().unwrap()]
+        );
         assert!(Service(s.clone()).take_received().is_empty());
-        assert_eq!(fs::read(t.path().join("文件.txt")).unwrap(), b"old");
-        assert_eq!(fs::read(t.path().join("(1) 文件.txt")).unwrap(), b"abc");
+        assert_eq!(fs::read(day.join("文件.txt")).unwrap(), b"old");
+        assert_eq!(fs::read(day.join("(1) 文件.txt")).unwrap(), b"abc");
     }
     #[test]
     fn reject_cancel_and_truncation() {
@@ -571,9 +636,67 @@ mod tests {
             let (_, v) = offer(&s, "accept");
             let mut r=Cursor::new(format!("POST /api/localsend/v2/upload?sessionId={}&fileId=f&token={} HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n{body}",v["sessionId"].as_str().unwrap(),v["files"]["f"].as_str().unwrap()).into_bytes());
             assert_eq!(handle(&s, "peer", &mut r, &V::Null).unwrap().0 == 200, ok);
-            assert_eq!(dir.path().join("文件.txt").exists(), ok);
+            assert_eq!(
+                daily_directory(dir.path())
+                    .unwrap()
+                    .join("文件.txt")
+                    .exists(),
+                ok
+            );
         }
         let mut r=Cursor::new(b"POST /api/localsend/v2/upload HTTP/1.1\r\nTransfer-Encoding: chunked\r\nContent-Length: 3\r\n\r\n".to_vec());
         assert!(handle(&s, "peer", &mut r, &V::Null).is_err());
+    }
+    #[test]
+    fn daily_folder_is_pinned_and_not_a_symlink() {
+        let (t, s) = setup();
+        let outside = tempfile::tempdir().unwrap();
+        let day = daily_directory(t.path()).unwrap();
+        assert_eq!(day.file_name().unwrap().len(), 10);
+        std::os::unix::fs::symlink(outside.path(), &day).unwrap();
+        let (_, v) = offer(&s, "accept");
+        assert_eq!(post(&s, &v, "peer", "abc").unwrap().0, 500);
+        assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+        assert!(s.destinations.lock().unwrap().is_empty());
+    }
+    #[test]
+    fn batch_opens_only_its_original_directory() {
+        let (t, s) = setup();
+        let (_, v) = offer(&s, "accept");
+        let id = v["sessionId"].as_str().unwrap();
+        let day = t.path().join("2025-12-31");
+        // Model a batch accepted before midnight. No upload may recompute its day.
+        {
+            let mut sessions = s.sessions.lock().unwrap();
+            let job = sessions.get_mut(id).unwrap();
+            job.directory = day.clone();
+            job.card["file_count"] = json!(2);
+            job.files.insert(
+                "g".into(),
+                Entry {
+                    name: "next.txt".into(),
+                    size: 0,
+                    token: "two".into(),
+                    hash: None,
+                    busy: false,
+                },
+            );
+        }
+        assert_eq!(post(&s, &v, "peer", "abc").unwrap().0, 200);
+        assert!(s.destination(id, "open-folder").is_none());
+        let query = HashMap::from([
+            ("sessionId".into(), id.into()),
+            ("fileId".into(), "g".into()),
+            ("token".into(), "two".into()),
+        ]);
+        assert_eq!(
+            upload(&s, "peer", &query, Some(0), &mut io::empty())
+                .unwrap()
+                .0,
+            200
+        );
+        assert_eq!(s.destination(id, "open-folder"), Some(day.clone()));
+        assert!(s.destination(id, "open").is_none());
+        assert_eq!(fs::read_dir(day).unwrap().count(), 2);
     }
 }

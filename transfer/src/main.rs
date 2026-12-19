@@ -25,6 +25,7 @@ struct State {
     config: V,
     base: PathBuf,
     bus: OnceLock<Connection>,
+    destinations: Mutex<HashMap<String, (PathBuf, bool)>>,
     received: Mutex<std::collections::VecDeque<String>>,
     cards: Mutex<HashMap<String, V>>,
     replies: Mutex<HashMap<String, mpsc::Sender<String>>>,
@@ -54,9 +55,27 @@ impl State {
             thread::spawn(move || {
                 thread::sleep(Duration::from_secs(7));
                 state.cards.lock().unwrap().remove(&key);
+                state.destinations.lock().unwrap().remove(&key);
                 state.signal("Changed", &json!({"id":key,"phase":"remove"}));
             });
         }
+    }
+    // Match a button to a completed local receipt. No paths from the caller.
+    fn destination(&self, id: &str, action: &str) -> Option<PathBuf> {
+        let (path, folder) = self.destinations.lock().ok()?.get(id)?.clone();
+        if action != if folder { "open-folder" } else { "open" } {
+            return None;
+        }
+        let meta = path.symlink_metadata().ok()?;
+        if !(if folder {
+            meta.is_dir()
+        } else {
+            meta.is_file()
+        }) || path.canonicalize().ok()? != path
+        {
+            return None;
+        }
+        Some(path)
     }
     fn reserve(&self, id: &str) -> Result<mpsc::Receiver<String>> {
         let mut jobs = self.replies.lock().unwrap();
@@ -78,6 +97,18 @@ impl Service {
         json!({"cards":self.0.cards.lock().unwrap().values().cloned().collect::<Vec<_>>(),"status":*self.0.status.lock().unwrap()}).to_string()
     }
     fn respond(&self, id: &str, action: &str) -> bool {
+        if matches!(action, "open" | "open-folder") {
+            let Some(path) = self.0.destination(id, action) else {
+                return false;
+            };
+            let Ok(mut app) = Command::new("/usr/bin/gio").arg("open").arg(path).spawn() else {
+                return false;
+            };
+            thread::spawn(move || {
+                let _ = app.wait();
+            });
+            return true;
+        }
         if !matches!(action, "accept" | "reject" | "cancel") {
             return false;
         }
@@ -201,6 +232,7 @@ fn main() -> Result<()> {
         base,
         config,
         bus: OnceLock::new(),
+        destinations: Default::default(),
         received: Default::default(),
         cards: Default::default(),
         sessions: Default::default(),

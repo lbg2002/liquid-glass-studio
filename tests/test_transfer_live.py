@@ -1,5 +1,6 @@
 """Run under dbus-run-session with an isolated HOME and the built release binary."""
 import dataclasses
+import datetime
 import json
 import os
 from pathlib import Path
@@ -76,8 +77,12 @@ def run(base):
         if answer == 'reject':
             assert not list(dst.iterdir())
     wait_for(lambda _: len(received) == 2)
-    assert (dst / path.name).read_bytes() == path.read_bytes()
-    assert (dst / empty.name).stat().st_size == 0
+    day = dst / datetime.date.today().isoformat()
+    assert (day / path.name).read_bytes() == path.read_bytes()
+    assert (day / empty.name).stat().st_size == 0
+    assert set(received) == {str(day / path.name), str(day / empty.name)}
+    assert not service.call('Respond', (offer['id'], 'open'))
+    assert not service.call('Respond', (job, 'open-folder'))
     cleanup()
     assert service.ensure(dict(settings, mode='off')) == '已关闭'
     assert not service.running()

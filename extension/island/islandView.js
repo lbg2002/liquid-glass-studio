@@ -676,9 +676,10 @@ export class IslandView {
     }
 
     _createCardRecord(act) {
+        const transfer = act.id?.startsWith('transfer:');
         const adaptive = Boolean(act.agentGeneration);
         const root = new St.Widget({
-            style_class: 'ls-island-card-item ' + (adaptive ? 'ls-agent-card-auto' : 'ls-island-standard-size'),
+            style_class: 'ls-island-card-item ' + (transfer ? 'ls-transfer' : adaptive ? 'ls-agent-card-auto' : 'ls-island-standard-size'),
             x_align: Clutter.ActorAlign.CENTER,
             layout_manager: new Clutter.BinLayout(),
             reactive: true,
@@ -714,14 +715,14 @@ export class IslandView {
         });
         const fallbackIcon = new St.Icon({
             icon_name: 'audio-x-generic-symbolic',
-            icon_size: adaptive ? 16 : 34,
+            icon_size: transfer ? 24 : adaptive ? 16 : 34,
             x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
         });
         const iconBtn = new St.Button({
             style_class: 'ls-island-card-icon-btn',
-            reactive: !adaptive,
-            can_focus: !adaptive,
+            reactive: !adaptive && !transfer,
+            can_focus: !adaptive && !transfer,
             y_align: adaptive ? Clutter.ActorAlign.START : Clutter.ActorAlign.CENTER,
             child: fallbackIcon,
         });
@@ -839,7 +840,19 @@ export class IslandView {
             orientation: Clutter.Orientation.VERTICAL, style_class: 'ls-agent-card-content', x_expand: true,
         }) : centerCol;
         if (adaptive) agentBody.add_child(midRow);
-        agentBody.add_child(progressHit);
+        let progressRow = null;
+        let percentLabel = null;
+        if (transfer) {
+            progressHit.reactive = false;
+            progressHit.y_align = Clutter.ActorAlign.CENTER;
+            progressRow = new St.BoxLayout({style_class: 'ls-transfer-meter', visible: false, x_expand: true});
+            percentLabel = new St.Label({style_class: 'ls-transfer-percent', y_align: Clutter.ActorAlign.CENTER});
+            progressRow.add_child(progressHit);
+            progressRow.add_child(percentLabel);
+            agentBody.add_child(progressRow);
+        } else {
+            agentBody.add_child(progressHit);
+        }
         agentBody.add_child(agentRows);
         const agentScroll = adaptive ? new St.ScrollView({
             hscrollbar_policy: St.PolicyType.NEVER, vscrollbar_policy: St.PolicyType.AUTOMATIC,
@@ -893,7 +906,7 @@ export class IslandView {
             tagLabel,
             subLabel,
             timeLabel,
-            progressHit,
+            progressHit, progressRow, percentLabel,
             progressTrack,
             progressFill,
             progressKnob,
@@ -1116,7 +1129,19 @@ export class IslandView {
             rec.titleLabel.clutter_text.set_text(titleText);
         }
 
-        const tagText = act.groupCount > 1
+        if (rec.progressRow) {
+            rec.progressRow.visible = Boolean(act.transferPercent);
+            if (last.percent !== act.transferPercent) {
+                rec.percentLabel.clutter_text.set_text(act.transferPercent || '');
+                last.percent = act.transferPercent;
+            }
+            if (last.tone !== act.transferTone) {
+                if (last.tone) rec.iconBtn.remove_style_class_name('ls-transfer-' + last.tone);
+                rec.iconBtn.add_style_class_name('ls-transfer-' + act.transferTone);
+                last.tone = act.transferTone;
+            }
+        }
+        const tagText = rec.progressRow ? act.transferTag : act.groupCount > 1
             ? `${act.sourceLabel || '通知'} (${act.groupCount})`
             : (act.sourceLabel || '');
         if (last.tag !== tagText) {
@@ -1135,7 +1160,8 @@ export class IslandView {
             last.multiLine = multiLine;
             rec.subLabel.clutter_text.single_line_mode = !multiLine;
             rec.subLabel.clutter_text.line_wrap = multiLine;
-            rec.subLabel.clutter_text.ellipsize = rec.adaptive ? Pango.EllipsizeMode.NONE : Pango.EllipsizeMode.END;
+            rec.subLabel.clutter_text.ellipsize = rec.adaptive ? Pango.EllipsizeMode.NONE :
+                rec.progressRow ? Pango.EllipsizeMode.MIDDLE : Pango.EllipsizeMode.END;
         }
         if (last.sub !== subText) {
             last.sub = subText;
@@ -1414,7 +1440,9 @@ export class IslandView {
         for (const item of (multi || form) ? [] : actions) {
             const btn = new St.Button({
                 label: item.label,
-                style_class: act.agentInteraction === 'choice'
+                style_class: rec.progressRow && item.id === 'accept'
+                    ? 'ls-island-mini-action ls-transfer-accept'
+                    : act.agentInteraction === 'choice'
                     ? 'ls-island-mini-action ls-island-choice' : 'ls-island-mini-action',
                 x_expand: act.agentInteraction === 'choice',
                 reactive: true,
@@ -2096,6 +2124,10 @@ export class IslandView {
                 // cannot introduce a 2px discrepancy between two card types.
                 rec.root.set_width(actorWidth);
                 rec.assignedWidth = actorWidth;
+            }
+            if (rec.progressRow) {
+                if (cardW < 480) rec.root.add_style_class_name('ls-transfer-narrow');
+                else rec.root.remove_style_class_name('ls-transfer-narrow');
             }
             if (!rec.adaptive) continue;
             if (rec.compactProgress?.box.visible) {

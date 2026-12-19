@@ -419,6 +419,48 @@ export class DynamicStyle {
     background-color: ${chipHoverBg};
 }
 
+/* Compact native transfer cards. Keep progress separate from the ellipsized filename. */
+.ls-island-card-item.ls-transfer {
+    min-height: 82px; border-radius: 21px;
+}
+.ls-transfer .ls-island-card-inner { padding: 8px 14px; spacing: 11px; }
+.ls-transfer .ls-island-card-center { spacing: 1px; }
+.ls-transfer .ls-island-card-icon-btn {
+    width: 44px; min-width: 44px; height: 44px; min-height: 44px;
+    border-radius: 14px; border: 1px solid rgba(79,216,207,0.24);
+    background-color: rgba(79,216,207,0.14); color: ${surfaceIsDark ? '#75EADD' : '#00675D'};
+}
+.ls-transfer .ls-transfer-done {
+    background-color: rgba(65,205,143,0.16); color: ${surfaceIsDark ? '#73EDB4' : '#09613E'};
+}
+.ls-transfer .ls-transfer-warning {
+    background-color: rgba(245,172,80,0.16); color: ${surfaceIsDark ? '#FFD18C' : '#894609'};
+}
+.ls-transfer .ls-island-card-title { font-size: ${Math.min(20,cardFontPx)}px; }
+.ls-transfer .ls-island-card-sub { font-size: ${Math.max(13, Math.min(17,cardFontPx-3))}px; }
+.ls-transfer .ls-island-card-tag { font-size: 12px; padding: 2px 7px; }
+.ls-transfer-meter { spacing: 8px; }
+.ls-transfer-percent {
+    min-width: 42px; font-size: 13px; font-weight: 700; text-align: right;
+    font-feature-settings: "tnum"; color: ${surfaceIsDark ? '#80E8DB' : '#00665C'};
+}
+.ls-transfer .ls-island-mini-action { height: 34px; padding: 0 13px; font-size: 14px; }
+.ls-transfer .ls-island-mini-action:focus { box-shadow: inset 0 0 0 2px ${fgPrimary}; }
+.ls-transfer .ls-island-mini-action.ls-transfer-accept {
+    background-color: #55DFCA; color: #082F2B; font-weight: 700; padding: 0 19px;
+    box-shadow: 0 2px 7px rgba(22,187,164,0.25);
+}
+.ls-transfer .ls-island-mini-action.ls-transfer-accept:hover { background-color: #81F1DD; }
+.ls-transfer .ls-island-mini-action.ls-transfer-accept:active { background-color: #3BC6B3; }
+.ls-transfer .ls-island-mini-action.ls-transfer-accept:focus { box-shadow: inset 0 0 0 2px #105951; }
+.ls-transfer-narrow .ls-island-card-inner { padding: 8px 9px; spacing: 7px; }
+.ls-transfer-narrow .ls-island-card-icon-btn { width: 34px; min-width: 34px; height: 34px; min-height: 34px; border-radius: 11px; }
+.ls-transfer-narrow .ls-island-card-title { font-size: 14px; }
+.ls-transfer-narrow .ls-island-card-tag { font-size: 11px; padding: 1px 4px; }
+.ls-transfer-narrow .ls-island-card-sub { font-size: 13px; }
+.ls-transfer-narrow .ls-island-mini-action { padding: 0 8px; font-size: 13px; }
+.ls-transfer-narrow .ls-island-mini-action.ls-transfer-accept { padding: 0 12px; }
+
 .ls-island-choice {
     border-radius: 12px;
     background-color: rgba(94, 151, 235, 0.16);
