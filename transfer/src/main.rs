@@ -25,7 +25,7 @@ struct State {
     config: V,
     base: PathBuf,
     bus: OnceLock<Connection>,
-    destinations: Mutex<HashMap<String, (PathBuf, bool)>>,
+    destinations: Mutex<HashMap<String, Vec<PathBuf>>>,
     received: Mutex<std::collections::VecDeque<String>>,
     cards: Mutex<HashMap<String, V>>,
     replies: Mutex<HashMap<String, mpsc::Sender<String>>>,
@@ -61,21 +61,46 @@ impl State {
         }
     }
     // Match a button to a completed local receipt. No paths from the caller.
-    fn destination(&self, id: &str, action: &str) -> Option<PathBuf> {
-        let (path, folder) = self.destinations.lock().ok()?.get(id)?.clone();
-        if action != if folder { "open-folder" } else { "open" } {
+    fn destination(&self, id: &str, action: &str) -> Option<Vec<PathBuf>> {
+        let files = self.destinations.lock().ok()?.get(id)?.clone();
+        let folder = files.first()?.parent()?.to_owned();
+        if !folder.is_dir() || folder.canonicalize().ok()? != folder {
             return None;
         }
-        let meta = path.symlink_metadata().ok()?;
-        if !(if folder {
-            meta.is_dir()
+        match action {
+            "open-folder" => Some(vec![folder]),
+            "open" if files.len() > 1 => Some(files),
+            "open" if files[0].symlink_metadata().ok()?.is_file() => Some(files),
+            _ => None,
+        }
+    }
+
+    fn open_receipt(&self, id: &str, action: &str) -> bool {
+        let Some(targets) = self.destination(id, action) else {
+            return false;
+        };
+        let multiple = targets.len() > 1;
+        let child = if multiple {
+            Command::new("/usr/bin/python3")
+                .args(["-I", "-B"])
+                .arg(self.base.join("app/transfer_picker.py"))
+                .stdin(Stdio::piped())
+                .spawn()
         } else {
-            meta.is_file()
-        }) || path.canonicalize().ok()? != path
-        {
-            return None;
-        }
-        Some(path)
+            Command::new("/usr/bin/gio")
+                .arg("open")
+                .arg(&targets[0])
+                .spawn()
+        };
+        let Ok(mut child) = child else { return false };
+        // The picker owns a copy so it can outlive the transient island card.
+        thread::spawn(move || {
+            if let Some(input) = child.stdin.take() {
+                let _ = serde_json::to_writer(input, &targets);
+            }
+            let _ = child.wait();
+        });
+        true
     }
     fn reserve(&self, id: &str) -> Result<mpsc::Receiver<String>> {
         let mut jobs = self.replies.lock().unwrap();
@@ -98,16 +123,7 @@ impl Service {
     }
     fn respond(&self, id: &str, action: &str) -> bool {
         if matches!(action, "open" | "open-folder") {
-            let Some(path) = self.0.destination(id, action) else {
-                return false;
-            };
-            let Ok(mut app) = Command::new("/usr/bin/gio").arg("open").arg(path).spawn() else {
-                return false;
-            };
-            thread::spawn(move || {
-                let _ = app.wait();
-            });
-            return true;
+            return self.0.open_receipt(id, action);
         }
         if !matches!(action, "accept" | "reject" | "cancel") {
             return false;

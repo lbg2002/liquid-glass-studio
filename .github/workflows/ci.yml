@@ -22,6 +22,7 @@ jobs:
           gjs -m tests/test_transfer.js
           /usr/bin/python3 tests/test_localsend_client.py
           dbus-run-session -- /usr/bin/python3 tests/test_transfer_live.py
+          dbus-run-session -- xvfb-run -a /usr/bin/python3 tests/test_transfer_picker.py
       - name: Syntax and schemas
         run: |
           glib-compile-schemas --strict extension/schemas

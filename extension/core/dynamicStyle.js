@@ -458,7 +458,7 @@ export class DynamicStyle {
 .ls-transfer-narrow .ls-island-card-title { font-size: 14px; }
 .ls-transfer-narrow .ls-island-card-tag { font-size: 11px; padding: 1px 4px; }
 .ls-transfer-narrow .ls-island-card-sub { font-size: 13px; }
-.ls-transfer-narrow .ls-island-mini-action { padding: 0 8px; font-size: 13px; }
+.ls-transfer-narrow .ls-island-mini-action { padding: 0 7px; font-size: 13px; }
 .ls-transfer-narrow .ls-island-mini-action.ls-transfer-accept { padding: 0 12px; }
 
 .ls-island-choice {

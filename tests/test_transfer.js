@@ -14,13 +14,15 @@ if (transferCard({...data, phase: 'uploading', percent: 100}).transferPercent !=
     throw Error('premature completion');
 const batch = {...data, phase: 'done', day: '2026-12-19'};
 const single = transferCard({...batch, file_count: 1});
-if (single.actions.length !== 1 || single.actions[0]?.id !== 'open' || single.subtitle !== 'secret.pdf' ||
-    single.transferPercent !== '100%' || single.iconName === card.iconName)
-    throw Error('open single file');
 const multiple = transferCard(batch);
-if (multiple.actions.length !== 1 || multiple.actions[0]?.id !== 'open-folder' ||
-    !multiple.subtitle.includes(batch.day) || multiple.actions[0].label !== '打开目录')
-    throw Error('open batch directory');
+for (const completed of [single, multiple]) {
+    if (completed.actions.map(a => a.id).join(',') !== 'open,open-folder' ||
+        completed.actions.map(a => a.label).join(',') !== '打开,打开目录' ||
+        completed.transferPercent !== '100%' || completed.iconName === card.iconName)
+        throw Error('completion actions');
+}
+if (single.subtitle !== 'secret.pdf' || !multiple.subtitle.includes(batch.day))
+    throw Error('receipt label');
 for (const other of [transferCard(batch,true),transferCard({...batch,incoming:false}),
     transferCard({...batch,phase:'error'}),transferCard({...batch,phase:'cancelled'})])
     if (other.actions.length) throw Error('unexpected file action');

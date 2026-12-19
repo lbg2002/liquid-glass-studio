@@ -23,6 +23,7 @@ struct Entry {
 pub(super) struct Session {
     peer: String,
     directory: PathBuf,
+    saved: Vec<PathBuf>,
     files: HashMap<String, Entry>,
     size: u64,
     done: u64,
@@ -195,6 +196,7 @@ fn prepare(state: &Shared, peer: &str, body: V) -> Result<(u16, V)> {
         Session {
             peer: peer.into(),
             directory,
+            saved: Vec::new(),
             files,
             size: total,
             done: 0,
@@ -335,18 +337,22 @@ fn upload(
             queue.push_back(file.to_string_lossy().into_owned());
         }
         state.signal("Received", &json!({}));
+        s.saved.push(file);
         s.files.remove(fid);
         if s.files.is_empty() {
             let mut v = s.card.clone();
-            let folder = v["file_count"].as_u64().unwrap_or(1) > 1;
-            v["current_file"] = json!(file.file_name().and_then(|x| x.to_str()));
+            v["current_file"] = json!(s
+                .saved
+                .last()
+                .and_then(|p| p.file_name())
+                .and_then(|x| x.to_str()));
             v["day"] = json!(s.directory.file_name().and_then(|x| x.to_str()));
-            let target = if folder { s.directory.clone() } else { file };
+            let target = std::mem::take(&mut s.saved);
             state
                 .destinations
                 .lock()
                 .unwrap()
-                .insert(id.clone(), (target, folder));
+                .insert(id.clone(), target);
             map.remove(id);
             v["phase"] = json!("done");
             v["percent"] = json!(100);
@@ -600,8 +606,11 @@ mod tests {
         assert_eq!(post(&s, &v, "peer", "abc").unwrap().0, 200);
         assert!(post(&s, &v, "peer", "abc").is_err());
         let id = v["sessionId"].as_str().unwrap();
-        assert_eq!(s.destination(id, "open"), Some(day.join("(1) 文件.txt")));
-        assert!(s.destination(id, "open-folder").is_none());
+        assert_eq!(
+            s.destination(id, "open"),
+            Some(vec![day.join("(1) 文件.txt")])
+        );
+        assert_eq!(s.destination(id, "open-folder"), Some(vec![day.clone()]));
         assert_eq!(
             Service(s.clone()).take_received(),
             vec![day.join("(1) 文件.txt").to_str().unwrap()]
@@ -660,7 +669,7 @@ mod tests {
         assert!(s.destinations.lock().unwrap().is_empty());
     }
     #[test]
-    fn batch_opens_only_its_original_directory() {
+    fn batch_offers_only_received_files_and_original_directory() {
         let (t, s) = setup();
         let (_, v) = offer(&s, "accept");
         let id = v["sessionId"].as_str().unwrap();
@@ -695,8 +704,12 @@ mod tests {
                 .0,
             200
         );
-        assert_eq!(s.destination(id, "open-folder"), Some(day.clone()));
-        assert!(s.destination(id, "open").is_none());
-        assert_eq!(fs::read_dir(day).unwrap().count(), 2);
+        fs::write(day.join("unrelated.txt"), "other").unwrap();
+        assert_eq!(s.destination(id, "open-folder"), Some(vec![day.clone()]));
+        assert_eq!(
+            s.destination(id, "open"),
+            Some(vec![day.join("文件.txt"), day.join("next.txt")])
+        );
+        assert!(s.destination(id, "unrecognized").is_none());
     }
 }

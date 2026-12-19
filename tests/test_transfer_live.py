@@ -81,7 +81,7 @@ def run(base):
     assert (day / path.name).read_bytes() == path.read_bytes()
     assert (day / empty.name).stat().st_size == 0
     assert set(received) == {str(day / path.name), str(day / empty.name)}
-    assert not service.call('Respond', (offer['id'], 'open'))
+    assert not service.call('Respond', (offer['id'], 'open-path'))
     assert not service.call('Respond', (job, 'open-folder'))
     cleanup()
     assert service.ensure(dict(settings, mode='off')) == '已关闭'

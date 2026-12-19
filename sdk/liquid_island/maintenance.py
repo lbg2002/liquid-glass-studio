@@ -132,7 +132,7 @@ class Maintenance:
             self._save(state);return state
     def active_components(self,proc=Path('/proc')):
         """One-shot, same-UID Linux process inspection; no signals or polling."""
-        entrypoints={self.root/p for p in ('app/main.py','app/drop_hub.py','app/transfer_worker.py',
+        entrypoints={self.root/p for p in ('app/main.py','app/drop_hub.py','app/transfer_worker.py','app/transfer_picker.py',
             'libexec/liquid-transfer','transfer/target/release/liquid-transfer',
             'bin/liquid-glass-studio','bin/liquid-shell','bin/liquid-agent','bin/liquid-ctl',
             'sdk/liquid_island/mcp_server.py','sdk/liquid_island/mcp_lite.py')}

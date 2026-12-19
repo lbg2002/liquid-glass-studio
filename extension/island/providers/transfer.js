@@ -37,7 +37,7 @@ export function transferCard(data, privacy = false) {
     const actions = asking ? [{id: 'reject', label: '拒绝'}, {id: 'accept', label: '接收'}] :
         active ? [{id: 'cancel', label: '取消'}] : [];
     if (received && !privacy)
-        actions.push(count === 1 ? {id: 'open', label: '打开'} : {id: 'open-folder', label: '打开目录'});
+        actions.push({id: 'open', label: '打开'}, {id: 'open-folder', label: '打开目录'});
     return {
         id: 'transfer:' + data.id, kind: 'progress', sourceLabel: '跨端流转',
         title: title || '跨端流转', subtitle, iconName, actions,
