@@ -290,6 +290,9 @@ class LocalSendClient:
         if not fp or fp == self.fingerprint:
             return None
         alias = str(data.get('alias') or data.get('deviceModel') or fallback_ip).strip()
+        alias = ''.join(c for c in alias if c.isprintable())[:48] or fallback_ip
+        if len(fp) > 128 or not fp.isprintable():
+            return None
         try:
             port = int(data.get('port') or DEFAULT_PORT)
         except (TypeError, ValueError):

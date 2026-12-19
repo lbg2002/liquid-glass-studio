@@ -231,7 +231,14 @@ fn upload(
         let mut map = state.sessions.lock().unwrap();
         let s = map.get_mut(id).ok_or("cancelled")?;
         let file = save(tmp, &dir, &name)?;
-        state.signal("Received", &json!({"path":file}));
+        {
+            let mut queue = state.received.lock().unwrap();
+            if queue.len() >= 30 {
+                queue.pop_front();
+            }
+            queue.push_back(file.to_string_lossy().into_owned());
+        }
+        state.signal("Received", &json!({}));
         s.files.remove(fid);
         if s.files.is_empty() {
             let mut v = s.card.clone();
@@ -410,6 +417,7 @@ mod tests {
             base: t.path().into(),
             config: json!({"directory":t.path()}),
             bus: OnceLock::new(),
+            received: Default::default(),
             cards: Default::default(),
             sessions: Default::default(),
             replies: Default::default(),
@@ -474,6 +482,8 @@ mod tests {
         assert_eq!(post(&s, &wrong, "peer", "abc").unwrap().0, 403);
         assert_eq!(post(&s, &v, "peer", "abc").unwrap().0, 200);
         assert!(post(&s, &v, "peer", "abc").is_err());
+        assert_eq!(Service(s.clone()).take_received().len(), 1);
+        assert!(Service(s.clone()).take_received().is_empty());
         assert_eq!(fs::read(t.path().join("文件.txt")).unwrap(), b"old");
         assert_eq!(fs::read(t.path().join("(1) 文件.txt")).unwrap(), b"abc");
     }

@@ -25,6 +25,7 @@ struct State {
     config: V,
     base: PathBuf,
     bus: OnceLock<Connection>,
+    received: Mutex<std::collections::VecDeque<String>>,
     cards: Mutex<HashMap<String, V>>,
     replies: Mutex<HashMap<String, mpsc::Sender<String>>>,
     sessions: Mutex<HashMap<String, receive::Session>>,
@@ -70,6 +71,9 @@ impl State {
 struct Service(Shared);
 #[zbus::interface(name = "io.github.lbg2002.LiquidTransfer")]
 impl Service {
+    fn take_received(&self) -> Vec<String> {
+        self.0.received.lock().unwrap().drain(..).collect()
+    }
     fn snapshot(&self) -> String {
         json!({"cards":self.0.cards.lock().unwrap().values().cloned().collect::<Vec<_>>(),"status":*self.0.status.lock().unwrap()}).to_string()
     }
@@ -197,6 +201,7 @@ fn main() -> Result<()> {
         base,
         config,
         bus: OnceLock::new(),
+        received: Default::default(),
         cards: Default::default(),
         sessions: Default::default(),
         replies: Default::default(),

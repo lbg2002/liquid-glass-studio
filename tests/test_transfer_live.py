@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 import time
 
@@ -17,6 +18,10 @@ def run(base):
     import transfer_service as service
     from localsend_client import LocalSendDevice
     assert service.settings()['mode'] == 'eco'
+    service.remember('Phone', 'C' * 64)
+    assert service.trusted()['Phone'] == 'C' * 64
+    service.remember('Phone', None)
+    assert not service.trusted()
     assert not service.running(), 'Use a private D-Bus session'
     dst = base / '接收'
     settings = dict(mode='smart', alias='测试', directory=str(dst))
@@ -49,7 +54,11 @@ def run(base):
         job = service.call('Send', (request,))
         offer = wait_for(lambda rows: next((r for r in rows if r['phase'] == 'ask'), None))
         assert not service.call('Stop')
-        assert service.call('Respond', (offer['id'], answer))
+        if answer == 'accept':
+            subprocess.run(['gjs', '-m', str(ROOT / 'tests/transfer_fixture.js'), offer['id']],
+                           check=True, timeout=15)
+        else:
+            assert service.call('Respond', (offer['id'], answer))
         wait_for(lambda rows: any(r['id'] == job and r['phase'] == phase for r in rows))
         if answer == 'reject':
             assert not list(dst.iterdir())

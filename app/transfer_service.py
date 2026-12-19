@@ -97,6 +97,26 @@ def ensure(replacement=None):
         raise RuntimeError('传输服务启动失败')
 
 
+def trusted():
+    try:
+        data = json.loads((BASE / 'devices.json').read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def remember(name, fingerprint):
+    BASE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    devices = trusted()
+    if fingerprint:
+        devices[name] = fingerprint
+    else:
+        devices.pop(name, None)
+    with tempfile.NamedTemporaryFile(mode='w', dir=BASE, delete=False) as f:
+        json.dump(devices, f)
+    os.replace(f.name, BASE / 'devices.json')
+
+
 def preferences(group):
     from gi.repository import Adw, Gtk
     import threading
@@ -110,6 +130,17 @@ def preferences(group):
     button = Gtk.Button(label='应用', valign=Gtk.Align.CENTER)
     row.add_suffix(button)
     for child in (mode, alias, directory, row):
+        group.add(child)
+
+    def forget(button, device, child):
+        remember(device, None)
+        group.remove(child)
+
+    for name, fp in trusted().items():
+        child = Adw.ActionRow(title=GLib.markup_escape_text(name), subtitle='已记住证书 · ' + fp[:16])
+        forget_btn = Gtk.Button(label='忘记', valign=Gtk.Align.CENTER)
+        forget_btn.connect('clicked', forget, name, child)
+        child.add_suffix(forget_btn)
         group.add(child)
 
     def finish(msg):
@@ -131,12 +162,6 @@ def preferences(group):
     button.connect('clicked', apply)
 
 
-if __name__ == '__main__':
-    sys.path.insert(0, str(ROOT / 'app'))
-    if settings()['mode'] == 'smart':
-        ensure()
-
-
 def island_online():
     try:
         return Gio.bus_get_sync(Gio.BusType.SESSION, None).call_sync(
@@ -156,8 +181,6 @@ def watch_received(callback):
     timer = 0
 
     def flush():
-        nonlocal timer
-        timer = 0
         paths = pending[:]
         pending.clear()
         callback(paths)
@@ -165,15 +188,36 @@ def watch_received(callback):
 
     def received(_bus, _sender, _path, _iface, _name, params):
         nonlocal timer
-        path = json.loads(params.unpack()[0])['path']
-        if os.path.isabs(path) and os.path.isfile(path):
-            pending.append(path)
-            if not timer:
-                timer = GLib.timeout_add(250, flush)
+        if not timer:
+            timer = GLib.timeout_add(250, fetch)
+
+    def fetch():
+        nonlocal timer
+        timer = 0
+        bus.call(BUS, PATH, BUS, 'TakeReceived', None, None, Gio.DBusCallFlags.NO_AUTO_START,
+                 2000, None, fetched)
+        return False
+
+    def fetched(conn, result):
+        try:
+            paths = conn.call_finish(result).unpack()[0]
+        except GLib.Error:
+            return
+        pending.extend(p for p in paths if os.path.isabs(p) and os.path.isfile(p))
+        if pending:
+            flush()
 
     watch = bus.signal_subscribe(BUS, BUS, 'Received', PATH, None, Gio.DBusSignalFlags.NONE, received)
+    fetch()
+
     def cleanup():
         bus.signal_unsubscribe(watch)
         if timer:
             GLib.source_remove(timer)
     return cleanup
+
+
+if __name__ == '__main__':
+    sys.path.insert(0, str(ROOT / 'app'))
+    if settings()['mode'] == 'smart':
+        ensure()

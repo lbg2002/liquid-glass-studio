@@ -24,7 +24,6 @@ from localsend_client import (
     LocalSendClient,
     LocalSendDevice,
     TransferProgress,
-    collect_file_entries,
     format_transfer_speed,
 )
 
@@ -99,12 +98,12 @@ class DropHubFlowWindow(Gtk.Window):
 
         self._install_css()
         self._paths = [p for p in paths if p and os.path.exists(p)]
-        self._entries = collect_file_entries(self._paths)
-        self._total_size = sum(int(e['size']) for e in self._entries)
+        # The worker expands directory trees once, off the GTK thread.
+        self._total_size = sum(os.path.getsize(p) for p in self._paths if os.path.isfile(p))
         self._on_closed = on_closed
         self._on_status = on_status
 
-        self._client = LocalSendClient(alias=service.settings()['alias'], cache_dir=service.BASE)
+        self._client = None
         self._job = None
         self._watch = None
         self._devices: list[LocalSendDevice] = []
@@ -158,17 +157,18 @@ class DropHubFlowWindow(Gtk.Window):
         # Header
         hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         title_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
-        count = len(self._entries)
+        count = len(self._paths)
         if count == 1:
-            head_txt = short_hub_title(safe_display_text(self._entries[0]['fileName']), 22)
+            head_txt = short_hub_title(safe_display_text(os.path.basename(self._paths[0])), 22)
         elif count > 1:
             head_txt = f'已选 {count} 个文件准备流转'
         else:
             head_txt = '文件流转'
         title_lbl = Gtk.Label(label=f'超级终端流转 · {head_txt}', xalign=0)
         title_lbl.add_css_class('flow-title')
+        summary = f'{count} 项' if any(os.path.isdir(p) for p in self._paths) else format_size(self._total_size, False, 'file')
         sub_lbl = Gtk.Label(
-            label=f'总大小 {format_size(self._total_size, False, "file")} · 拖曳中心球到目标设备或直接点击设备球',
+            label=f'{summary} · 拖曳中心球到目标设备或直接点击设备球',
             xalign=0,
         )
         sub_lbl.add_css_class('flow-sub')
@@ -204,7 +204,7 @@ class DropHubFlowWindow(Gtk.Window):
 
         # Optional inline PIN bar (shown only when receiver returns 401 PIN required)
         self._pin_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, visible=False)
-        self._pin_entry = Gtk.Entry(placeholder_text='对方开启了 PIN 保护，请输入 PIN 码', hexpand=True)
+        self._pin_entry = Gtk.Entry(visibility=False, placeholder_text='对方开启了 PIN 保护，请输入 PIN 码', hexpand=True)
         self._pin_entry.connect('activate', self._on_pin_submit)
         pin_send = Gtk.Button(label='验证并流转', css_classes=['suggested-action', 'flow-pill'])
         pin_send.connect('clicked', self._on_pin_submit)
@@ -287,6 +287,8 @@ class DropHubFlowWindow(Gtk.Window):
 
         def worker():
             try:
+                if self._client is None:
+                    self._client = LocalSendClient(alias=service.settings()['alias'], cache_dir=service.BASE)
                 self._client.discover(on_dev, stop_event=stop_ev, timeout_sec=5.5)
             finally:
                 GLib.idle_add(self._on_scan_finished, stop_ev)
@@ -321,6 +323,8 @@ class DropHubFlowWindow(Gtk.Window):
         return GLib.SOURCE_REMOVE
 
     def _on_probe_ip(self, *_args):
+        if self._client is None:
+            return
         raw = self._ip_entry.get_text().strip()
         if not raw:
             return
@@ -446,8 +450,37 @@ class DropHubFlowWindow(Gtk.Window):
                            Gio.DBusCallFlags.NO_AUTO_START, 2000, None, None)
 
     def _start_transfer(self, device: LocalSendDevice, pin: Optional[str] = None):
-        if self._transferring or not self._entries:
+        if self._transferring or not self._paths:
             return
+        if device.protocol != 'https':
+            self._status_lbl.set_text('请在对方设备启用加密后重新搜索')
+            return
+        if not pin and service.trusted().get(device.alias) != device.fingerprint:
+            changed = device.alias in service.trusted()
+            dialog = Gtk.MessageDialog(
+                transient_for=self, modal=True, text='设备证书已变化' if changed else '确认接收设备',
+                secondary_text=f'{device.alias}  ·  {device.ip}\nSHA-256  {device.fingerprint[:32]}\n{device.fingerprint[32:]}')
+            dialog.add_button('取消', Gtk.ResponseType.CANCEL)
+            if not changed:
+                dialog.add_button('仅此次', Gtk.ResponseType.OK)
+                dialog.add_button('记住并发送', Gtk.ResponseType.ACCEPT)
+            else:
+                dialog.set_property('secondary-text', f'{device.alias} 的身份与已保存记录不符。请核实后在设置里忘记旧设备。')
+
+            def confirm(widget, response):
+                widget.destroy()
+                if self._closed or changed:
+                    return
+                if response == Gtk.ResponseType.ACCEPT:
+                    service.remember(device.alias, device.fingerprint)
+                if response in (Gtk.ResponseType.ACCEPT, Gtk.ResponseType.OK):
+                    self._dispatch(device, None)
+            dialog.connect('response', confirm)
+            dialog.present()
+            return
+        self._dispatch(device, pin)
+
+    def _dispatch(self, device, pin):
         self._transferring = True
         self._last_device = device
         self._active_device_fp = device.fingerprint
@@ -717,7 +750,7 @@ class DropHubFlowWindow(Gtk.Window):
             sub_lbl = '对方确认'
             cr.set_font_size(13.0)
         else:
-            main_lbl = f'{len(self._entries)} 项'
+            main_lbl = f'{len(self._paths)} 项'
             sub_lbl = format_size(self._total_size, False, 'file')
             cr.set_font_size(14.0)
 
