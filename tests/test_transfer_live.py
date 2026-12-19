@@ -1,0 +1,67 @@
+"""Run under dbus-run-session with an isolated HOME and the built release binary."""
+import dataclasses
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'app'))
+
+
+def run(base):
+    os.environ.update(HOME=str(base), XDG_CONFIG_HOME=str(base / 'cfg'), XDG_CACHE_HOME=str(base / 'cache'))
+    from gi.repository import GLib
+    import transfer_service as service
+    from localsend_client import LocalSendDevice
+    assert service.settings()['mode'] == 'eco'
+    assert not service.running(), 'Use a private D-Bus session'
+    dst = base / '接收'
+    settings = dict(mode='smart', alias='测试', directory=str(dst))
+    status = service.ensure(settings)
+    assert status == '正在监听', status
+    cfg = service.settings()
+    peer = LocalSendDevice(cfg['fingerprint'], '环回', '127.0.0.1')
+    path = base / '中文 test.txt'
+    path.write_bytes(b'hello' * 65536)
+    empty = base / 'empty'
+    empty.touch()
+    received = []
+    cleanup = service.watch_received(received.extend)
+    context = GLib.MainContext.default()
+
+    def wait_for(condition):
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline:
+            while context.pending():
+                context.iteration(False)
+            rows = service.running()['cards']
+            result = condition(rows)
+            if result:
+                return result
+            time.sleep(.05)
+        raise AssertionError(rows)
+
+    for answer, phase in [('reject', 'rejected'), ('accept', 'done')]:
+        request = json.dumps(dict(device=dataclasses.asdict(peer), paths=[str(path), str(empty)]))
+        job = service.call('Send', (request,))
+        offer = wait_for(lambda rows: next((r for r in rows if r['phase'] == 'ask'), None))
+        assert not service.call('Stop')
+        assert service.call('Respond', (offer['id'], answer))
+        wait_for(lambda rows: any(r['id'] == job and r['phase'] == phase for r in rows))
+        if answer == 'reject':
+            assert not list(dst.iterdir())
+    wait_for(lambda _: len(received) == 2)
+    assert (dst / path.name).read_bytes() == path.read_bytes()
+    assert (dst / empty.name).stat().st_size == 0
+    cleanup()
+    assert service.ensure(dict(settings, mode='off')) == '已关闭'
+    assert not service.running()
+    print('TRANSFER_HTTPS_DBUS_OK')
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory() as t:
+        run(Path(t))

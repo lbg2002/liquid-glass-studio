@@ -8,11 +8,20 @@ permissions:
   contents: read
 jobs:
   test:
+    outputs:
+      review: ${{ steps.package.outputs.review }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Install test dependencies
         run: sudo apt-get update && sudo apt-get install -y gjs libglib2.0-bin python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth dbus-x11 python3-venv
+      - name: Cross-device transfer tests
+        run: |
+          cargo test --locked --manifest-path transfer/Cargo.toml
+          bash scripts/build-transfer.sh
+          gjs -m tests/test_transfer.js
+          /usr/bin/python3 tests/test_localsend_client.py
+          dbus-run-session -- /usr/bin/python3 tests/test_transfer_live.py
       - name: Syntax and schemas
         run: |
           glib-compile-schemas --strict extension/schemas
@@ -114,8 +123,11 @@ jobs:
         run: |
           version="$(python3 -c 'import json; print(json.load(open("extension/metadata.json"))["version-name"])')"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          if test -f "docs/release-evidence/$version.json"; then
+            echo "review=present" >> "$GITHUB_OUTPUT"
+          fi
           mkdir -p dist
-          git archive --format=tar.gz --prefix=liquid-glass-studio/ -o "dist/liquid-shell-$version.tar.gz" HEAD
+          bash scripts/package-transfer.sh "$version"
       - name: Upload candidate (not a stable release)
         uses: actions/upload-artifact@v4
         with:
@@ -123,7 +135,7 @@ jobs:
           path: dist/liquid-shell-${{ steps.package.outputs.version }}.tar.gz
   publish:
     # Only the verified main commit with an explicitly committed release manifest.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.test.outputs.review == 'present'
     needs: test
     runs-on: ubuntu-24.04
     permissions:
@@ -150,7 +162,8 @@ jobs:
             exit 0
           fi
           python3 scripts/release_guard.py "$version" --repository "$GITHUB_REPOSITORY"
+          bash scripts/build-transfer.sh
           mkdir -p dist
-          git archive --format=tar.gz --prefix=liquid-glass-studio/ -o "dist/liquid-shell-$version.tar.gz" HEAD
+          bash scripts/package-transfer.sh "$version"
           (cd dist && sha256sum "liquid-shell-$version.tar.gz" > SHA256SUMS)
           gh release create "$tag" "dist/liquid-shell-$version.tar.gz" dist/SHA256SUMS --target "$GITHUB_SHA" --title "Liquid Glass Studio $version" --notes-file "$notes" --latest

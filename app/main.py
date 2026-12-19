@@ -1168,15 +1168,12 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         hub_box.append(g_hub)
 
         g_flow = Adw.PreferencesGroup(
-            title='球形文件流转（LocalSend 后台直传）',
-            description='无需先打开 LocalSend 界面拖拽文件：中转站内右键「流转到设备…」即可呼出球形流转浮窗',
+            title='跨端流转',
+            description='右键中转站文件选择「流转到设备…」。关闭设备面板后传输继续。',
         )
-        ls_ok = bool(shutil.which('localsend_app') or shutil.which('localsend'))
-        flow_row = Adw.ActionRow(
-            title='LocalSend 跨设备流转状态',
-            subtitle='已检测到本机 LocalSend；接收端（手机/平板/电脑）只需打开 LocalSend 并保持同一局域网即可被自动发现'
-            if ls_ok else '支持直连局域网内任何运行 LocalSend v2 的手机/电脑（也可在流转窗点击「输入 IP」直连）',
-        )
+        from transfer_service import preferences
+        preferences(g_flow)
+        flow_row = Adw.ActionRow(title='中转站', subtitle='通过 LocalSend v2 与手机或其他电脑互传')
         open_hub_btn = Gtk.Button(label='呼出中转站', valign=Gtk.Align.CENTER)
         open_hub_btn.connect('clicked', lambda _b: self._launch_drop_hub())
         flow_row.add_suffix(open_hub_btn)

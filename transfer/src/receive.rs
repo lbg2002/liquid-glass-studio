@@ -1,0 +1,494 @@
+use super::*;
+use openssl::{
+    hash::MessageDigest,
+    ssl::{SslAcceptor, SslFiletype, SslMethod, SslVerifyMode},
+};
+use socket2::{Domain, Socket, Type};
+use std::{
+    io::Read,
+    net::{Ipv4Addr, SocketAddrV4, TcpListener, UdpSocket},
+    sync::atomic::{AtomicUsize, Ordering},
+};
+use tempfile::NamedTempFile;
+const PORT: u16 = 53317;
+const GROUP: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 167);
+const TIMEOUT: Duration = Duration::from_secs(120);
+struct Entry {
+    name: String,
+    size: u64,
+    token: String,
+    hash: Option<String>,
+    busy: bool,
+}
+pub(super) struct Session {
+    peer: String,
+    files: HashMap<String, Entry>,
+    size: u64,
+    done: u64,
+    card: V,
+    last: Instant,
+}
+fn label(name: &str) -> String {
+    name.chars()
+        .filter(|c| {
+            !c.is_control() && !matches!(*c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+        })
+        .take(100)
+        .collect()
+}
+fn filename(raw: &str) -> Result<String> {
+    if raw.is_empty()
+        || raw.len() > 1024
+        || raw.contains('\\')
+        || raw
+            .split('/')
+            .any(|p| p.is_empty() || p == ".." || p == "." || label(p) != p || p.starts_with('.'))
+    {
+        return Err("unsafe path".into());
+    }
+    let n = raw.replace('/', "＿");
+    if n.len() > 220 {
+        return Err("long name".into());
+    }
+    Ok(n)
+}
+fn parse_files(v: &V) -> Result<(HashMap<String, Entry>, u64)> {
+    let mut files = HashMap::new();
+    let mut total = 0u64;
+    let obj = v.as_object().ok_or("files")?;
+    if obj.is_empty() || obj.len() > 512 {
+        return Err("count".into());
+    }
+    for (id, f) in obj {
+        if id.is_empty() || id.len() > 128 || f["id"] != *id {
+            return Err("id".into());
+        }
+        let size = f["size"].as_u64().ok_or("size")?;
+        total = total.checked_add(size).ok_or("total")?;
+        files.insert(
+            id.clone(),
+            Entry {
+                name: filename(f["fileName"].as_str().ok_or("name")?)?,
+                size,
+                token: nonce(),
+                hash: f["sha256"].as_str().map(str::to_lowercase),
+                busy: false,
+            },
+        );
+    }
+    Ok((files, total))
+}
+fn save(tmp: NamedTempFile, dir: &std::path::Path, name: &str) -> Result<PathBuf> {
+    let mut tmp = tmp;
+    for i in 0..10000 {
+        let target = dir.join(if i == 0 {
+            name.to_owned()
+        } else {
+            format!("({i}) {name}")
+        });
+        match tmp.persist_noclobber(&target) {
+            Ok(_) => return Ok(target),
+            Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => tmp = e.file,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Err("too many duplicates".into())
+}
+pub(super) fn cancel(state: &Shared, id: &str, peer: Option<&str>) -> bool {
+    let mut sessions = state.sessions.lock().unwrap();
+    if sessions
+        .get(id)
+        .is_none_or(|s| peer.is_some_and(|p| p != s.peer))
+    {
+        return false;
+    }
+    sessions.remove(id);
+    state.event(id, json!({"phase":"cancelled","message":"传输已取消"}));
+    true
+}
+fn prepare(state: &Shared, peer: &str, body: V) -> Result<(u16, V)> {
+    let (files, total) = parse_files(&body["files"])?;
+    let dir = PathBuf::from(state.config["directory"].as_str().ok_or("directory")?);
+    if !dir.is_absolute() || !dir.is_dir() {
+        return Ok((500, json!({})));
+    }
+    let path = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes())?;
+    let mut stats = std::mem::MaybeUninit::uninit();
+    // statvfs initializes the buffer only on success.
+    let free = unsafe {
+        if libc::statvfs(path.as_ptr(), stats.as_mut_ptr()) != 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        let s = stats.assume_init();
+        s.f_bavail.saturating_mul(s.f_frsize)
+    };
+    if free < total.saturating_add(16 * 1024 * 1024) {
+        return Ok((507, json!({})));
+    }
+    let id = nonce();
+    let Ok(rx) = state.reserve(&id) else {
+        return Ok((409, json!({})));
+    };
+    let alias = label(body["info"]["alias"].as_str().unwrap_or("未知设备"));
+    let mut card = json!({"phase":"ask","peer":alias,"address":peer.split('|').next(),"current_file":files.values().next().unwrap().name,"file_count":files.len(),"total_bytes":total,"percent":0,"incoming":true});
+    state.event(&id, card.clone());
+    if rx.recv_timeout(Duration::from_secs(45)).as_deref() != Ok("accept") {
+        state.event(
+            &id,
+            json!({"phase":"rejected","message":"已拒绝或请求超时"}),
+        );
+        return Ok((403, json!({})));
+    }
+    let tokens: HashMap<_, _> = files
+        .iter()
+        .map(|(k, f)| (k.clone(), f.token.clone()))
+        .collect();
+    card["phase"] = json!("uploading");
+    state.sessions.lock().unwrap().insert(
+        id.clone(),
+        Session {
+            peer: peer.into(),
+            files,
+            size: total,
+            done: 0,
+            card: card.clone(),
+            last: Instant::now(),
+        },
+    );
+    state.event(&id, card);
+    let s = state.clone();
+    let key = id.clone();
+    thread::spawn(move || loop {
+        thread::sleep(TIMEOUT);
+        let mut map = s.sessions.lock().unwrap();
+        let Some(job) = map.get(&key) else { break };
+        if job.last.elapsed() >= TIMEOUT {
+            map.remove(&key);
+            s.event(&key, json!({"phase":"error","message":"接收超时"}));
+            break;
+        }
+    });
+    Ok((200, json!({"sessionId":id,"files":tokens})))
+}
+fn upload(
+    state: &Shared,
+    peer: &str,
+    q: &HashMap<String, String>,
+    n: u64,
+    r: &mut impl Read,
+) -> Result<(u16, V)> {
+    let id = q.get("sessionId").ok_or("session")?;
+    let fid = q.get("fileId").ok_or("file")?;
+    let (name, hash) = {
+        let mut map = state.sessions.lock().unwrap();
+        let s = map.get_mut(id).ok_or("expired")?;
+        let f = s.files.get_mut(fid).ok_or("file")?;
+        if peer != s.peer || q.get("token") != Some(&f.token) || n != f.size || f.busy {
+            return Ok((403, json!({})));
+        }
+        f.busy = true;
+        (f.name.clone(), f.hash.clone())
+    };
+    let result = (|| -> Result<()> {
+        let dir = PathBuf::from(state.config["directory"].as_str().ok_or("dir")?);
+        let mut tmp = NamedTempFile::new_in(&dir)?;
+        let mut buf = [0; 65536];
+        let mut left = n;
+        let mut digest = openssl::sha::Sha256::new();
+        let mut tick = Instant::now();
+        while left > 0 {
+            let len = left.min(buf.len() as u64) as usize;
+            let count = r.read(&mut buf[..len])?;
+            if count == 0 {
+                return Err("truncated".into());
+            }
+            tmp.write_all(&buf[..count])?;
+            if hash.is_some() {
+                digest.update(&buf[..count]);
+            }
+            left -= count as u64;
+            let mut map = state.sessions.lock().unwrap();
+            let s = map.get_mut(id).ok_or("cancelled")?;
+            s.last = Instant::now();
+            s.done += count as u64;
+            if tick.elapsed() >= Duration::from_millis(200) {
+                tick = Instant::now();
+                s.card["current_file"] = json!(name);
+                s.card["percent"] = json!((s.done as f64 * 100. / s.size.max(1) as f64).min(99.9));
+                state.event(id, s.card.clone());
+            }
+        }
+        if hash.is_some_and(|h| {
+            h != digest
+                .finish()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        }) {
+            return Err("checksum".into());
+        }
+        tmp.as_file().sync_all()?;
+        let mut map = state.sessions.lock().unwrap();
+        let s = map.get_mut(id).ok_or("cancelled")?;
+        let file = save(tmp, &dir, &name)?;
+        state.signal("Received", &json!({"path":file}));
+        s.files.remove(fid);
+        if s.files.is_empty() {
+            let mut v = s.card.clone();
+            map.remove(id);
+            v["phase"] = json!("done");
+            v["percent"] = json!(100);
+            v["message"] = json!("接收完成");
+            state.event(id, v);
+        }
+        Ok(())
+    })();
+    if let Err(e) = result {
+        if state.sessions.lock().unwrap().remove(id).is_some() {
+            state.event(
+                id,
+                json!({"phase":"error","message":"接收失败，请检查连接和磁盘空间"}),
+            );
+        }
+        return Ok((
+            if e.to_string() == "checksum" {
+                422
+            } else {
+                500
+            },
+            json!({}),
+        ));
+    }
+    Ok((200, json!({})))
+}
+fn handle(
+    state: &Shared,
+    peer: &str,
+    stream: &mut (impl Read + Write),
+    info: &V,
+) -> Result<(u16, V)> {
+    let mut reader = BufReader::new(stream);
+    let mut bytes = Vec::new();
+    while !bytes.ends_with(b"\r\n\r\n") {
+        if bytes.len() >= 16384 {
+            return Err("headers".into());
+        }
+        let mut b = [0];
+        reader.read_exact(&mut b)?;
+        bytes.push(b[0]);
+    }
+    let mut headers = [httparse::EMPTY_HEADER; 64];
+    let mut req = httparse::Request::new(&mut headers);
+    if !req.parse(&bytes)?.is_complete() {
+        return Err("headers".into());
+    }
+    let mut len = None;
+    for h in req.headers.iter() {
+        if h.name.eq_ignore_ascii_case("transfer-encoding") {
+            return Err("unsupported encoding".into());
+        }
+        if h.name.eq_ignore_ascii_case("content-length") {
+            if len.is_some() {
+                return Err("ambiguous length".into());
+            }
+            len = Some(std::str::from_utf8(h.value)?.parse::<u64>()?);
+        }
+    }
+    let path = req
+        .path
+        .ok_or("path")?
+        .strip_prefix("/api/localsend/v2/")
+        .ok_or("version")?;
+    let (route, query) = path.split_once('?').unwrap_or((path, ""));
+    let q = url::form_urlencoded::parse(query.as_bytes())
+        .into_owned()
+        .collect();
+    match (req.method, route) {
+        (Some("GET"), "info") | (Some("POST"), "register") => Ok((200, info.clone())),
+        (Some("POST"), "prepare-upload") => {
+            let n = len.ok_or("length")?;
+            if n > 1048576 {
+                return Err("too large".into());
+            }
+            let mut b = vec![0; n as usize];
+            reader.read_exact(&mut b)?;
+            prepare(state, peer, serde_json::from_slice(&b)?)
+        }
+        (Some("POST"), "upload") => upload(state, peer, &q, len.ok_or("length")?, &mut reader),
+        (Some("POST"), "cancel") => Ok((
+            if cancel(state, q.get("sessionId").ok_or("session")?, Some(peer)) {
+                200
+            } else {
+                403
+            },
+            json!({}),
+        )),
+        _ => Ok((404, json!({}))),
+    }
+}
+pub(super) fn listen(state: Shared) -> Result<()> {
+    let tcp = TcpListener::bind((Ipv4Addr::UNSPECIFIED, PORT))?;
+    let udp = Socket::new(Domain::IPV4, Type::DGRAM, None)?;
+    udp.set_reuse_address(true)?;
+    udp.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, PORT).into())?;
+    let udp = UdpSocket::from(udp);
+    udp.join_multicast_v4(&GROUP, &Ipv4Addr::UNSPECIFIED)?;
+    let mut tls = SslAcceptor::mozilla_intermediate_v5(SslMethod::tls())?;
+    tls.set_certificate_file(
+        state.config["cert"].as_str().ok_or("cert")?,
+        SslFiletype::PEM,
+    )?;
+    tls.set_private_key_file(state.config["key"].as_str().ok_or("key")?, SslFiletype::PEM)?;
+    tls.check_private_key()?;
+    // LocalSend uses self-signed identities. Bind uploads to the handshake certificate and address.
+    tls.set_verify_callback(SslVerifyMode::PEER, |_, _| true);
+    let tls = Arc::new(tls.build());
+    let info = json!({"alias":state.config["alias"],"version":"2.1","deviceType":"desktop","deviceModel":"Linux","fingerprint":state.config["fingerprint"],"port":PORT,"protocol":"https","download":false,"announce":false});
+    let mut adv = info.clone();
+    thread::spawn(move || {
+        let mut buf = [0; 8192];
+        let target = (GROUP, PORT);
+        adv["announce"] = json!(true);
+        let _ = udp.send_to(adv.to_string().as_bytes(), target);
+        adv["announce"] = json!(false);
+        let reply = adv.to_string();
+        let mut last = Instant::now() - Duration::from_secs(2);
+        while let Ok((n, _)) = udp.recv_from(&mut buf) {
+            if last.elapsed() < Duration::from_millis(500) {
+                continue;
+            }
+            if let Ok(v) = serde_json::from_slice::<V>(&buf[..n]) {
+                if v["announce"] == true && v["fingerprint"] != adv["fingerprint"] {
+                    let _ = udp.send_to(reply.as_bytes(), target);
+                    last = Instant::now()
+                }
+            }
+        }
+    });
+    thread::spawn(move || {
+        let active = Arc::new(AtomicUsize::new(0));
+        while let Ok((sock, addr)) = tcp.accept() {
+            if active.load(Ordering::Relaxed) >= 16 {
+                continue;
+            }
+            let _ = sock.set_read_timeout(Some(Duration::from_secs(20)));
+            let _ = sock.set_write_timeout(Some(Duration::from_secs(10)));
+            let tls = tls.clone();
+            let state = state.clone();
+            let info = info.clone();
+            let active = active.clone();
+            active.fetch_add(1, Ordering::Relaxed);
+            thread::spawn(move || {
+                if let Ok(mut stream) = tls.accept(sock) {
+                    let fp = stream
+                        .ssl()
+                        .peer_certificate()
+                        .and_then(|c| c.digest(MessageDigest::sha256()).ok())
+                        .map(|d| d.iter().map(|x| format!("{x:02x}")).collect::<String>())
+                        .unwrap_or_default();
+                    let peer = format!("{}|{}", addr.ip(), fp);
+                    let (status, v) =
+                        handle(&state, &peer, &mut stream, &info).unwrap_or((400, json!({})));
+                    let body = v.to_string();
+                    let _=write!(stream,"HTTP/1.1 {status} Result\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",body.len());
+                    let _ = stream.shutdown();
+                }
+                active.fetch_sub(1, Ordering::Relaxed);
+            });
+        }
+    });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+    fn setup() -> (tempfile::TempDir, Shared) {
+        let t = tempfile::tempdir().unwrap();
+        let state = Arc::new(State {
+            base: t.path().into(),
+            config: json!({"directory":t.path()}),
+            bus: OnceLock::new(),
+            cards: Default::default(),
+            sessions: Default::default(),
+            replies: Default::default(),
+            idle: Mutex::new(Instant::now()),
+            status: Mutex::new(String::new()),
+        });
+        (t, state)
+    }
+    fn offer(s: &Shared, reply: &'static str) -> (u16, V) {
+        let receiver = s.clone();
+        let handle = thread::spawn(move || {
+            let body=json!({"info":{"alias":"Phone"},"files":{"f":{"fileName":"文件.txt","id":"f","size":3}}}).to_string();
+            let mut stream=Cursor::new(format!("POST /api/localsend/v2/prepare-upload HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}",body.len()).into_bytes());
+            handle(&receiver, "peer", &mut stream, &V::Null).unwrap()
+        });
+        for _ in 0..200 {
+            let id = s
+                .cards
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|(_, v)| v["phase"] == "ask")
+                .map(|(k, _)| k.clone());
+            if let Some(id) = id {
+                assert!(Service(s.clone()).respond(&id, reply));
+                return handle.join().unwrap();
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        panic!("no offer")
+    }
+    fn post(s: &Shared, v: &V, peer: &str, body: &str) -> Result<(u16, V)> {
+        let mut request=Cursor::new(format!("POST /api/localsend/v2/upload?sessionId={}&fileId=f&token={} HTTP/1.1\r\nContent-Length: 3\r\n\r\n{body}",v["sessionId"].as_str().unwrap(),v["files"]["f"].as_str().unwrap()).into_bytes());
+        handle(s, peer, &mut request, &V::Null)
+    }
+    #[test]
+    fn paths_and_sizes() {
+        for name in [
+            "",
+            "/etc/passwd",
+            "../file",
+            "a/../../x",
+            "a\\b",
+            ".config",
+            "x\u{202e}jpg",
+        ] {
+            assert!(filename(name).is_err())
+        }
+        assert_eq!(filename("目录/a.txt").unwrap(), "目录＿a.txt");
+        assert!(parse_files(&json!({"a":{"id":"a","size":-1,"fileName":"x"}})).is_err());
+        assert!(parse_files(&json!({"a":{"id":"a","size":u64::MAX,"fileName":"x"},"b":{"id":"b","size":1,"fileName":"y"}})).is_err());
+    }
+    #[test]
+    fn confirm_upload_no_overwrite_or_replay() {
+        let (t, s) = setup();
+        fs::write(t.path().join("文件.txt"), "old").unwrap();
+        let (code, v) = offer(&s, "accept");
+        assert_eq!(code, 200);
+        assert_eq!(post(&s, &v, "different", "abc").unwrap().0, 403);
+        let mut wrong = v.clone();
+        wrong["files"]["f"] = json!("wrong");
+        assert_eq!(post(&s, &wrong, "peer", "abc").unwrap().0, 403);
+        assert_eq!(post(&s, &v, "peer", "abc").unwrap().0, 200);
+        assert!(post(&s, &v, "peer", "abc").is_err());
+        assert_eq!(fs::read(t.path().join("文件.txt")).unwrap(), b"old");
+        assert_eq!(fs::read(t.path().join("(1) 文件.txt")).unwrap(), b"abc");
+    }
+    #[test]
+    fn reject_cancel_and_truncation() {
+        let (t, s) = setup();
+        assert_eq!(offer(&s, "reject").0, 403);
+        let (_, v) = offer(&s, "accept");
+        let id = v["sessionId"].as_str().unwrap();
+        assert!(!cancel(&s, id, Some("wrong")));
+        assert!(cancel(&s, id, None));
+        assert!(post(&s, &v, "peer", "abc").is_err());
+        let (_, v) = offer(&s, "accept");
+        assert_eq!(post(&s, &v, "peer", "a").unwrap().0, 500);
+        assert_eq!(fs::read_dir(t.path()).unwrap().count(), 0);
+        assert!(s.replies.lock().unwrap().is_empty());
+    }
+}

@@ -41,6 +41,7 @@ if __name__=='__main__':
 
 from drop_hub_dnd import DropHubDndController
 from drop_hub_flow import DropHubFlowWindow
+import transfer_service
 from drop_hub_reveal import reveal_file
 from drop_hub_logic import (drag_zone, duplicates, HubItem, HubStore, compute_window_geometry,
                             format_size, safe_zip_items, safe_display_text, short_hub_title)
@@ -224,6 +225,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self.add_css_class('hub-window')
 
         self._build_ui()
+        self._transfer_watch = transfer_service.watch_received(self._on_received)
         self._bind_settings()
         self.connect('realize', self._on_realized)
         self.connect('map', lambda *_a: self._queue_input_region())
@@ -645,6 +647,10 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._search.set_text('')
         self._kind.set_selected(7)
         self._filter_rows()
+
+    def _on_received(self, paths):
+        if not self._closed and self.store.add_paths(paths):
+            self._rebuild_list()
 
     def _on_drop_paths(self, paths: list[str]) -> int:
         added = self.store.add_paths(paths)
@@ -1292,6 +1298,9 @@ class DropHubWindow(Gtk.ApplicationWindow):
         if not paths:
             self._set_status('所选条目暂无可流转的本地文件')
             return
+        if transfer_service.settings()['mode'] == 'off':
+            self._set_status('请在中转站设置里启用跨端流转')
+            return
         self._dialog_open = True
         self._cancel_collapse_timer()
 
@@ -1409,6 +1418,8 @@ class DropHubWindow(Gtk.ApplicationWindow):
         if self._closed:
             return
         self._closed = True
+        if self._transfer_watch:
+            self._transfer_watch()
         self._clear_item_popovers()
         self._actions.popdown()
         self._open_menus.clear()

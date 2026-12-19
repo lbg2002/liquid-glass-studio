@@ -3,6 +3,7 @@ import GLib from 'gi://GLib';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {TransferProvider} from './providers/transfer.js';
 import {AppCatalog} from './appCatalog.js';
 import {RenderQueue} from './renderQueue.js';
 import {resolveBridgeInterval} from './bridge/scheduler.js';
@@ -94,6 +95,8 @@ export class IslandController {
             cancel: id => GLib.source_remove(id),
             render: pending => this._renderPending(pending),
         });
+        this._transfers = new TransferProvider(() => this._scheduleRender(),
+            act => this._onProviderToast(act), () => Boolean(Main.sessionMode?.isLocked));
         this._mpris = new MprisProvider(() => this._scheduleRender());
         this._dbus = new DbusActivityProvider({
             onChanged: () => this._scheduleRender(),
@@ -313,6 +316,7 @@ export class IslandController {
         this._syncBridge(config,powerState);
 
         if (!config?.islandEnabled) {
+            this._transfers.destroy();
             this._cancelRender();
             this._mpris.destroy();
             this._appActivation.destroy();
@@ -339,6 +343,7 @@ export class IslandController {
             return;
         }
 
+        this._transfers.start(this._extensionPath);
         this._catalog.start();
 
         if (config.islandEnableMpris)
@@ -507,6 +512,7 @@ export class IslandController {
         const bridge=this._bridgeRuntime?.reconcile(this._workflow.downloadEvidence(),{locked:Main.sessionMode?.isLocked,sharing:Boolean(this._privacyState?.screenShareActive)})??{cards:[],hidden:new Set()};
         this._bridgeHidden=bridge.hidden;
         const extraList = [
+            ...this._transfers.cards(privateMode),
             ...bridge.cards,
             ...this._hardware.getActivities(),
             ...this._workflow.getActivities().filter(a=>!bridge.hidden.has(a.id)),
@@ -592,6 +598,10 @@ export class IslandController {
     _invokeActivityAction(act, actionId, origin = null) {
         if (!act || !actionId)
             return;
+        if (act.id?.startsWith('transfer:')) {
+            this._transfers.respond(act.id.slice(9), actionId);
+            return;
+        }
         if (act.id?.startsWith('usb:')) {
             if (actionId === 'open')
                 this._hardware.openMount(act.id);
@@ -1151,6 +1161,7 @@ export class IslandController {
         this._hardware.destroy();
         this._workflow.destroy();
         this._catalog.destroy();
+        this._transfers.destroy();
         this._view.destroy();
         this._clock.destroy();
         this._colorSettings = null;

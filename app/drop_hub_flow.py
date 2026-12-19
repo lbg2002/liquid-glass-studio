@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import math
 import os
-import shutil
-import subprocess
+import json
+import dataclasses
+import transfer_service as service
 import threading
 import time
 from typing import Callable, Optional
@@ -15,7 +16,7 @@ import gi
 
 gi.require_version('Gtk', '4.0')
 gi.require_version('Gdk', '4.0')
-from gi.repository import Gdk, GLib, Gtk
+from gi.repository import Gdk, GLib, Gtk, Gio
 
 from drop_hub_logic import format_size, safe_display_text, short_hub_title
 from localsend_client import (
@@ -103,10 +104,11 @@ class DropHubFlowWindow(Gtk.Window):
         self._on_closed = on_closed
         self._on_status = on_status
 
-        self._client = LocalSendClient()
+        self._client = LocalSendClient(alias=service.settings()['alias'], cache_dir=service.BASE)
+        self._job = None
+        self._watch = None
         self._devices: list[LocalSendDevice] = []
         self._scan_stop: Optional[threading.Event] = None
-        self._transfer_cancel: Optional[threading.Event] = None
         self._scanning = False
         self._transferring = False
         self._active_device_fp: str = ''
@@ -245,22 +247,10 @@ class DropHubFlowWindow(Gtk.Window):
         spacer = Gtk.Box(hexpand=True)
         actions.append(spacer)
 
-        ls_exe = shutil.which('localsend_app') or shutil.which('localsend')
-        if ls_exe:
-            open_ls = Gtk.Button(label='打开 LocalSend', css_classes=['flow-pill'])
-            open_ls.connect('clicked', lambda *_: self._launch_localsend(ls_exe))
-            actions.append(open_ls)
-
         done_btn = Gtk.Button(label='关闭', css_classes=['flow-pill'])
         done_btn.connect('clicked', lambda *_: self.close())
         actions.append(done_btn)
         root.append(actions)
-
-    def _launch_localsend(self, exe: str):
-        try:
-            subprocess.Popen([exe], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except Exception:
-            pass
 
     def _start_tick(self):
         if self._tick_id:
@@ -269,7 +259,7 @@ class DropHubFlowWindow(Gtk.Window):
         self._tick_id = self.add_tick_callback(self._on_tick)
 
     def _on_tick(self, _w, _clock):
-        if self._closed:
+        if self._closed or not (self._scanning or self._transferring or self._drag_active):
             self._tick_id = 0
             return False
         now = time.monotonic()
@@ -286,6 +276,7 @@ class DropHubFlowWindow(Gtk.Window):
         stop_ev = threading.Event()
         self._scan_stop = stop_ev
         self._scanning = True
+        self._start_tick()
         self._devices.clear()
         self._rescan_btn.set_sensitive(False)
         self._status_lbl.set_text('正在搜索附近开启了 LocalSend 的设备…')
@@ -404,6 +395,7 @@ class DropHubFlowWindow(Gtk.Window):
         cx, cy = self._center_xy
         if math.hypot(start_x - cx, start_y - cy) <= 46.0 and self._devices:
             self._drag_active = True
+            self._start_tick()
             self._drag_xy = (start_x, start_y)
             self._snap_fp = ''
             self._canvas.queue_draw()
@@ -448,8 +440,10 @@ class DropHubFlowWindow(Gtk.Window):
             self._start_transfer(self._last_device, pin=pin)
 
     def _on_cancel_transfer(self, *_args):
-        if self._transfer_cancel is not None:
-            self._transfer_cancel.set()
+        if self._job:
+            self._bus.call(service.BUS, service.PATH, service.BUS, 'Respond',
+                           GLib.Variant('(ss)', (self._job, 'cancel')), None,
+                           Gio.DBusCallFlags.NO_AUTO_START, 2000, None, None)
 
     def _start_transfer(self, device: LocalSendDevice, pin: Optional[str] = None):
         if self._transferring or not self._entries:
@@ -457,7 +451,12 @@ class DropHubFlowWindow(Gtk.Window):
         self._transferring = True
         self._last_device = device
         self._active_device_fp = device.fingerprint
-        self._transfer_cancel = threading.Event()
+        self._start_tick()
+        self._job = None
+        self._bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        if self._watch is None:
+            self._watch = self._bus.signal_subscribe(service.BUS, service.BUS, 'Changed', service.PATH,
+                None, Gio.DBusSignalFlags.NONE, self._changed)
         self._pin_box.set_visible(False)
         self._cancel_btn.set_visible(True)
         self._rescan_btn.set_sensitive(False)
@@ -465,19 +464,33 @@ class DropHubFlowWindow(Gtk.Window):
         self._pbar.set_fraction(0.0)
         self._pbar.set_text('等待对方确认…')
 
-        def on_prog(prog: TransferProgress):
-            GLib.idle_add(self._on_progress_ui, prog, device)
-
         def worker():
-            self._client.send_files(
-                device,
-                self._paths,
-                on_progress=on_prog,
-                cancel_event=self._transfer_cancel,
-                pin=pin,
-            )
-
+            try:
+                service.ensure()
+                request = json.dumps(dict(device=dataclasses.asdict(device), paths=self._paths, pin=pin))
+                self._job = service.call('Send', (request,))
+                # Cover an immediate PIN challenge before Send returned its id.
+                for data in service.running()['cards']:
+                    if data['id'] == self._job:
+                        GLib.idle_add(self._job_update, data)
+            except Exception as exc:
+                GLib.idle_add(self._on_progress_ui, TransferProgress('error', 0, 0, 0, message=str(exc)), device)
         threading.Thread(target=worker, daemon=True).start()
+
+    def _changed(self, _bus, _sender, _path, _interface, _name, params):
+        self._job_update(json.loads(params.unpack()[0]))
+
+    def _job_update(self, data):
+        if self._closed or data.get('id') != self._job or data['phase'] == 'remove':
+            return False
+        fields = dict(percent=0, sent_bytes=0, total_bytes=0)
+        fields.update({k: v for k, v in data.items() if k in TransferProgress.__dataclass_fields__})
+        self._on_progress_ui(TransferProgress(**fields), self._last_device)
+        if data['phase'] in ('done', 'error', 'cancelled', 'rejected'):
+            self._job = None
+        if data['phase'] == 'uploading' and service.island_online():
+            self.close()
+        return False
 
     def _on_progress_ui(self, prog: TransferProgress, device: LocalSendDevice):
         if self._closed:
@@ -726,8 +739,9 @@ class DropHubFlowWindow(Gtk.Window):
             self._tick_id = 0
         if self._scan_stop is not None:
             self._scan_stop.set()
-        if self._transfer_cancel is not None:
-            self._transfer_cancel.set()
+        if self._watch is not None:
+            self._bus.signal_unsubscribe(self._watch)
+            self._watch = None
         if self._on_closed:
             self._on_closed()
         return False

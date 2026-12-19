@@ -427,23 +427,16 @@ class LocalSendClient:
                 dev = self.probe_device(ip_str, DEFAULT_PORT, timeout=1.8)
                 record(dev)
 
-        # Channel 1 & 2: Instant ARP neighbor probe + parallel /24 LAN port scan.
+        # Channel 1 & 2: Known neighbors only. Never enumerate a subnet.
         scan_done = threading.Event()
 
         def run_lan_scan():
             try:
                 arp_ips = self._read_arp_candidates(valid_ifaces)
-                subnet_ips: list[str] = []
-                arp_set = set(arp_ips)
-                for _iface, _lip, net in lans:
-                    for host in net.hosts():
-                        h = str(host)
-                        if h not in self_ips and h not in arp_set:
-                            subnet_ips.append(h)
-                ordered = arp_ips + subnet_ips
+                ordered = arp_ips[:32]
                 if not ordered or stop_event.is_set():
                     return
-                with ThreadPoolExecutor(max_workers=min(64, max(4, len(ordered)))) as pool:
+                with ThreadPoolExecutor(max_workers=min(6, max(4, len(ordered)))) as pool:
                     futures = [pool.submit(probe_if_open, ip_s) for ip_s in ordered]
                     for fut in futures:
                         if stop_event.is_set():
@@ -591,6 +584,16 @@ class LocalSendClient:
                 except Exception:
                     pass
 
+    @staticmethod
+    def _verify_peer(conn, device):
+        if device.protocol != 'https':
+            return
+        conn.connect()
+        actual = hashlib.sha256(conn.sock.getpeercert(binary_form=True)).hexdigest()
+        if actual != device.fingerprint.lower().replace(':', ''):
+            conn.close()
+            raise ssl.SSLError('设备证书指纹已变化，请重新发现并核对设备')
+
     def send_files(
         self,
         device: LocalSendDevice,
@@ -643,6 +646,7 @@ class LocalSendClient:
             conn = _make_connection(
                 device.ip, device.port, device.protocol, timeout=90.0, cert_pair=self._cert_pair
             )
+            self._verify_peer(conn, device)
             conn.request('POST', prep_path, body=prep_body, headers={'Content-Type': 'application/json'})
             resp = conn.getresponse()
             raw = resp.read(262144)
@@ -730,6 +734,7 @@ class LocalSendClient:
                 uconn = _make_connection(
                     device.ip, device.port, device.protocol, timeout=30.0, cert_pair=self._cert_pair
                 )
+                self._verify_peer(uconn, device)
                 uconn.putrequest('POST', upload_path)
                 uconn.putheader('Content-Type', entry['fileType'])
                 uconn.putheader('Content-Length', str(size))
@@ -792,6 +797,7 @@ class LocalSendClient:
                 device.ip, device.port, device.protocol, timeout=2.0, cert_pair=self._cert_pair
             )
             q = urllib.parse.urlencode({'sessionId': session_id})
+            self._verify_peer(conn, device)
             conn.request('POST', f'/api/localsend/v2/cancel?{q}')
             conn.getresponse().read(1024)
         except Exception:

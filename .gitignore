@@ -6,3 +6,5 @@ dist/
 *.shell-extension.zip
 extension/schemas/gschemas.compiled
 .DS_Store
+/transfer/target/
+/libexec/liquid-transfer
