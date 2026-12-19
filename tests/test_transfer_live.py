@@ -27,6 +27,19 @@ def run(base):
     settings = dict(mode='smart', alias='测试', directory=str(dst))
     status = service.ensure(settings)
     assert status == '正在监听', status
+    # Short process-only sample, not a battery or real desktop acceptance test.
+    pid = service.Gio.bus_get_sync(service.Gio.BusType.SESSION, None).call_sync(
+        'org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
+        'GetConnectionUnixProcessID', GLib.Variant('(s)', (service.BUS,)), None,
+        service.Gio.DBusCallFlags.NONE, 2000, None).unpack()[0]
+    proc = Path('/proc') / str(pid)
+    def cpu():
+        return sum(map(int, (proc / 'stat').read_text().split()[13:15])) / os.sysconf('SC_CLK_TCK')
+    start, ticks = time.monotonic(), cpu()
+    time.sleep(5)
+    pct = (cpu() - ticks) * 100 / (time.monotonic() - start)
+    mem = next(v for v in (proc / 'smaps_rollup').read_text().splitlines() if v.startswith('Pss:'))
+    print(f'TRANSFER_IDLE_SAMPLE 5s CPU={pct:.3f}% {mem}', flush=True)
     cfg = service.settings()
     peer = LocalSendDevice(cfg['fingerprint'], '环回', '127.0.0.1')
     path = base / '中文 test.txt'
@@ -68,6 +81,11 @@ def run(base):
     cleanup()
     assert service.ensure(dict(settings, mode='off')) == '已关闭'
     assert not service.running()
+    assert service.ensure(dict(settings, mode='eco')) == '按需发送'
+    assert not service.running()
+    assert service.ensure() == '按需发送'
+    assert service.running()['status'] == '按需发送'
+    assert service.ensure(dict(settings, mode='off')) == '已关闭'
     print('TRANSFER_HTTPS_DBUS_OK')
 
 

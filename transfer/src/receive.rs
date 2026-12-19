@@ -170,34 +170,73 @@ fn prepare(state: &Shared, peer: &str, body: V) -> Result<(u16, V)> {
     });
     Ok((200, json!({"sessionId":id,"files":tokens})))
 }
+// The mobile v2 client can stream via HTTP/1.1 Transfer-Encoding: chunked.
+// The approved file size is still the upper bound, including zero-byte files.
+fn chunk_size(r: &mut impl Read) -> Result<u64> {
+    let mut line = [0; 256];
+    for i in 0..line.len() {
+        r.read_exact(&mut line[i..=i])?;
+        if line[i] == b'\n' {
+            if let Ok(httparse::Status::Complete((consumed, n))) =
+                httparse::parse_chunk_size(&line[..=i])
+            {
+                if consumed == i + 1 {
+                    return Ok(n);
+                }
+            }
+            break;
+        }
+    }
+    Err("invalid chunk size".into())
+}
+
+fn crlf(r: &mut impl Read) -> Result<()> {
+    let mut pair = [0; 2];
+    r.read_exact(&mut pair)?;
+    if pair != *b"\r\n" {
+        return Err("invalid chunk boundary".into());
+    }
+    Ok(())
+}
 fn upload(
     state: &Shared,
     peer: &str,
     q: &HashMap<String, String>,
-    n: u64,
+    length: Option<u64>,
     r: &mut impl Read,
 ) -> Result<(u16, V)> {
     let id = q.get("sessionId").ok_or("session")?;
     let fid = q.get("fileId").ok_or("file")?;
-    let (name, hash) = {
+    let (name, hash, n) = {
         let mut map = state.sessions.lock().unwrap();
         let s = map.get_mut(id).ok_or("expired")?;
         let f = s.files.get_mut(fid).ok_or("file")?;
-        if peer != s.peer || q.get("token") != Some(&f.token) || n != f.size || f.busy {
+        if peer != s.peer
+            || q.get("token") != Some(&f.token)
+            || length.is_some_and(|n| n != f.size)
+            || f.busy
+        {
             return Ok((403, json!({})));
         }
         f.busy = true;
-        (f.name.clone(), f.hash.clone())
+        (f.name.clone(), f.hash.clone(), f.size)
     };
     let result = (|| -> Result<()> {
         let dir = PathBuf::from(state.config["directory"].as_str().ok_or("dir")?);
         let mut tmp = NamedTempFile::new_in(&dir)?;
         let mut buf = [0; 65536];
         let mut left = n;
+        let mut remaining_chunk = length.unwrap_or(0);
         let mut digest = openssl::sha::Sha256::new();
         let mut tick = Instant::now();
         while left > 0 {
-            let len = left.min(buf.len() as u64) as usize;
+            if remaining_chunk == 0 {
+                remaining_chunk = chunk_size(r)?;
+                if remaining_chunk == 0 || remaining_chunk > left {
+                    return Err("unexpected chunk length".into());
+                }
+            }
+            let len = remaining_chunk.min(buf.len() as u64) as usize;
             let count = r.read(&mut buf[..len])?;
             if count == 0 {
                 return Err("truncated".into());
@@ -207,6 +246,10 @@ fn upload(
                 digest.update(&buf[..count]);
             }
             left -= count as u64;
+            remaining_chunk -= count as u64;
+            if length.is_none() && remaining_chunk == 0 {
+                crlf(r)?;
+            }
             let mut map = state.sessions.lock().unwrap();
             let s = map.get_mut(id).ok_or("cancelled")?;
             s.last = Instant::now();
@@ -217,6 +260,12 @@ fn upload(
                 s.card["percent"] = json!((s.done as f64 * 100. / s.size.max(1) as f64).min(99.9));
                 state.event(id, s.card.clone());
             }
+        }
+        if length.is_none() {
+            if chunk_size(r)? != 0 {
+                return Err("excess payload".into());
+            }
+            crlf(r)?;
         }
         if hash.is_some_and(|h| {
             h != digest
@@ -290,9 +339,13 @@ fn handle(
         return Err("headers".into());
     }
     let mut len = None;
+    let mut chunked = false;
     for h in req.headers.iter() {
         if h.name.eq_ignore_ascii_case("transfer-encoding") {
-            return Err("unsupported encoding".into());
+            if chunked || !h.value.eq_ignore_ascii_case(b"chunked") {
+                return Err("unsupported encoding".into());
+            }
+            chunked = true;
         }
         if h.name.eq_ignore_ascii_case("content-length") {
             if len.is_some() {
@@ -300,6 +353,9 @@ fn handle(
             }
             len = Some(std::str::from_utf8(h.value)?.parse::<u64>()?);
         }
+    }
+    if chunked && len.is_some() {
+        return Err("ambiguous length".into());
     }
     let path = req
         .path
@@ -321,7 +377,9 @@ fn handle(
             reader.read_exact(&mut b)?;
             prepare(state, peer, serde_json::from_slice(&b)?)
         }
-        (Some("POST"), "upload") => upload(state, peer, &q, len.ok_or("length")?, &mut reader),
+        (Some("POST"), "upload") if chunked || len.is_some() => {
+            upload(state, peer, &q, len, &mut reader)
+        }
         (Some("POST"), "cancel") => Ok((
             if cancel(state, q.get("sessionId").ok_or("session")?, Some(peer)) {
                 200
@@ -500,5 +558,22 @@ mod tests {
         assert_eq!(post(&s, &v, "peer", "a").unwrap().0, 500);
         assert_eq!(fs::read_dir(t.path()).unwrap().count(), 0);
         assert!(s.replies.lock().unwrap().is_empty());
+    }
+    #[test]
+    fn chunked_upload_requires_exact_size_and_terminator() {
+        let (dir, s) = setup();
+        for (body, ok) in [
+            ("3\r\nabc\r\n", false),
+            ("4\r\nabcd\r\n0\r\n\r\n", false),
+            ("1\r\na\r\n0\r\n\r\n", false),
+            ("1\r\na\r\n2\r\nbc\r\n0\r\n\r\n", true),
+        ] {
+            let (_, v) = offer(&s, "accept");
+            let mut r=Cursor::new(format!("POST /api/localsend/v2/upload?sessionId={}&fileId=f&token={} HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n{body}",v["sessionId"].as_str().unwrap(),v["files"]["f"].as_str().unwrap()).into_bytes());
+            assert_eq!(handle(&s, "peer", &mut r, &V::Null).unwrap().0 == 200, ok);
+            assert_eq!(dir.path().join("文件.txt").exists(), ok);
+        }
+        let mut r=Cursor::new(b"POST /api/localsend/v2/upload HTTP/1.1\r\nTransfer-Encoding: chunked\r\nContent-Length: 3\r\n\r\n".to_vec());
+        assert!(handle(&s, "peer", &mut r, &V::Null).is_err());
     }
 }

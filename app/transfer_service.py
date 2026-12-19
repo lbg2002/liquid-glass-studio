@@ -84,9 +84,10 @@ def ensure(replacement=None):
         if not binary.is_file():
             binary = ROOT / 'transfer' / 'target' / 'release' / 'liquid-transfer'
         if not binary.is_file():
-            raise RuntimeError('缺少传输服务，请在源码目录运行 bash scripts/build-transfer.sh')
+            raise RuntimeError('缺少传输服务，请在中转站设置中构建')
         proc = subprocess.Popen([str(binary), str(ROOT), str(CONFIG)], start_new_session=True,
-                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                env=dict(os.environ, TOKIO_WORKER_THREADS='2'))
         for _ in range(60):
             time.sleep(.05)
             status = running()
@@ -131,6 +132,28 @@ def preferences(group):
     row.add_suffix(button)
     for child in (mode, alias, directory, row):
         group.add(child)
+
+    if not (ROOT / 'libexec/liquid-transfer').is_file():
+        build_row = Adw.ActionRow(title='构建传输服务', subtitle='源码安装需要 Rust、libssl-dev 和网络连接')
+        build_button = Gtk.Button(label='构建', valign=Gtk.Align.CENTER)
+        build_row.add_suffix(build_button)
+        def build(_):
+            build_button.set_sensitive(False)
+            build_row.set_subtitle('正在构建…')
+            def completed(ok):
+                build_row.set_subtitle('构建完成，可以应用设置' if ok else '构建失败，请检查 Rust、网络及系统依赖')
+                build_button.set_sensitive(not ok)
+                return False
+            def work():
+                try:
+                    ok = subprocess.run(['/bin/bash', str(ROOT / 'scripts/build-transfer.sh')], cwd=ROOT,
+                                        timeout=900, check=False).returncode == 0
+                except (OSError, subprocess.SubprocessError):
+                    ok = False
+                GLib.idle_add(completed, ok)
+            threading.Thread(target=work, daemon=True).start()
+        build_button.connect('clicked', build)
+        group.add(build_row)
 
     def forget(button, device, child):
         remember(device, None)
