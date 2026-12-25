@@ -3,9 +3,10 @@ use openssl::{
     hash::MessageDigest,
     ssl::{SslAcceptor, SslFiletype, SslMethod, SslVerifyMode},
 };
-use socket2::{Domain, Socket, Type};
+use socket2::{Domain, SockRef, Socket, Type};
 use std::{
     io::Read,
+    os::fd::{AsRawFd, FromRawFd, OwnedFd},
     net::{Ipv4Addr, SocketAddrV4, TcpListener, UdpSocket},
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -493,6 +494,8 @@ impl Health {
 #[derive(Default)]
 pub(super) struct Discovery {
     socket: Option<Arc<UdpSocket>>,
+    interfaces: Vec<Ipv4Addr>,
+    last_request: Option<Instant>,
     until: Option<Instant>,
     devices: HashMap<String, V>,
 }
@@ -526,21 +529,37 @@ fn announce(state: &Shared, is_announcement: bool) -> bool {
         return false;
     }
     let d = state.discovery.lock().unwrap();
-    d.socket.as_ref().is_some_and(|sock| {
-        sock.send_to(info(state, is_announcement).to_string().as_bytes(), (GROUP, PORT)).is_ok()
-    })
+    let Some(sock) = d.socket.as_ref() else { return false };
+    let socket = SockRef::from(sock.as_ref());
+    let body = info(state, is_announcement).to_string();
+    let mut sent = false;
+    for ip in &d.interfaces {
+        if socket.set_multicast_if_v4(ip).is_ok() {
+            sent |= sock.send_to(body.as_bytes(), (GROUP, PORT)).is_ok();
+        }
+    }
+    sent
 }
 pub(super) fn discover(state: &Shared) -> bool {
     if state.config["mode"] != "smart" {
         return false;
     }
-    {
+    let (cached, throttled) = {
         let mut d = state.discovery.lock().unwrap();
         // Concurrent scans share the same socket and window.
-        if !d.until.is_some_and(|until| until > Instant::now()) {
+        let now = Instant::now();
+        if !d.until.is_some_and(|until| until > now) {
             d.devices.clear();
         }
-        d.until = Some(Instant::now() + Duration::from_secs(6));
+        d.until = Some(now + Duration::from_secs(6));
+        let throttled = d.last_request.is_some_and(|last| last.elapsed() < Duration::from_millis(500));
+        if !throttled { d.last_request = Some(now); }
+        (d.devices.values().cloned().collect::<Vec<_>>(), throttled)
+    };
+    for value in cached { state.signal("Device", &value); }
+    if throttled {
+        let h = state.health.lock().unwrap();
+        return h.tcp && h.udp;
     }
     announce(state, true)
 }
@@ -644,13 +663,160 @@ fn tcp_loop(state: Shared) {
         retry_delay(&mut delay);
     }
 }
+fn lan_interfaces() -> std::io::Result<Vec<Ipv4Addr>> {
+    // getifaddrs is a one-shot snapshot, invoked on startup and route events only.
+    let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
+    if unsafe { libc::getifaddrs(&mut head) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    struct Guard(*mut libc::ifaddrs);
+    impl Drop for Guard {
+        fn drop(&mut self) { unsafe { libc::freeifaddrs(self.0) } }
+    }
+    let _guard = Guard(head);
+    let mut addresses = Vec::new();
+    let mut cursor = head;
+    let excluded = ["lo", "docker", "br-", "veth", "virbr", "flclash", "clash",
+        "tun", "utun", "tap", "tailscale", "wg", "zt", "mihomo"];
+    while !cursor.is_null() {
+        let iface = unsafe { &*cursor };
+        cursor = iface.ifa_next;
+        if iface.ifa_addr.is_null() || iface.ifa_name.is_null()
+            || unsafe { (*iface.ifa_addr).sa_family as i32 } != libc::AF_INET
+            || iface.ifa_flags & libc::IFF_UP as u32 == 0
+            || iface.ifa_flags & libc::IFF_MULTICAST as u32 == 0
+            || iface.ifa_flags & libc::IFF_LOOPBACK as u32 != 0 {
+            continue;
+        }
+        let name = unsafe { std::ffi::CStr::from_ptr(iface.ifa_name) }.to_string_lossy().to_ascii_lowercase();
+        if excluded.iter().any(|prefix| name.starts_with(*prefix)) { continue; }
+        let addr = unsafe { &*(iface.ifa_addr as *const libc::sockaddr_in) };
+        let ip = Ipv4Addr::from(addr.sin_addr.s_addr.to_ne_bytes());
+        if !ip.is_unspecified() && !ip.is_loopback() && !ip.is_multicast() && !addresses.contains(&ip) {
+            addresses.push(ip);
+        }
+    }
+    addresses.sort();
+    Ok(addresses)
+}
+fn route_socket() -> std::io::Result<OwnedFd> {
+    let fd = unsafe { libc::socket(libc::AF_NETLINK, libc::SOCK_RAW | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK, libc::NETLINK_ROUTE) };
+    if fd < 0 { return Err(std::io::Error::last_os_error()); }
+    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+    let mut addr: libc::sockaddr_nl = unsafe { std::mem::zeroed() };
+    addr.nl_family = libc::AF_NETLINK as libc::sa_family_t;
+    // RTMGRP_LINK | RTMGRP_IPV4_IFADDR | RTMGRP_IPV4_ROUTE
+    addr.nl_groups = 1 | 0x10 | 0x40;
+    let rc = unsafe { libc::bind(fd.as_raw_fd(), &addr as *const _ as *const libc::sockaddr,
+        std::mem::size_of_val(&addr) as libc::socklen_t) };
+    if rc < 0 { return Err(std::io::Error::last_os_error()); }
+    Ok(fd)
+}
 fn udp_socket() -> std::io::Result<UdpSocket> {
     let udp = Socket::new(Domain::IPV4, Type::DGRAM, None)?;
     udp.set_reuse_address(true)?;
     udp.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, PORT).into())?;
     let udp = UdpSocket::from(udp);
-    udp.join_multicast_v4(&GROUP, &Ipv4Addr::UNSPECIFIED)?;
+    udp.set_multicast_ttl_v4(1)?;
+    udp.set_multicast_loop_v4(true)?;
     Ok(udp)
+}
+fn refresh_interfaces(state: &Shared, udp: &UdpSocket) -> std::io::Result<()> {
+    let wanted = lan_interfaces()?;
+    let mut d = state.discovery.lock().unwrap();
+    let previous = d.interfaces.clone();
+    for ip in &previous {
+        if !wanted.contains(ip) {
+            let _ = udp.leave_multicast_v4(&GROUP, ip);
+        }
+    }
+    d.interfaces.retain(|ip| wanted.contains(ip));
+    for ip in wanted {
+        if !d.interfaces.contains(&ip) && udp.join_multicast_v4(&GROUP, &ip).is_ok() {
+            d.interfaces.push(ip);
+        }
+    }
+    d.devices.clear();
+    d.last_request = None;
+    let ready = !d.interfaces.is_empty();
+    drop(d);
+    health(state, false, ready, if ready { "" } else { "no_interface" });
+    Ok(())
+}
+fn drain_routes(fd: &OwnedFd) -> std::io::Result<()> {
+    let mut buf = [0u8; 16384];
+    // Bound event coalescing: after a burst re-read current interfaces, not individual messages.
+    for _ in 0..64 {
+        let n = unsafe { libc::recv(fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len(), 0) };
+        if n == 0 { return Err(std::io::ErrorKind::UnexpectedEof.into()); }
+        if n < 0 {
+            let err = std::io::Error::last_os_error();
+            if err.kind() == std::io::ErrorKind::WouldBlock || err.raw_os_error() == Some(libc::ENOBUFS) { break; }
+            if err.kind() == std::io::ErrorKind::Interrupted { continue; }
+            return Err(err);
+        }
+    }
+    Ok(())
+}
+#[derive(Default)]
+struct ReplyLimiter {
+    peers: HashMap<Ipv4Addr, Instant>,
+    window: Option<Instant>,
+    count: usize,
+}
+impl ReplyLimiter {
+    fn allow(&mut self, ip: Ipv4Addr) -> bool {
+        let now = Instant::now();
+        if !self.window.is_some_and(|w| w.elapsed() < Duration::from_secs(1)) {
+            self.window = Some(now);
+            self.count = 0;
+        }
+        self.peers.retain(|_, t| t.elapsed() < Duration::from_millis(500));
+        if self.count >= 16 || self.peers.contains_key(&ip) { return false; }
+        self.count += 1;
+        self.peers.insert(ip, now);
+        true
+    }
+}
+fn udp_events(state: &Shared, udp: &UdpSocket, route: &OwnedFd) -> std::io::Result<()> {
+    refresh_interfaces(state, udp)?;
+    let mut buf = [0; 8192];
+    let mut limiter = ReplyLimiter::default();
+    let mut pollfds = [
+        libc::pollfd { fd: udp.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+        libc::pollfd { fd: route.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+    ];
+    loop {
+        // No idle polling timer: wait for LAN datagrams or kernel network events.
+        let rc = unsafe { libc::poll(pollfds.as_mut_ptr(), pollfds.len() as libc::nfds_t, -1) };
+        if rc < 0 {
+            let err = std::io::Error::last_os_error();
+            if err.kind() == std::io::ErrorKind::Interrupted { continue; }
+            return Err(err);
+        }
+        if pollfds[1].revents & (libc::POLLIN | libc::POLLERR) != 0 {
+            drain_routes(route)?;
+            refresh_interfaces(state, udp)?;
+        }
+        if pollfds.iter().any(|p| p.revents & (libc::POLLHUP | libc::POLLNVAL) != 0)
+            || pollfds[0].revents & libc::POLLERR != 0 {
+            return Err(std::io::ErrorKind::BrokenPipe.into());
+        }
+        if pollfds[0].revents & libc::POLLIN == 0 { continue; }
+        let (n, addr) = match udp.recv_from(&mut buf) {
+            Ok(pair) => pair,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        let std::net::IpAddr::V4(ip) = addr.ip() else { continue };
+        if let Ok(v) = serde_json::from_slice::<V>(&buf[..n]) {
+            if v["fingerprint"].is_string() && v["fingerprint"] != state.config["fingerprint"] {
+                let reply = v["announce"] == true;
+                record_peer(state, v, &ip.to_string());
+                if reply && limiter.allow(ip) { announce(state, false); }
+            }
+        }
+    }
 }
 fn udp_loop(state: Shared) {
     let mut delay = 1;
@@ -663,39 +829,28 @@ fn udp_loop(state: Shared) {
                 continue;
             }
         };
-        state.discovery.lock().unwrap().socket = Some(udp.clone());
-        health(&state, false, true, "");
-        delay = 1;
-        let mut buf = [0; 8192];
-        let mut last = Instant::now() - Duration::from_secs(2);
-        loop {
-            let (n, addr) = match udp.recv_from(&mut buf) {
-                Ok(pair) => pair,
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(e) => {
-                    health(&state, false, false, error_category(&e, "udp_receive"));
-                    break;
-                }
-            };
-            if let Ok(v) = serde_json::from_slice::<V>(&buf[..n]) {
-                if v["fingerprint"].is_string() && v["fingerprint"] != state.config["fingerprint"] {
-                    let reply = v["announce"] == true;
-                    record_peer(&state, v, &addr.ip().to_string());
-                    if reply && last.elapsed() >= Duration::from_millis(500) {
-                        if announce(&state, false) {
-                            last = Instant::now();
-                        }
-                    }
-                }
+        let route = match route_socket() {
+            Ok(route) => route,
+            Err(e) => {
+                health(&state, false, false, error_category(&e, "route_socket"));
+                retry_delay(&mut delay);
+                continue;
             }
-        }
+        };
+        state.discovery.lock().unwrap().socket = Some(udp.clone());
+        let started = Instant::now();
+        let result = udp_events(&state, &udp, &route);
+        health(&state, false, false, result.as_ref().err().map(|e| error_category(e, "udp_receive")).unwrap_or("udp_receive"));
         {
             let mut d = state.discovery.lock().unwrap();
             d.socket = None;
+            d.interfaces.clear();
             d.devices.clear();
             d.until = None;
         }
         drop(udp);
+        drop(route);
+        if started.elapsed() > Duration::from_secs(30) { delay = 1; }
         retry_delay(&mut delay);
     }
 }
