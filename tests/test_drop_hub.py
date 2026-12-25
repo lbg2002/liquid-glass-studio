@@ -504,6 +504,23 @@ class HubGridTests(unittest.TestCase):
                     self.assertFalse(item.selected)
                     window._on_toggle_select_all()
                     self.assertEqual(len(window._drag_items(item.id)), 2)
+                    # The menu was created before the selection changed.
+                    flow = pop.get_child().get_first_child()
+                    while flow and not (isinstance(flow, Gtk.Button) and flow.get_label().startswith('流转')):
+                        flow = flow.get_next_sibling()
+                    self.assertIsNotNone(flow)
+                    with patch.object(window, '_open_flow_window') as send:
+                        flow.emit('clicked')
+                        self.assertEqual(len(send.call_args.args[0]), 2)
+                        button.emit('clicked')
+                        flow.emit('clicked')
+                        self.assertEqual(send.call_args.args[0], [item])
+                    window._settings = Gio.Settings.new_full(
+                        drop_hub._load_settings().props.settings_schema, Gio.memory_settings_backend_new(), None)
+                    window._settings.set_boolean('reduce-motion', True)
+                    window._drawer_motion(True)
+                    self.assertEqual(window._reveal.get_transition_duration(), 0)
+                    window._settings = None
                 window._apply_edge_layout('right')
                 self.assertEqual(window._grid.get_orientation(), Gtk.Orientation.VERTICAL)
                 window._show_search(True)

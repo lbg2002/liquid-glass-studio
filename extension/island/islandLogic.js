@@ -783,21 +783,26 @@ export function shouldToastDbusActivity(prevRec, nextRec, payload = {}) {
 }
 
 // Keep the initial size bounded on ultrawide panels and narrow displays.
-export function overlayMotion(config, opening, width, lowPower=false) {
-    const style=config?.islandAnimationStyle || 'spring';
-    const disabled=config?.reduceMotion || style==='none';
-    const duration=disabled ? 0 : Math.max(150,Math.min(lowPower?180:600,
-        Number(config?.islandAnimationDurationMs)||300));
-    const fade=disabled || lowPower || style==='fade';
-    const fluid=style==='fluid' && !fade;
-    const ratio=Math.max(0.38,Math.min(0.88,(Number(width)||200)/
-        (Math.max(360,Math.min(820,Number(config?.islandCardWidth)||640))+44)));
+export function overlayMotion(config, opening, width, lowPower = false, overlayWidth = 0) {
+    const style = config?.islandAnimationStyle || 'spring';
+    const disabled = config?.reduceMotion || style === 'none';
+    const base = Math.max(150, Math.min(lowPower ? 150 : 600,
+        Number(config?.islandAnimationDurationMs) || 300));
+    const duration = disabled ? 0 : opening ? base : Math.round(base * 0.68);
+    const fade = disabled || lowPower || style === 'fade';
+    const fluid = style === 'fluid';
+    const spring = style === 'spring';
+    // Both inputs are in stage pixels, including on a scaled or constrained monitor.
+    const target = overlayWidth > 0 ? overlayWidth :
+        Math.max(360, Math.min(820, Number(config?.islandCardWidth) || 640)) + 44;
+    const ratio = Math.max(0.38, Math.min(0.88, (Number(width) || 200) / target));
     return {
-        duration:opening?duration:Math.round(duration*0.75),
-        spring:opening && style==='spring' && !fade,
-        scaleX:fade?1:fluid?ratio:opening?0.90:0.94,
-        scaleY:fade?1:fluid?0.46:opening?0.78:0.86,
-        offset:fade?0:fluid?-16:-10,
-        slide:!fade,
+        duration,
+        opacityMs: fade ? duration : Math.round(duration * (opening ? 0.62 : 0.85)),
+        spring: opening && spring && !fade,
+        scaleX: fade ? 1 : fluid ? ratio : spring ? 0.64 + ratio * 0.34 : 0.95,
+        scaleY: fade ? 1 : fluid ? 0.42 : spring ? 0.69 : 0.91,
+        offset: fade ? 0 : fluid ? -14 : spring ? -9 : -5,
+        slide: !fade,
     };
 }

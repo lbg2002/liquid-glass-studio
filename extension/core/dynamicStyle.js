@@ -10,6 +10,7 @@ export class DynamicStyle {
     constructor() {
         this._cacheDir = GLib.build_filenamev([GLib.get_user_cache_dir(), 'liquid-glass-studio']);
         this._cssPath = GLib.build_filenamev([this._cacheDir, 'dynamic.css']);
+        this._loadedCss = null;
         this._loadedFile = null;
         this._loadedTheme = null;
         this._lastConfig = null;
@@ -74,11 +75,11 @@ export class DynamicStyle {
         const badgeBorder = surfaceIsDark ? 'rgba(255, 184, 77, 0.72)' : 'rgba(217, 119, 6, 0.55)';
         const badgeText = surfaceIsDark ? '#FFD68A' : '#9A5700';
         const shadowPill = surfaceIsDark
-            ? '0 4px 14px rgba(0, 0, 0, 0.30)'
-            : '0 4px 14px rgba(15, 23, 42, 0.14)';
+            ? '0 2px 8px rgba(0, 0, 0, 0.24)'
+            : '0 2px 8px rgba(15, 23, 42, 0.11)';
         const shadowCard = surfaceIsDark
-            ? '0 8px 20px rgba(0, 0, 0, 0.38)'
-            : '0 8px 20px rgba(15, 23, 42, 0.16)';
+            ? '0 9px 22px rgba(0, 0, 0, 0.30)'
+            : '0 9px 22px rgba(15, 23, 42, 0.13)';
 
         return `
 .ls-island-btn {
@@ -122,7 +123,7 @@ export class DynamicStyle {
 .ls-island-btn:hover .ls-island-pill {
     background-color: ${pillHoverBg};
     border-top-color: ${rimShimmer};
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
 }
 
 .ls-island-cover-sm {
@@ -249,7 +250,7 @@ export class DynamicStyle {
     background-size: cover;
     background-color: ${chipBg};
     border: 1px solid ${rimSide};
-    transition-duration: 140ms;
+    transition-duration: ${Math.min(140,durationMs)}ms;
 }
 
 .ls-island-card-icon-btn:hover {
@@ -317,7 +318,7 @@ export class DynamicStyle {
 }
 
 .ls-island-card-title {
-    font-size: ${cardFontPx + 2}px;
+    font-size: ${cardFontPx + 1}px;
     font-weight: 700;
     color: ${fgPrimary};
 }
@@ -325,7 +326,7 @@ export class DynamicStyle {
 .ls-island-card-tag {
     font-size: ${Math.max(12, cardFontPx - 4)}px;
     font-weight: 600;
-    padding: 3px 10px;
+    padding: 2px 9px;
     border-radius: 999px;
     background-color: ${chipBg};
     color: ${fgPrimary};
@@ -336,7 +337,7 @@ export class DynamicStyle {
 }
 
 .ls-island-card-sub {
-    font-size: ${Math.max(13, cardFontPx - 1)}px;
+    font-size: ${Math.max(13, cardFontPx - 2)}px;
     color: ${fgMuted};
 }
 
@@ -380,9 +381,13 @@ export class DynamicStyle {
     padding: 0;
     background-color: ${chipBg};
     color: ${fgPrimary};
-    transition-duration: 140ms;
+    transition-duration: ${Math.min(140,durationMs)}ms;
 }
 
+.ls-island-mini-ctrl:focus, .ls-island-card-icon-btn:focus,
+.ls-island-mini-play:focus, .ls-island-mini-action:focus, .ls-agent-option:focus {
+    box-shadow: inset 0 0 0 2px ${fgPrimary};
+}
 .ls-island-mini-ctrl:hover {
     background-color: ${chipHoverBg};
     box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, ${(0.18 + spec * 0.22).toFixed(3)});
@@ -393,7 +398,7 @@ export class DynamicStyle {
     height: 38px;
     border-radius: 999px;
     padding: 0;
-    transition-duration: 140ms;
+    transition-duration: ${Math.min(140,durationMs)}ms;
 }
 
 .ls-island-mini-play:hover {
@@ -478,7 +483,7 @@ export class DynamicStyle {
     border-radius: 999px;
     background-color: ${chipBg};
     color: ${fgMuted};
-    transition-duration: 140ms;
+    transition-duration: ${Math.min(140,durationMs)}ms;
 }
 
 .ls-island-mini-close:hover {
@@ -495,7 +500,7 @@ export class DynamicStyle {
     background-color: rgba(87, 215, 232, 0.24);
     border: 1px solid rgba(87, 215, 232, 0.45);
     color: ${fgPrimary};
-    transition-duration: 140ms;
+    transition-duration: ${Math.min(140,durationMs)}ms;
 }
 
 .ls-island-otp-btn:hover {
@@ -509,7 +514,7 @@ export class DynamicStyle {
     border-radius: 999px;
     background-color: ${chipBg};
     color: ${fgMuted};
-    transition-duration: 140ms;
+    transition-duration: ${Math.min(140,durationMs)}ms;
 }
 
 .ls-island-mini-snooze:hover {
@@ -759,7 +764,7 @@ export class DynamicStyle {
     background-color: ${cardBg};
     border: 1px solid ${rimSide};
     color: ${fgPrimary};
-    transition-duration: 140ms;
+    transition-duration: ${Math.min(140,durationMs)}ms;
 }
 
 .ls-island-clear-all-btn:hover {
@@ -1144,18 +1149,23 @@ ${islandCss}
 
         this._applying = true;
         try {
-            this._unload(this._loadedTheme ?? theme);
-
-            if (effectiveMode === 'paused' && config.islandEnabled === false)
+            if (effectiveMode === 'paused' && config.islandEnabled === false) {
+                this._unload(this._loadedTheme ?? theme);
                 return;
+            }
 
-            GLib.mkdir_with_parents(this._cacheDir, 0o755);
             const css = this._buildCss(config, effectiveMode);
+            // Non-visual preference changes must not invalidate every themed actor.
+            if (this._loadedFile && this._loadedTheme === theme && this._loadedCss === css)
+                return;
+            this._unload(this._loadedTheme ?? theme);
+            GLib.mkdir_with_parents(this._cacheDir, 0o755);
             GLib.file_set_contents(this._cssPath, css);
 
             const file = Gio.File.new_for_path(this._cssPath);
             try {
                 theme.load_stylesheet(file);
+                this._loadedCss = css;
                 this._loadedFile = file;
                 this._loadedTheme = theme;
             } catch (_err) {
@@ -1168,6 +1178,7 @@ ${islandCss}
     }
 
     _unload(theme) {
+        this._loadedCss = null;
         if (!this._loadedFile) {
             this._loadedTheme = null;
             return;

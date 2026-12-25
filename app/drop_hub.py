@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+from collections import deque
 import signal
 import subprocess
 import sys
@@ -89,13 +90,16 @@ window.hub-window {
     border-color: alpha(@dock_ink,0.45);
 }
 .hub-drawer {
-    background-color: alpha(mix(@dock_base,@dock_accent,0.11),0.84);
+    background-color: alpha(mix(@dock_base,@dock_accent,0.035),0.91);
     color: @dock_ink;
-    border: 1px solid alpha(@dock_ink,0.25);
-    border-radius: 20px;
-    box-shadow: inset 0 0 0 1px alpha(@dock_base,0.28);
+    border: 1px solid alpha(@dock_ink,0.14);
+    border-radius: 23px;
+    box-shadow: inset 0 1px 0 alpha(white,0.14);
     padding: 5px;
 }
+.hub-drawer.edge-left { border-radius: 0 23px 23px 0; }
+.hub-drawer.edge-right { border-radius: 23px 0 0 23px; }
+.hub-drawer.edge-top { border-radius: 0 0 23px 23px; }
 .hub-drawer.pinned { border-color: alpha(@dock_accent,0.65); }
 .hub-drawer.dropping {
     background-color: alpha(mix(@dock_base,@dock_accent,0.22),0.91);
@@ -117,12 +121,12 @@ window.hub-window {
     margin: 2px;
 }
 .hub-cell:hover {
-    background-color: alpha(@dock_base,0.50);
+    background-color: alpha(@dock_ink,0.065);
     border-color: alpha(@dock_ink,0.13);
 }
 .hub-cell.selected {
-    background-color: alpha(mix(@dock_base,@dock_accent,0.25),0.85);
-    border-color: @dock_accent;
+    background-color: alpha(@dock_accent,0.18);
+    border-color: alpha(@dock_accent,0.35);
 }
 .hub-tile, .hub-tile:hover, .hub-tile:checked, .hub-tile:active {
     background: transparent;
@@ -134,8 +138,12 @@ window.hub-window {
     min-height: 0;
     padding: 5px;
 }
+.hub-tile:focus-visible { outline: 2px solid @dock_accent; outline-offset: -2px; }
+.hub-drawer.entering .hub-grid { opacity: 0.55; }
+.hub-drawer.revealed .hub-grid { opacity: 1; transition: opacity 145ms ease-out; }
+.hub-window.instant * { transition: none; }
 .hub-file-name {
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 500;
     color: @dock_ink;
 }
@@ -182,7 +190,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._closed = False
         self._thumb_epoch = 0
         self._thumb_cache = {}
-        self._thumb_queue = []
+        self._thumb_queue = deque()
         self._thumb_busy = False
         self._checking = False
         self._duplicates = set()
@@ -341,6 +349,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         self._list_box = Gtk.Box()
         self._scroll.set_child(self._list_box)
         self._grid = Gtk.Box(spacing=1, css_classes=['hub-grid'])
+        self._drawer.add_css_class('entering')
         wheel = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.BOTH_AXES)
         wheel.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         wheel.connect('scroll', self._scroll_files)
@@ -456,7 +465,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
 
     @staticmethod
     def _action(pop, box, label, callback, remove=False):
-        button = Gtk.Button(label=label)
+        button = Gtk.Button(label=label, css_classes=['flat'])
         if remove:
             button.add_css_class('remove')
         def run(*_):
@@ -522,7 +531,40 @@ class DropHubWindow(Gtk.ApplicationWindow):
         direction = {'left': Gtk.RevealerTransitionType.SLIDE_RIGHT,
                      'right': Gtk.RevealerTransitionType.SLIDE_LEFT,
                      'top': Gtk.RevealerTransitionType.SLIDE_DOWN}
-        self._reveal.set_transition_type(direction[self._edge])
+        self._slide_direction = direction[self._edge]
+        self._reveal.set_transition_type(self._slide_direction)
+
+    def _drawer_motion(self, opening):
+        # GTK handles reversals at its current progress. Keep the parent overlay
+        # and its Wayland drop/input region stationary throughout.
+        style, base, reduced = 'spring', 300, False
+        if self._settings:
+            schema = self._settings.props.settings_schema
+            if schema.has_key('reduce-motion'):
+                reduced = self._settings.get_boolean('reduce-motion')
+            if schema.has_key('island-animation-style'):
+                style = self._settings.get_string('island-animation-style')
+            if schema.has_key('island-animation-duration-ms'):
+                base = self._settings.get_int('island-animation-duration-ms')
+        instant = reduced or style == 'none' or not self.get_settings().props.gtk_enable_animations
+        if instant:
+            self.add_css_class('instant')
+        else:
+            self.remove_css_class('instant')
+        fade = style == 'fade'
+        transition = Gtk.RevealerTransitionType.CROSSFADE if fade else self._slide_direction
+        if not self._reveal.get_child_revealed() and not self._reveal.get_reveal_child():
+            self._reveal.set_transition_type(transition)
+        duration = min(320, max(140, round(base * (0.83 if opening else 0.55))))
+        if self._drag_over or self._drag_out_active:
+            duration = min(duration, 115)
+        self._reveal.set_transition_duration(0 if instant else duration)
+        self._drawer.remove_css_class('entering' if opening else 'revealed')
+        if not instant and not fade and not self._drag_over:
+            self._drawer.add_css_class('revealed' if opening else 'entering')
+        else:
+            self._drawer.remove_css_class('entering')
+            self._drawer.remove_css_class('revealed')
 
     def _on_key(self, _controller, key, _code, state):
         if not self._expanded:
@@ -534,6 +576,11 @@ class DropHubWindow(Gtk.ApplicationWindow):
                 self._show_search(False)
             else:
                 self.set_expanded(False)
+            return True
+        if self._menu_open:
+            return False
+        if key in (Gdk.KEY_a, Gdk.KEY_A) and state & Gdk.ModifierType.CONTROL_MASK:
+            self._on_toggle_select_all()
             return True
         if key in (Gdk.KEY_f, Gdk.KEY_F) and state & Gdk.ModifierType.CONTROL_MASK:
             self._show_search(True)
@@ -885,10 +932,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
             if self._pinned:
                 self._on_toggle_pin()
         self._expanded = expanded
-        # Keep the drop target stationary during native Wayland drag negotiation.
-        animate = self.get_settings().get_property('gtk-enable-animations')
-        duration = (165 if self._drag_over else 230) if expanded else 165
-        self._reveal.set_transition_duration(duration if animate else 0)
+        self._drawer_motion(expanded)
         self._reveal.set_reveal_child(expanded)
         if expanded:
             ttl = self._settings.get_string('drop-hub-expiry') if self._settings else ''
@@ -1135,9 +1179,14 @@ class DropHubWindow(Gtk.ApplicationWindow):
         if item.kind in ('image', 'text') or item.path.lower().endswith(('.txt', '.md', '.log')):
             self._action(pop, box, '预览', lambda: self._preview_item(item))
         if item.path:
-            flow_items = self._resolve_flow_items(item)
-            flow_label = f'流转已选 {len(flow_items)} 项到设备…' if len(flow_items) > 1 else '流转到设备…'
-            self._action(pop, box, flow_label, lambda items=flow_items: self._open_flow_window(items))
+            # Cached popovers outlive a selection. Never reuse an old send list.
+            flow = self._action(pop, box, '流转到设备…',
+                                lambda: self._open_flow_window(self._resolve_flow_items(item)))
+            def refresh_flow(*_):
+                count = len(self._resolve_flow_items(item))
+                flow.set_label(f'流转已选 {count} 项到设备…' if count > 1 else '流转到设备…')
+                flow.set_sensitive(count > 0)
+            pop.connect('show', refresh_flow)
             self._action(pop, box, '打开', lambda: self._open_path(item.path))
             self._action(pop, box, '打开所在文件夹', lambda: self._reveal_path(item.path))
             self._action(pop, box, '复制路径', lambda: self._copy_path(item.path))
@@ -1167,7 +1216,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
     def _next_thumb(self):
         if self._closed or self._thumb_busy or not self._thumb_queue:
             return
-        epoch, path, img = self._thumb_queue.pop(0)
+        epoch, path, img = self._thumb_queue.popleft()
         self._thumb_busy = True
 
         def finish(key, pixbuf):

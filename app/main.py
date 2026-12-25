@@ -8,7 +8,7 @@ from pathlib import Path
 import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
-from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
 APP_DIR = Path(__file__).resolve().parent
 if str(APP_DIR) not in sys.path:
@@ -60,25 +60,62 @@ NAV_ITEMS = [item for _, items in NAV_GROUPS for item in items]
 PAGE_NAMES = tuple(name for name, _, _ in NAV_ITEMS)
 PAGE_LABELS = tuple(label for _, label, _ in NAV_ITEMS)
 
+# Also index common terms that don't occur in page titles. No settings
+# values, notification contents, paths or device names enter the index.
+SEARCH_ALIASES = {
+    'quickstart': '风格 预设 主题 首页',
+    'appearance': '模糊 透明 色彩 外观',
+    'surfaces': 'dock 顶栏 菜单 减弱动效',
+    'notifications': '屏蔽 置顶 勿扰 应用唤起',
+    'island': '胶囊 动画 鲸鱼 媒体 歌词',
+    'modules': '音量 蓝牙 充电 亮度',
+    'weather': '气象 城市 定位 预报',
+    'hub': 'localsend liquidsend 文件 接收 手机 跨端流转 传输',
+    'integrations': 'bridge chrome 下载 日历 浏览器',
+    'agents': 'mcp codex zcode deepseek',
+    'power': '电池 节能 省电',
+    'about': '版本 升级 检查更新 回滚',
+}
+
 APP_CSS = """
+.lgs-rail { background-color: alpha(@headerbar_bg_color, 0.65); }
+.lgs-rail list { background: transparent; padding: 0 8px 12px; }
+.lgs-rail row { margin: 1px 0; padding: 0; border-radius: 11px; }
+.lgs-rail row:selected {
+    background-color: alpha(@accent_bg_color, 0.17);
+    color: @window_fg_color;
+    box-shadow: none;
+    font-weight: 600;
+}
+.lgs-tile { color: white; border-radius: 7px; padding: 4px; }
+.lgs-blue { background-color: #1876df; }
+.lgs-teal { background-color: #008b82; }
+.lgs-violet { background-color: #7856d2; }
+.lgs-orange { background-color: #cd5e19; }
+.lgs-slate { background-color: #606e82; }
+.lgs-content .boxed-list { border-radius: 16px; }
+.lgs-search-box { padding: 8px; }
+.lgs-search-box row { border-radius: 10px; padding: 8px; }
+.lgs-content .lgs-found { background-color: alpha(@accent_bg_color, 0.16); }
+
 .lgs-preview-dock {
-    background-color: alpha(@headerbar_bg_color, 0.55);
+    background-color: transparent;
 }
 .lgs-preview-frame {
-    border-radius: 14px;
-    border: 1px solid alpha(@borders, 0.8);
+    border-radius: 18px;
+    border: none;
 }
 .lgs-preset-card {
-    border-radius: 14px;
-    padding: 12px 14px;
-    border: 1px solid alpha(@borders, 0.75);
+    border-radius: 16px;
+    padding: 13px 14px;
+    border: 1px solid transparent;
     background-color: alpha(@card_bg_color, 0.92);
 }
 .lgs-preset-card:hover {
-    border-color: @accent_color;
+    background-color: mix(@card_bg_color, @accent_bg_color, 0.08);
 }
 .lgs-preset-active {
-    border: 2px solid @accent_color;
+    border: 1px solid alpha(@accent_color, 0.68);
     background-color: alpha(@accent_bg_color, 0.12);
 }
 .lgs-badge {
@@ -95,8 +132,8 @@ APP_CSS = """
     color: @accent_color;
 }
 .lgs-nav-section {
-    font-size: 11px;
-    font-weight: 700;
+    font-size: 12px;
+    font-weight: 600;
     letter-spacing: 0.04em;
     opacity: 0.62;
     margin-top: 10px;
@@ -200,6 +237,11 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         self._tutorial_revealers = []
         self._tutorial_done = set()
         self._nav_rows = {}
+        self._indexed_rows = []
+        self._preview_pages = {}
+        self._found = None
+        self._jump_id = 0
+        self._rules_dirty = True
 
         self._toast_overlay = Adw.ToastOverlay()
         self.set_content(self._toast_overlay)
@@ -217,29 +259,36 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         toggle_box.append(Gtk.Label(label='预览'))
         self._preview_toggle.set_child(toggle_box)
         self._preview_toggle.set_tooltip_text('展开或收起顶部的实时交互预览画布')
+        self._install_search(header)
         header.pack_start(self._preview_toggle)
 
         self._tutorial_toggle = Gtk.ToggleButton(valign=Gtk.Align.CENTER)
         tut_box = Gtk.Box(spacing=5)
         tut_box.append(Gtk.Image.new_from_icon_name('help-contents-symbolic'))
-        tut_box.append(Gtk.Label(label='教学模式'))
+        self._tutorial_toggle.update_property([Gtk.AccessibleProperty.LABEL], ['教学模式'])
         self._tutorial_toggle.set_child(tut_box)
         self._tutorial_toggle.set_tooltip_text('开启后在每个设置页显示操作教学与一键试用向导')
         self.bridge.settings.bind('tutorial-mode', self._tutorial_toggle, 'active', Gio.SettingsBindFlags.DEFAULT)
         header.pack_start(self._tutorial_toggle)
 
-        self._stack = Adw.ViewStack()
+        self._stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE,
+                                hhomogeneous=False, vhomogeneous=False)
+        self._stack.add_css_class('lgs-content')
         navigation = Gtk.DropDown.new_from_strings(PAGE_LABELS)
         navigation.set_enable_search(True)
-        header.set_title_widget(navigation)
+        self._headline = Adw.WindowTitle(title=PAGE_LABELS[0])
+        heading = Gtk.Box()
+        heading.append(self._headline)
+        heading.append(navigation)
+        header.set_title_widget(heading)
 
         # Right header: Test island + Test notification + Master switch
-        island_test_btn = Gtk.Button(label='演示灵动岛')
+        island_test_btn = Gtk.Button(icon_name='media-playback-start-symbolic')
         island_test_btn.set_tooltip_text('在桌面顶栏推送一条 10 秒液态玻璃灵动岛演示活动')
         island_test_btn.connect('clicked', self._on_test_island)
         header.pack_end(island_test_btn)
 
-        notif_btn = Gtk.Button(label='发测试通知')
+        notif_btn = Gtk.Button(icon_name='preferences-system-notifications-symbolic')
         notif_btn.set_tooltip_text('在桌面右上角弹出一条通知，体验真实液态玻璃悬浮与点击效果')
         notif_btn.connect('clicked', self._on_test_notification)
         header.pack_end(notif_btn)
@@ -277,7 +326,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
 
         hint_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         hint_lbl = Gtk.Label(
-            label='提示：鼠标移到画布顶栏/Dock/通知可体验液态玻璃；点击「灵动岛胶囊」可展开；右侧可切换昼夜预览',
+            label='点击胶囊展开，悬停试用玻璃效果',
             xalign=0,
             hexpand=True,
             wrap=True,
@@ -302,7 +351,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
 
         self._stack.set_vexpand(True)
         content_box.append(self._preview_revealer)
-        content_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+
         content_box.append(self._stack)
         layout = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         content_box.set_hexpand(True)
@@ -329,12 +378,14 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             hscrollbar_policy=Gtk.PolicyType.NEVER,
             propagate_natural_width=True,
         )
-        sidebar_scroll.set_size_request(196, -1)
+        sidebar_scroll.set_size_request(210, -1)
+        sidebar_scroll.add_css_class('lgs-rail')
         sidebar = Gtk.ListBox()
         sidebar.add_css_class('navigation-sidebar')
         sidebar_scroll.set_child(sidebar)
         nav_index = 0
-        for sec_title, sec_items in NAV_GROUPS:
+        for color, (sec_title, sec_items) in zip(
+                ('blue', 'violet', 'teal', 'orange', 'slate'), NAV_GROUPS):
             sec_row = Gtk.ListBoxRow(selectable=False, activatable=False)
             sec_lbl = Gtk.Label(label=sec_title, xalign=0, css_classes=['lgs-nav-section'])
             sec_row.set_child(sec_lbl)
@@ -348,7 +399,11 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
                 rbox.set_margin_end(16)
                 rbox.set_margin_top(6)
                 rbox.set_margin_bottom(6)
-                rbox.append(Gtk.Image.new_from_icon_name(icon_name))
+                icon = Gtk.Image.new_from_icon_name(icon_name)
+                icon.set_pixel_size(16)
+                icon.add_css_class('lgs-tile')
+                icon.add_css_class('lgs-' + color)
+                rbox.append(icon)
                 rbox.append(Gtk.Label(label=label, xalign=0))
                 row.set_child(rbox)
                 sidebar.append(row)
@@ -362,6 +417,8 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         breakpoint = Adw.Breakpoint.new(Adw.BreakpointCondition.parse('max-width: 920px'))
         breakpoint.add_setter(sidebar_scroll, 'visible', False)
         breakpoint.add_setter(navigation, 'visible', True)
+        breakpoint.add_setter(self._headline, 'visible', False)
+        breakpoint.add_setter(toggle_box.get_last_child(), 'visible', False)
         navigation.set_visible(False)
         self.add_breakpoint(breakpoint)
         layout.prepend(sidebar_scroll)
@@ -372,8 +429,13 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             page_name = PAGE_NAMES[index]
             if page_name in self._nav_rows:
                 sidebar.select_row(self._nav_rows[page_name])
+            self._clear_jump()
+            old = self._stack.get_visible_child_name()
+            self._preview_pages[old] = self._preview_toggle.get_active()
+            self._headline.set_title(PAGE_LABELS[index])
             self._stack.set_visible_child_name(page_name)
-            self._preview_toggle.set_active(page_name in ('quickstart','appearance','surfaces','island') and self.get_height() >= 720)
+            default = page_name in ('quickstart','appearance','surfaces','island') and self.get_height() >= 720
+            self._preview_toggle.set_active(self._preview_pages.get(page_name, default))
         navigation.connect('notify::selected', navigate)
         self._stack.connect('notify::visible-child-name', self._on_agent_page_changed)
         self._telemetry_busy = self._closing = False
@@ -383,13 +445,127 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
 
         self.bridge.settings.connect('changed', self._on_settings_changed)
         self._refresh_all_ui()
-        self._refresh_telemetry()
+        self.connect('map', self._first_map)
 
         self._telemetry_timer_id = 0
         self._on_agent_page_changed()
         self.connect('close-request', self._on_close_request)
 
+    def _first_map(self, *_):
+        if 0 < self.get_height() < 720 and 'quickstart' not in self._preview_pages:
+            self._preview_toggle.set_active(False)
+
+    def _install_search(self, header):
+        button = self._search_button = Gtk.MenuButton(icon_name='system-search-symbolic')
+        button.set_tooltip_text('搜索设置 · Ctrl+F')
+        pop = Gtk.Popover(has_arrow=False)
+        button.set_popover(pop)
+        header.pack_start(button)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, css_classes=['lgs-search-box'])
+        box.set_size_request(330, -1)
+        pop.set_child(box)
+        entry = self._search = Gtk.SearchEntry(placeholder_text='搜索设置或功能')
+        results = self._results = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        box.append(entry)
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                    propagate_natural_height=True, max_content_height=290)
+        scroll.set_child(results)
+        box.append(scroll)
+        def on_open(*_):
+            self._fill_results()
+            entry.grab_focus()
+        pop.connect('show', on_open)
+        entry.connect('search-changed', self._fill_results)
+        entry.connect('stop-search', lambda *_: button.popdown())
+        entry.connect('activate', self._first_result)
+        results.connect('row-activated', self._jump)
+        keys = Gtk.EventControllerKey()
+        keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        keys.connect('key-pressed', self._search_key)
+        self.add_controller(keys)
+
+    def _search_key(self, _controller, key, _code, state):
+        if key in (Gdk.KEY_f, Gdk.KEY_F) and state & Gdk.ModifierType.CONTROL_MASK:
+            self._search_button.popup()
+            self._search.grab_focus()
+            return True
+        return False
+
+    def _matches(self):
+        words = self._search.get_text().casefold().split()
+        for name, label, icon in NAV_ITEMS:
+            if all(w in (label + ' ' + SEARCH_ALIASES.get(name, '')).casefold() for w in words):
+                yield name, label, icon, None
+        if not words:
+            return
+        for row in self._indexed_rows:
+            title = row.get_title()
+            if not all(w in title.casefold() for w in words):
+                continue
+            for name, label, icon in NAV_ITEMS:
+                if row.is_ancestor(self._stack.get_child_by_name(name)):
+                    yield name, title, icon, row
+                    break
+
+    def _fill_results(self, *_):
+        while child := self._results.get_first_child():
+            self._results.remove(child)
+        for name, label, icon, target in self._matches():
+            result = Gtk.ListBoxRow()
+            result.destination = (name, target)
+            line = Gtk.Box(spacing=10)
+            line.append(Gtk.Image.new_from_icon_name(icon))
+            line.append(Gtk.Label(label=label, xalign=0, hexpand=True,
+                                  ellipsize=Pango.EllipsizeMode.END, max_width_chars=25))
+            if target is not None:
+                line.append(Gtk.Label(label=PAGE_LABELS[PAGE_NAMES.index(name)],
+                                      css_classes=['caption', 'dim-label']))
+            result.set_child(line)
+            self._results.append(result)
+        if self._results.get_first_child() is None:
+            self._results.append(Gtk.Label(label='没有匹配的设置', css_classes=['dim-label']))
+
+    def _first_result(self, *_):
+        self._fill_results()
+        self._jump(self._results, self._results.get_first_child())
+
+    def _clear_jump(self):
+        if self._jump_id:
+            GLib.source_remove(self._jump_id)
+            self._jump_id = 0
+        if self._found is not None:
+            self._found.remove_css_class('lgs-found')
+            self._found = None
+        return GLib.SOURCE_REMOVE
+
+    def _jump(self, _list, result):
+        if not hasattr(result, 'destination'):
+            return
+        name, row = result.destination
+        self._search_button.popdown()
+        self._clear_jump()
+        self._navigate_to(name)
+        if row is None:
+            return
+        parent = row.get_parent()
+        while parent:
+            if isinstance(parent, Adw.ExpanderRow):
+                parent.set_expanded(True)
+            parent = parent.get_parent()
+        self._found = row
+        row.add_css_class('lgs-found')
+        def scroll():
+            page = self._stack.get_visible_child()
+            ok, bounds = row.compute_bounds(page)
+            if ok:
+                adj = page.get_vadjustment()
+                adj.set_value(adj.get_value() + bounds.get_y() - 24)
+            self._jump_id = GLib.timeout_add(1800, self._clear_jump)
+            return GLib.SOURCE_REMOVE
+        self._jump_id = GLib.timeout_add(260, scroll)
+
     def _on_close_request(self, _win):
+        self._clear_jump()
         self._closing = True
         if self._integration_center is not None:
             self._integration_center.set_active(False)
@@ -408,6 +584,8 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
 
     def _on_agent_page_changed(self, *_args):
         page = self._stack.get_visible_child_name()
+        if page == 'notifications' and self._rules_dirty:
+            self._rebuild_island_app_rules_list()
         if page in ('quickstart', 'power'):
             if not self._telemetry_timer_id:
                 self._telemetry_timer_id = GLib.timeout_add_seconds(5, self._on_telemetry_tick)
@@ -446,8 +624,8 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         scrolled.set_child(clamp)
         return scrolled
 
-    @staticmethod
-    def _attach_row(container, row: Gtk.Widget):
+    def _attach_row(self, container, row: Gtk.Widget):
+        self._indexed_rows.append(row)
         if isinstance(container, Adw.ExpanderRow):
             container.add_row(row)
         else:
@@ -623,8 +801,8 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         ))
 
         preset_group = Adw.PreferencesGroup(
-            title='第一步：直接选一个喜欢的风格（新手推荐）',
-            description='点一下卡片就能立刻套用整套调好的参数，不用自己一个个摸索滑块',
+            title='选择外观',
+            description='选择后立即生效，可在「昼夜配色与质感」微调。',
         )
         flow = Gtk.FlowBox(
             selection_mode=Gtk.SelectionMode.NONE,
@@ -663,27 +841,26 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         box.append(preset_group)
 
         quick_group = Adw.PreferencesGroup(
-            title='第二步：遇到常见小问题？点这里一键调整',
-            description='想微调某一方面但不知道动哪个参数时，直接用下面三个快捷按钮',
+            title='快捷调整',
         )
         quick_actions = [
             (
-                '弹窗或菜单背景太透明、文字看不清？',
+                '提高文字对比度',
                 '自动提高磨砂模糊半径与底色遮罩浓度，文字立刻清晰',
                 '一键变清晰',
                 {'tint-strength': 0.34, 'blur-radius': 12},
                 '已提高磨砂与遮罩浓度，菜单文字更清晰',
             ),
             (
-                '觉得界面太朴素，想带点高级彩色流光？',
-                '开启触碰时的一次性冰蓝紫罗兰流光，平时依然 0 功耗',
+                '轻柔极光',
+                '触碰时播放一次蓝紫色流光',
                 '开启轻柔极光',
                 {'shimmer-style': 'aurora', 'shimmer-intensity': 0.55, 'shimmer-sweep-on-touch': True},
                 '已开启极光双色触碰流光',
             ),
             (
-                '担心显卡或电池消耗，想尽量省电？',
-                '切换为“触碰即渲 + 静态底座”，闲置时零额外 GPU 开销',
+                '降低渲染开销',
+                '仅在触碰时渲染，底座保持静态',
                 '一键省电',
                 {'render-mode': 'touch-only', 'idle-dock-backdrop': 'static-glass', 'frost-noise': 0.0},
                 '已切换为低功耗省电配置',
@@ -697,7 +874,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             quick_group.add(row)
         box.append(quick_group)
 
-        status_group = Adw.PreferencesGroup(title='当前运行状态一览')
+        status_group = Adw.PreferencesGroup(title='运行状态')
         self._row_effective = Adw.ActionRow(title='渲染与供电状态', subtitle='检测中…')
         self._row_gpu = Adw.ActionRow(title='桌面扩展连接情况', subtitle='检测中…')
         status_group.add(self._row_effective)
@@ -891,7 +1068,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         self._add_switch_row(g_main, 'island-signature-bold', '签名粗体', '仅签名模式生效')
         self._add_slider_row(g_main, 'island-whale-period-sec', '鲸游周期', '越长游动越慢，开启自动化后电池供电时降为 5 次/秒', 30, 90, 2, is_int=True, unit='秒', mark_custom=False)
         self._add_combo_row(g_main, 'island-expand-trigger', '通知展开方式', '悬浮展开不抢占桌面输入，点击模式保留原行为', [['hover','鼠标悬浮'],['click','鼠标点击']])
-        self._add_combo_row(g_main, 'island-animation-style', '过渡动画', '保留原有液态玻璃与磨砂渲染', [['spring','弹性展开'],['fluid','胶囊舒展'],['smooth','平滑伸缩'],['fade','柔和渐变'],['none','无动画']])
+        self._add_combo_row(g_main, 'island-animation-style', '过渡动画', '灵动岛和中转站共用动效风格，拖放时优先响应', [['spring','弹性展开'],['fluid','胶囊舒展'],['smooth','平滑伸缩'],['fade','柔和渐变'],['none','无动画']])
         self._add_slider_row(g_main, 'island-animation-duration-ms', '展开动画时长',
             '使用系统减少动态效果设置时自动关闭动画', 150, 600, 50, is_int=True, unit='ms', mark_custom=False)
         self._row_panel_dbl = self._add_combo_row(
@@ -1081,7 +1258,6 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         )
         self._g_island_apps.add(self._app_rules_list)
         notifications.append(self._g_island_apps)
-        self._rebuild_island_app_rules_list()
         from activation_settings import build_activation_group
         notifications.append(build_activation_group(self.bridge.settings))
 
@@ -1597,7 +1773,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             subtitle='调整鼠标移入跟随高光、悬停放大、按压回弹的速度与幅度',
             expanded=False,
         )
-        self._add_switch_row(phys_exp, 'reduce-motion', '减弱动效（零过渡动画 · 更快更省电）', '开启后跳过弹簧和渐隐动画时长，瞬间响应并降低合成开销')
+        self._add_switch_row(phys_exp, 'reduce-motion', '减弱动效', '跳过灵动岛、中转站与设置切页的过渡动画')
         self._add_switch_row(phys_exp, 'hover-specular-follow', '高光跟随鼠标指针移动', '鼠标在图标或卡片内移动时，反光焦点跟着光标走')
         self._add_slider_row(
             phys_exp, 'hover-scale', '悬停轻微放大倍率',
@@ -1772,12 +1948,14 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         if key in ('runtime-status-json', 'bms-backup-json'):
             return
         if key in ('island-notif-pinned-apps', 'island-notif-muted-apps'):
-            self._rebuild_island_app_rules_list()
+            self._rules_dirty = True
         if not self._refresh_id:
             self._refresh_id = GLib.idle_add(self._flush_changes)
 
     def _flush_changes(self):
         self._refresh_id = 0
+        if self._rules_dirty and self._stack.get_visible_child_name() == 'notifications':
+            self._rebuild_island_app_rules_list()
         self._refresh_all_ui()
         return GLib.SOURCE_REMOVE
 
@@ -1790,6 +1968,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
                 break
             self._app_rules_list.remove(child)
 
+        self._rules_dirty = False
         apps = self.bridge.discover_local_apps()
         pinned_cnt = sum(1 for a in apps if a['rule'] == 'pinned')
         muted_cnt = sum(1 for a in apps if a['rule'] == 'muted')
@@ -1858,6 +2037,11 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
 
     def _refresh_all_ui(self):
         cfg = self.bridge.get_snapshot()
+        instant = cfg.get('reduce-motion', False)
+        self._stack.set_transition_duration(0 if instant else 150)
+        self._preview_revealer.set_transition_duration(0 if instant else 200)
+        for rev in self._tutorial_revealers:
+            rev.set_transition_duration(0 if instant else 180)
         power_state = self._cached_power
         self._preview.update_state(cfg, power_state)
 

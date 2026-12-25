@@ -117,8 +117,9 @@ export default class LiquidGlassStudioExtension extends Extension {
         this._interfaceSchemeSigId = 0;
         try {
             this._interfaceSettings = new Gio.Settings({ schema_id: 'org.gnome.desktop.interface' });
-            this._interfaceSchemeSigId = this._interfaceSettings.connect('changed::color-scheme', () => {
-                this._scheduleApply(40);
+            this._interfaceSchemeSigId = this._interfaceSettings.connect('changed', (_settings, key) => {
+                if (key === 'color-scheme' || key === 'enable-animations')
+                    this._scheduleApply(40);
             });
         } catch (_e) {
             this._interfaceSettings = null;
@@ -328,7 +329,7 @@ export default class LiquidGlassStudioExtension extends Extension {
             applyFocusBorder: s.get_boolean('apply-focus-border'),
             wallpaperAdaptiveTint: s.get_boolean('wallpaper-adaptive-tint'),
             autoDayNightPreset: s.get_boolean('auto-day-night-preset'),
-            reduceMotion: s.get_boolean('reduce-motion'),
+            reduceMotion: s.get_boolean('reduce-motion') || this._interfaceSettings?.get_boolean('enable-animations') === false,
             islandEnableGsconnect: s.get_boolean('island-enable-gsconnect'),
             islandEnableSysmon: s.get_boolean('island-enable-sysmon'),
             islandPrivateSharing: s.get_boolean('island-private-sharing'),

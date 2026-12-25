@@ -467,3 +467,23 @@ import {RenderQueue} from '../extension/island/renderQueue.js';
     assert(!q.flush(),'no idle source while quiet');
     print('RENDER_QUEUE_OK');
 }
+
+{
+    const cfg = {islandAnimationStyle:'fluid', islandAnimationDurationMs:320};
+    const open = overlayMotion(cfg,true,360,false,720);
+    const close = overlayMotion(cfg,false,360,false,720);
+    if (open.scaleX !== .5 || open.opacityMs >= open.duration || close.duration >= open.duration ||
+        overlayMotion(cfg,true,720,false,1440).scaleX !== open.scaleX)
+        throw Error('scaled capsule geometry or motion timing');
+    for (const style of ['none','smooth','spring','fade','fluid']) {
+        const config = {...cfg, islandAnimationStyle: style};
+        for (const opening of [true,false]) {
+            const reduced = overlayMotion({...config,reduceMotion:true},opening,240);
+            const eco = overlayMotion(config,opening,240,true);
+            if (reduced.duration || reduced.opacityMs || reduced.offset || reduced.slide ||
+                eco.duration > 150 || eco.scaleX !== 1 || eco.scaleY !== 1 || eco.spring)
+                throw Error('motion accessibility ' + style);
+        }
+    }
+    print('MOTION_POLICY_OK');
+}

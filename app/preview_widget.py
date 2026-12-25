@@ -31,6 +31,7 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
         self.set_hexpand(True)
         self.set_draw_func(self._on_draw)
 
+        self._backdrop_size = None
         self._config = {}
         self._power_state = {'onBattery': False, 'batteryPercent': -1, 'powerProfile': 'balanced'}
         self._preview_dark = None
@@ -61,7 +62,7 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
         self._dock_rect = (0.0, 0.0, 0.0, 0.0)
         self._notif_rect = (0.0, 0.0, 0.0, 0.0)
         self._icon_rects = []
-        self._popover_rect = (22.0, 46.0, 175.0, 145.0)
+        self._popover_rect = (18.0, 44.0, 153.0, 92.0)
 
         motion = Gtk.EventControllerMotion.new()
         motion.connect('motion', self._on_motion)
@@ -88,6 +89,10 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
         return False
 
     def update_state(self, config: dict, power_state: dict):
+        power_state = {k: power_state.get(k, default) for k, default in
+                       [('onBattery', False), ('batteryPercent', -1), ('powerProfile', 'balanced')]}
+        if self._config == config and self._power_state == power_state:
+            return
         self._config = dict(config)
         self._power_state = dict(power_state)
         if not self._config.get('island-enabled', True):
@@ -146,6 +151,15 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
         self._ensure_anim()
 
     def _ensure_anim(self):
+        if self._config.get('reduce-motion') or not self.get_settings().props.gtk_enable_animations:
+            if self._tick_id:
+                self.remove_tick_callback(self._tick_id)
+                self._tick_id = 0
+            self._sweep_active = False
+            self._hover_anim = float(self._hover_target is not None)
+            self._press_anim = float(self._pressed_target is not None)
+            self.queue_draw()
+            return
         if self._tick_id:
             return
         self._last_tick = time.monotonic()
@@ -190,6 +204,8 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
         self._pointer_y = y
         prev_target = self._hover_target
         target, icon_idx, panel_btn_idx = self._hit_test(x, y)
+        if target is None and prev_target is None:
+            return
         self._hover_target = target
         self._hovered_icon_idx = icon_idx
         self._hovered_panel_btn_idx = panel_btn_idx
@@ -212,7 +228,6 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
         self._pressed_target = target
         if target == 'island':
             self._island_expanded = not self._island_expanded
-            self._trigger_sweep()
         elif target != 'island-card' and self._island_expanded:
             self._island_expanded = False
         if target is not None:
@@ -225,17 +240,17 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
 
     def _draw_backdrop(self, cr: cairo.Context, w: int, h: int):
         pat = cairo.LinearGradient(0, 0, w, h)
-        pat.add_color_stop_rgb(0.0, 0.14, 0.22, 0.18)
-        pat.add_color_stop_rgb(0.45, 0.34, 0.39, 0.16)
-        pat.add_color_stop_rgb(1.0, 0.18, 0.26, 0.38)
+        pat.add_color_stop_rgb(0.0, 0.055, 0.105, 0.26)
+        pat.add_color_stop_rgb(0.45, 0.32, 0.42, 0.72)
+        pat.add_color_stop_rgb(1.0, 0.11, 0.14, 0.33)
         cr.set_source(pat)
         cr.paint()
 
         orbs = [
             (w * 0.16, h * 0.22, w * 0.20, (0.42, 0.72, 0.98, 0.32)),
-            (w * 0.18, h * 0.78, w * 0.22, (0.92, 0.64, 0.26, 0.36)),
+            (w * 0.18, h * 0.78, w * 0.22, (0.28, 0.74, 0.98, 0.48)),
             (w * 0.56, h * 0.30, w * 0.24, (0.58, 0.52, 0.96, 0.30)),
-            (w * 0.82, h * 0.72, w * 0.20, (0.48, 0.84, 0.52, 0.30)),
+            (w * 0.82, h * 0.72, w * 0.20, (0.94, 0.56, 0.76, 0.44)),
         ]
         for ox, oy, rad, rgba in orbs:
             g = cairo.RadialGradient(ox, oy, 2, ox, oy, rad)
@@ -245,22 +260,14 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
             cr.arc(ox, oy, rad, 0, 2 * math.pi)
             cr.fill()
 
-        win_w = min(450.0, w * 0.64)
-        win_h = 195.0
-        win_x = 58.0
-        win_y = h - 220.0
-        rounded_rect_path(cr, win_x, win_y, win_w, win_h, 14)
-        cr.set_source_rgba(0.97, 0.97, 0.98, 0.94)
-        cr.fill_preserve()
-        cr.set_source_rgba(0.0, 0.0, 0.0, 0.10)
-        cr.set_line_width(1.0)
-        cr.stroke()
-
-        cr.set_source_rgba(0.45, 0.48, 0.54, 0.35)
-        for row in range(5):
-            ly = win_y + 24 + row * 28
-            lw = win_w * (0.72 if row % 2 == 0 else 0.55)
-            rounded_rect_path(cr, win_x + 22, ly, lw, 10, 5)
+        # Broad translucent bands make refraction visible at small sizes.
+        for i in range(3):
+            cr.move_to(0, h * (0.62 + i * 0.13))
+            cr.curve_to(w * 0.40, h * 1.06, w * 0.48, h * (-0.26 + i * 0.18), w, h * 0.18)
+            cr.line_to(w, h)
+            cr.line_to(0, h)
+            cr.close_path()
+            cr.set_source_rgba(0.08, 0.14, 0.45, 0.18)
             cr.fill()
 
     def _draw_glass_surface(
@@ -546,7 +553,7 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
                 else:
                     cr.set_source_rgba(0.96, 0.98, 1.0, 0.95)
                 cr.move_to(px + 24.0, py + ph * 0.5 + 3.5)
-                cr.show_text('是不是我又做错了什么')
+                cr.show_text('海岸电台 · 正在播放')
 
                 # Accent status dot
                 cr.set_source_rgba(0.39, 0.82, 1.0, 0.95)
@@ -586,12 +593,12 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
         cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
         cr.set_font_size(12.0)
         cr.move_to(cx + 68.0, cy + 31.0)
-        cr.show_text('童话 · 光良')
+        cr.show_text('海岸电台')
         cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
         cr.set_font_size(10.0)
         cr.set_source_rgba(fg[0], fg[1], fg[2], 0.74)
         cr.move_to(cx + 68.0, cy + 48.0)
-        cr.show_text('流光音乐 · MPRIS + Live Activity')
+        cr.show_text('媒体播放')
 
         # Lyrics strip
         rounded_rect_path(cr, cx + 14.0, cy + 68.0, cw - 28.0, 26.0, 9.0)
@@ -604,7 +611,7 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
         else:
             cr.set_source_rgba(fg[0], fg[1], fg[2], 0.95)
         cr.move_to(cx + 22.0, cy + 84.5)
-        cr.show_text('是不是我又做错了什么')
+        cr.show_text('海岸电台 · 正在播放')
 
         # Progress bar
         bar_w = cw - 28.0
@@ -627,8 +634,10 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
             cr.fill()
 
     def _on_draw(self, _area, cr: cairo.Context, w: int, h: int):
-        self._backdrop_surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
-        self._draw_backdrop(cairo.Context(self._backdrop_surface), w, h)
+        if self._backdrop_size != (w, h):
+            self._backdrop_surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+            self._draw_backdrop(cairo.Context(self._backdrop_surface), w, h)
+            self._backdrop_size = (w, h)
         cr.set_source_surface(self._backdrop_surface, 0, 0)
         cr.paint()
 
@@ -676,12 +685,12 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
         cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
         cr.set_font_size(12.2)
         cr.move_to(nx + 60, ny + 29)
-        cr.show_text('通知横幅 · iOS 27 液态玻璃')
+        cr.show_text('文件已接收')
         cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
         cr.set_font_size(10.8)
         cr.set_source_rgba(fg_rgba[0], fg_rgba[1], fg_rgba[2], 0.78)
         cr.move_to(nx + 60, ny + 47)
-        cr.show_text('悬停或点击查看流光扫掠与高光反馈')
+        cr.show_text('旅行相册 · 12 张照片')
 
         # AppsMenu / DateMenu over the bright application window.
         px, py, pw, ph = self._popover_rect
@@ -697,10 +706,10 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
         cr.set_font_size(11)
         cr.set_source_rgba(fg_rgba[0], fg_rgba[1], fg_rgba[2], max(0.90, fg_rgba[3]))
         cr.move_to(px + 12, py + 24)
-        cr.show_text('夜间模式菜单' if surface_dark else '白天模式菜单')
+        cr.show_text('快捷操作')
         cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
-        for idx, label in enumerate(('应用程序 · 文件', '日历 · 今日安排', '悬停 / 点击体验流光')):
-            ry = py + 38 + idx * 31
+        for idx, label in enumerate(('文件', '今日安排')):
+            ry = py + 30 + idx * 28
             rounded_rect_path(cr, px + 10, ry, pw - 20, 26, 13)
             if surface_dark:
                 cr.set_source_rgba(1, 1, 1, 0.14 + 0.14 * active)
@@ -720,14 +729,14 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
             (0.28, 0.58, 0.94, None),
             (0.18, 0.56, 0.88, '7'),
         ]
-        icon_size = 42.0
-        gap = 12.0
+        icon_size = 34.0
+        gap = 10.0
         pad_x = 14.0
         pad_y = 10.0
         dw = len(icon_colors) * icon_size + (len(icon_colors) - 1) * gap + pad_x * 2
         dh = icon_size + pad_y * 2
         dx = (w - dw) * 0.5
-        dy = h - dh - 14.0
+        dy = h - dh - 10.0
         self._dock_rect = (dx, dy, dw, dh)
 
         dock_active = self._hover_anim if self._hover_target == 'dock' else 0.0
@@ -814,40 +823,20 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
             cr.move_to(px + 12, py + 17)
             cr.show_text('悬浮预览窗口')
 
-        # 4. Telemetry below the popover and above the Dock preview.
-        if eff_mode == 'paused':
-            badge_text = '● 已暂停渲染 · 原生桌面外观'
-            dot_rgba = (0.65, 0.65, 0.68, 1.0)
-        elif eff_mode == 'eco-css':
-            badge_text = '● 纯 CSS 省电玻璃 · 0 GPU 着色器'
-            dot_rgba = (0.30, 0.85, 0.55, 1.0)
-        elif eff_mode == 'adaptive':
-            badge_text = '● 智能动态折射 · 全时开启'
-            dot_rgba = (0.35, 0.72, 1.0, 1.0)
-        elif self._hover_target == 'topbar':
-            badge_text = '● 顶栏触碰激活 · 液态流光与胶囊渲染中'
-            dot_rgba = (0.30, 0.85, 1.0, 1.0)
-        elif self._hover_target is not None:
-            badge_text = '● 触碰激活 · 液态折射与流光渲染中'
-            dot_rgba = (0.30, 0.85, 1.0, 1.0)
-        else:
-            badge_text = '● 闲置休眠（静态顶栏）· 0 GPU 渲染开销'
-            dot_rgba = (0.32, 0.88, 0.52, 1.0)
-
-        rounded_rect_path(cr, 16, 202, 300, 28, 14)
-        cr.set_source_rgba(0.08, 0.10, 0.14, 0.68)
-        cr.fill_preserve()
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.20)
-        cr.set_line_width(1.0)
-        cr.stroke()
-
-        cr.set_source_rgba(*dot_rgba)
-        cr.arc(30, 216, 4.2, 0, 2 * math.pi)
-        cr.fill()
-        cr.set_source_rgba(0.95, 0.97, 1.0, 0.95)
-        cr.set_font_size(11.2)
-        cr.move_to(40, 220)
-        cr.show_text(badge_text)
+        # Keep the status clear of the dock, including compact previews.
+        if w >= 640:
+            badge = {'paused': '已暂停', 'eco-css': '省电模式', 'adaptive': '动态折射'}.get(
+                eff_mode, '触碰激活' if self._hover_target else '静态待机')
+            rounded_rect_path(cr, 18, h - 48, 94, 26, 13)
+            cr.set_source_rgba(0.035, 0.055, 0.12, 0.62)
+            cr.fill()
+            cr.set_source_rgba(0.38, 0.88, 0.72, 1)
+            cr.arc(32, h - 35, 3.2, 0, math.tau)
+            cr.fill()
+            cr.set_source_rgba(1, 1, 1, 0.96)
+            cr.set_font_size(11.5)
+            cr.move_to(44, h - 31)
+            cr.show_text(badge)
 
         # 5. Expanded Liquid Glass Dynamic Island Floating Card
         if self._config.get('island-enabled', True) and self._island_expanded:

@@ -1894,7 +1894,7 @@ export class IslandView {
 
     _reconcileCards(cards) {
         const wantIds = new Set(cards.map(c => c.id));
-        const animateInsertion=this._overlay?.visible && this._overlay.opacity===255 &&
+        const animateInsertion=this._overlay?.visible && this._overlay.opacity===255 && !this._overlay.get_transition('scale-x') &&
             this._cardMap.size>0 && !this._draggingCard && !this._replyTarget;
         let motion;
         if(this._replyTarget&&!cards.some(c=>c.id===this._replyTarget.id&&c.agentGeneration===this._replyTarget.agentGeneration)){
@@ -1923,7 +1923,7 @@ export class IslandView {
                     motion ??= this._animationSpec(true);
                     if (motion.duration && motion.slide) {
                         rec.root.opacity=0;
-                        rec.root.translation_y=-9;
+                        rec.root.translation_y=-5;
                         rec.root.ease({opacity:255, translation_y:0, duration:Math.min(190,motion.duration),
                             mode:Clutter.AnimationMode.EASE_OUT_CUBIC});
                     }
@@ -2374,7 +2374,7 @@ export class IslandView {
         const spec = this._animationSpec(true);
         const serial = this._revealSerial;
         overlay.remove_all_transitions();
-        overlay.set_pivot_point(0.5, 0.0);
+        // _positionOverlay owns the pivot, including clamped and off-centre islands.
         // Start hidden before mapping, never paint a fully opaque stale frame.
         if (!reversing) {
             overlay.opacity = 0;
@@ -2391,7 +2391,7 @@ export class IslandView {
                 return GLib.SOURCE_REMOVE;
             this._positionOverlay();
             // Opacity is deliberately monotonic, even for the elastic preset.
-            overlay.ease({opacity: 255, duration: spec.duration, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
+            overlay.ease({opacity: 255, duration: spec.opacityMs, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
             overlay.ease({scale_x: 1, scale_y: 1, translation_y: 0,
                 duration: spec.duration, mode: spec.mode,
                 onComplete: () => {
@@ -2406,9 +2406,9 @@ export class IslandView {
 
     _animationSpec(opening) {
         const lowPower=this._config?.batteryAnimation || ['paused','eco-css'].includes(this._effectiveMode);
-        const spec=overlayMotion(this._config,opening,this._button?.get_width(),lowPower);
+        const spec=overlayMotion(this._config,opening,this._button?.get_width(),lowPower, this._overlay?.get_width());
         spec.mode=spec.spring ? Clutter.AnimationMode.EASE_OUT_BACK :
-            opening ? Clutter.AnimationMode.EASE_OUT_CUBIC : Clutter.AnimationMode.EASE_IN_CUBIC;
+            opening ? Clutter.AnimationMode.EASE_OUT_QUART : Clutter.AnimationMode.EASE_IN_OUT_QUAD;
         return spec;
     }
 
@@ -2608,7 +2608,7 @@ export class IslandView {
                 return GLib.SOURCE_REMOVE;
             this._osdOverlay.ease({
                 opacity: 0,
-                duration: 160,
+                duration: Math.min(145, this._animationSpec(false).duration),
                 mode: Clutter.AnimationMode.EASE_OUT_QUAD,
                 onComplete: () => {
                     if (this._osdTimerId === 0 && this._osdOverlay) {
@@ -2741,15 +2741,18 @@ export class IslandView {
         }
 
         const spec = this._animationSpec(false);
+        const serial = this._revealSerial;
+        if (spec.slide)
+            this._overlay.ease({opacity: 0, duration: spec.opacityMs, mode: Clutter.AnimationMode.EASE_IN_QUAD});
         this._overlay.ease({
+            ...(!spec.slide ? {opacity: 0} : {}),
             scale_x: spec.scaleX,
             scale_y: spec.scaleY,
             translation_y: spec.offset,
-            opacity: 0,
             duration: spec.duration,
             mode: spec.mode,
             onComplete: () => {
-                if (this._mode === 'closed' && this._overlay) {
+                if (serial === this._revealSerial && this._mode === 'closed' && this._overlay) {
                     this._overlay.visible = false;
                     this._overlay.translation_y = 0;
                     this._overlay.set_scale(1.0, 1.0);
