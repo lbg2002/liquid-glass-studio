@@ -57,7 +57,9 @@ def ensure(replacement=None):
         data = replacement or settings()
         active = running()
         if active and replacement is None:
-            if active.get('mode') != data['mode']:
+            marker = ROOT / 'libexec' / 'liquid-transfer.rev'
+            revision = marker.read_text().strip() if marker.is_file() else None
+            if active.get('mode') != data['mode'] or (revision and active.get('build_revision') != revision):
                 raise RuntimeError('运行中的服务版本或模式不一致，请重新应用设置')
             return active['status']
         binary = ROOT / 'libexec' / 'liquid-transfer'
