@@ -11,8 +11,38 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: sudo apt-get update && sudo apt-get install -y python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth dbus-x11 fonts-noto-cjk
+      - run: sudo apt-get update && sudo apt-get install -y python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth dbus-x11 fonts-noto-cjk imagemagick
       - run: |
           glib-compile-schemas --strict extension/schemas
-          GSK_RENDERER=cairo GTK_A11Y=none dbus-run-session -- xvfb-run -a /usr/bin/python3 tests/test_activation_settings.py
-          GSK_RENDERER=cairo GTK_A11Y=none dbus-run-session -- xvfb-run -a /usr/bin/python3 tests/test_drop_hub.py
+          export GSK_RENDERER=cairo GTK_A11Y=none GSETTINGS_BACKEND=memory
+          cat >/tmp/shot.py <<'PY'
+          import sys, subprocess, base64
+          sys.path.insert(0,'app')
+          from main import *
+          app=LiquidGlassApp()
+          app.register()
+          Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
+          w=LiquidGlassWindow(app)
+          w.present()
+          loop=GLib.MainLoop()
+          def frame(name):
+              box=f'{w.get_width()}x{w.get_height()}+0+0'
+              img=subprocess.check_output(['import','-window','root','-crop',box,'-quality','80','jpg:-'])
+              print('FRAME'+name+base64.b64encode(img).decode(),flush=True)
+          def switch():
+              frame('A')
+              w.set_default_size(620,640)
+              Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_LIGHT)
+              w._navigate_to('island')
+              w._preview_toggle.set_active(False)
+          def finish():
+              frame('B')
+              w.close()
+              loop.quit()
+          GLib.timeout_add(1100,switch)
+          GLib.timeout_add(2200,finish)
+          loop.run()
+          PY
+          dbus-run-session -- xvfb-run -a /usr/bin/python3 tests/test_activation_settings.py
+          dbus-run-session -- xvfb-run -a /usr/bin/python3 tests/test_drop_hub.py
+          dbus-run-session -- xvfb-run -a /usr/bin/python3 /tmp/shot.py
