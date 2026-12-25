@@ -286,7 +286,7 @@ class LocalSendClient:
         if not isinstance(data, dict):
             return None
         fp = str(data.get('fingerprint') or '').strip()
-        if not fp or fp == self.fingerprint:
+        if not fp or fp.lower().replace(':', '') == self.fingerprint.lower().replace(':', ''):
             return None
         alias = str(data.get('alias') or data.get('deviceModel') or fallback_ip).strip()
         alias = ''.join(c for c in alias if c.isprintable())[:48] or fallback_ip
@@ -373,7 +373,6 @@ class LocalSendClient:
         on_device: Callable[[LocalSendDevice], None],
         stop_event: Optional[threading.Event] = None,
         timeout_sec: float = 5.0,
-        service_discover: Optional[Callable[[], list[dict]]] = None,
     ) -> list[LocalSendDevice]:
         """Discover nearby LocalSend devices via ARP/LAN HTTPS probe + per-interface UDP multicast."""
         stop_event = stop_event or threading.Event()
@@ -382,22 +381,14 @@ class LocalSendClient:
         lock = threading.Lock()
 
         def record(dev: Optional[LocalSendDevice]):
-            if dev is None:
+            if dev is None or stop_event.is_set():
                 return
             with lock:
                 prev = found.get(dev.fingerprint)
-                if prev is not None and prev.ip == dev.ip and prev.port == dev.port and prev.alias == dev.alias:
+                if prev is not None and prev.ip == dev.ip and prev.port == dev.port and prev.alias == dev.alias and prev.protocol == dev.protocol:
                     return
                 found[dev.fingerprint] = dev
             on_device(dev)
-
-        if service_discover is not None:
-            deadline = time.monotonic() + max(0.5, float(timeout_sec))
-            while not stop_event.is_set() and time.monotonic() < deadline:
-                for item in service_discover():
-                    record(self._parse_device(item, item.get('ip', '')))
-                stop_event.wait(0.25)
-            return list(found.values())
 
         lans, self_ips = self._detect_lan_interfaces()
         valid_ifaces = {iface for iface, _, _ in lans}
@@ -451,12 +442,12 @@ class LocalSendClient:
         try:
             sock.bind(('', DEFAULT_PORT))
         except OSError:
-            try:
-                sock.bind(('', 0))
-            except OSError:
-                pass
+            sock.close()
+            scan_thread.join(timeout=max(0.5, float(timeout_sec)))
+            with lock:
+                return list(found.values())
 
-        lan_ips = [lip for _, lip, _ in lans] or ['0.0.0.0']
+        lan_ips = [lip for _, lip, _ in lans]
         for lip in lan_ips:
             try:
                 mreq = socket.inet_aton(MULTICAST_GROUP) + socket.inet_aton(lip)
@@ -489,7 +480,8 @@ class LocalSendClient:
                 pass
             scan_thread.join(timeout=0.5)
 
-        return list(found.values())
+        with lock:
+            return list(found.values())
 
     @staticmethod
     def _verify_peer(conn, device):
