@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import http.client
-import http.server
 import ipaddress
 import json
 import mimetypes
@@ -317,33 +316,8 @@ class LocalSendClient:
         ip = str(ip or '').strip()
         if not ip:
             return None
-        reg_body = json.dumps(self._announcement_payload(DEFAULT_PORT, 'https', False)).encode('utf-8')
+        # GET /info is read-only: never register a sender-only endpoint.
         for proto in ('https', 'http'):
-            # LocalSend v2.1+ responds to POST /register (requires mTLS cert on HTTPS).
-            conn = None
-            try:
-                conn = _make_connection(ip, int(port), proto, timeout=timeout, cert_pair=self._cert_pair)
-                conn.request('POST', '/api/localsend/v2/register', body=reg_body,
-                             headers={'Content-Type': 'application/json'})
-                resp = conn.getresponse()
-                body = resp.read(65536)
-                if resp.status == 200:
-                    data = json.loads(body.decode('utf-8', 'replace'))
-                    dev = self._parse_device(data, ip)
-                    if dev is not None:
-                        dev.protocol = proto
-                        dev.port = int(port)
-                        return dev
-            except Exception:
-                pass
-            finally:
-                if conn is not None:
-                    try:
-                        conn.close()
-                    except Exception:
-                        pass
-
-            # Fallback to GET /info for compatibility with older peers / test mocks.
             conn2 = None
             try:
                 conn2 = _make_connection(ip, int(port), proto, timeout=timeout, cert_pair=self._cert_pair)
@@ -399,6 +373,7 @@ class LocalSendClient:
         on_device: Callable[[LocalSendDevice], None],
         stop_event: Optional[threading.Event] = None,
         timeout_sec: float = 5.0,
+        service_discover: Optional[Callable[[], list[dict]]] = None,
     ) -> list[LocalSendDevice]:
         """Discover nearby LocalSend devices via ARP/LAN HTTPS probe + per-interface UDP multicast."""
         stop_event = stop_event or threading.Event()
@@ -415,6 +390,14 @@ class LocalSendClient:
                     return
                 found[dev.fingerprint] = dev
             on_device(dev)
+
+        if service_discover is not None:
+            deadline = time.monotonic() + max(0.5, float(timeout_sec))
+            while not stop_event.is_set() and time.monotonic() < deadline:
+                for item in service_discover():
+                    record(self._parse_device(item, item.get('ip', '')))
+                stop_event.wait(0.25)
+            return list(found.values())
 
         lans, self_ips = self._detect_lan_interfaces()
         valid_ifaces = {iface for iface, _, _ in lans}
@@ -454,45 +437,7 @@ class LocalSendClient:
         scan_thread = threading.Thread(target=run_lan_scan, daemon=True)
         scan_thread.start()
 
-        # Channel 3: Temporary HTTP register + per-interface UDP multicast announcement.
-        client_ref = self
-
-        class _RegisterHandler(http.server.BaseHTTPRequestHandler):
-            def do_POST(self):  # noqa: N802
-                if self.path.split('?')[0] != '/api/localsend/v2/register':
-                    self.send_response(404)
-                    self.end_headers()
-                    return
-                try:
-                    length = min(65536, int(self.headers.get('Content-Length', '0') or 0))
-                    raw = self.rfile.read(length) if length > 0 else b'{}'
-                    data = json.loads(raw.decode('utf-8', 'replace'))
-                    dev = client_ref._parse_device(data, self.client_address[0])
-                    record(dev)
-                    reply = json.dumps(client_ref._announcement_payload(reg_port, 'http', False)).encode('utf-8')
-                    self.send_response(200)
-                    self.send_header('Content-Type', 'application/json')
-                    self.send_header('Content-Length', str(len(reply)))
-                    self.end_headers()
-                    self.wfile.write(reply)
-                except Exception:
-                    self.send_response(400)
-                    self.end_headers()
-
-            def log_message(self, _fmt, *_args):
-                return
-
-        server = None
-        reg_port = DEFAULT_PORT
-        try:
-            server = http.server.ThreadingHTTPServer(('0.0.0.0', 0), _RegisterHandler)
-            server.daemon_threads = True
-            server.timeout = 0.25
-            reg_port = server.server_address[1]
-            threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.2}, daemon=True).start()
-        except Exception:
-            server = None
-
+        # Passive discovery only. A sender must never advertise a callback port.
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         if hasattr(socket, 'SO_REUSEPORT'):
@@ -519,23 +464,10 @@ class LocalSendClient:
             except OSError:
                 pass
 
-        announce_bytes = json.dumps(self._announcement_payload(reg_port, 'http', True)).encode('utf-8')
         deadline = time.monotonic() + max(0.5, float(timeout_sec))
-        next_announce = 0.0
 
         try:
             while not stop_event.is_set() and time.monotonic() < deadline:
-                now = time.monotonic()
-                if now >= next_announce:
-                    for lip in lan_ips:
-                        try:
-                            if lip != '0.0.0.0':
-                                sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(lip))
-                            sock.sendto(announce_bytes, (MULTICAST_GROUP, DEFAULT_PORT))
-                        except OSError:
-                            pass
-                    next_announce = now + 1.2
-
                 try:
                     raw, addr = sock.recvfrom(65536)
                 except socket.timeout:
@@ -548,12 +480,6 @@ class LocalSendClient:
                     payload = json.loads(raw.decode('utf-8', 'replace'))
                     dev = self._parse_device(payload, addr[0])
                     record(dev)
-                    if dev is not None and payload.get('announce'):
-                        threading.Thread(
-                            target=self._reply_register,
-                            args=(dev, reg_port),
-                            daemon=True,
-                        ).start()
                 except Exception:
                     continue
         finally:
@@ -561,31 +487,9 @@ class LocalSendClient:
                 sock.close()
             except Exception:
                 pass
-            if server is not None:
-                try:
-                    server.shutdown()
-                    server.server_close()
-                except Exception:
-                    pass
             scan_thread.join(timeout=0.5)
 
         return list(found.values())
-
-    def _reply_register(self, dev: LocalSendDevice, reg_port: int) -> None:
-        conn = None
-        try:
-            conn = _make_connection(dev.ip, dev.port, dev.protocol, timeout=1.5, cert_pair=self._cert_pair)
-            body = json.dumps(self._announcement_payload(reg_port, 'http', False)).encode('utf-8')
-            conn.request('POST', '/api/localsend/v2/register', body=body, headers={'Content-Type': 'application/json'})
-            conn.getresponse().read(4096)
-        except Exception:
-            pass
-        finally:
-            if conn is not None:
-                try:
-                    conn.close()
-                except Exception:
-                    pass
 
     @staticmethod
     def _verify_peer(conn, device):
@@ -633,8 +537,11 @@ class LocalSendClient:
             }
             for e in entries
         }
+        # prepare-upload requires sender identity; this is not a discovery announcement.
+        sender_info = self._announcement_payload(DEFAULT_PORT, 'https', False)
+        sender_info.pop('announce', None)
         prep_body = json.dumps({
-            'info': self._announcement_payload(DEFAULT_PORT, 'https', False),
+            'info': sender_info,
             'files': files_map,
         }).encode('utf-8')
 
