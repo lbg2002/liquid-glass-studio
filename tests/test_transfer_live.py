@@ -3,6 +3,7 @@ import dataclasses
 import datetime
 import json
 import os
+import socket
 from pathlib import Path
 import sys
 import subprocess
@@ -26,8 +27,26 @@ def run(base):
     assert not service.running(), 'Use a private D-Bus session'
     dst = base / '接收'
     settings = dict(mode='smart', alias='测试', directory=str(dst))
-    status = service.ensure(settings)
-    assert status == '正在监听', status
+    # A real occupied TCP endpoint must never be reported as a ready receiver.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as occupied:
+        occupied.bind(('0.0.0.0', 53317))
+        occupied.listen()
+        service.ensure(settings)
+        snapshot = service.running()
+        assert snapshot['mode'] == 'smart' and snapshot['online']
+        assert not snapshot['tcp_ready'], snapshot
+        assert snapshot['last_error'] == 'port_in_use', snapshot
+        assert not service.call('Discover'), snapshot
+    deadline = time.monotonic() + 12
+    while time.monotonic() < deadline:
+        snapshot = service.running()
+        if snapshot and snapshot['tcp_ready'] and snapshot['udp_ready']:
+            break
+        time.sleep(.1)
+    else:
+        raise AssertionError(snapshot)
+    assert snapshot['status'] == '正在监听', snapshot
+    assert service.call('Discover'), snapshot
     # Short process-only sample, not a battery or real desktop acceptance test.
     pid = service.Gio.bus_get_sync(service.Gio.BusType.SESSION, None).call_sync(
         'org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
@@ -90,6 +109,8 @@ def run(base):
     assert not service.running()
     assert service.ensure() == '按需发送'
     assert service.running()['status'] == '按需发送'
+    assert not service.running()['tcp_ready'] and not service.running()['udp_ready']
+    assert not service.call('Discover')
     assert service.ensure(dict(settings, mode='off')) == '已关闭'
     print('TRANSFER_HTTPS_DBUS_OK')
 
