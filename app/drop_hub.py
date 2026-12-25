@@ -1186,6 +1186,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
                 count = len(self._resolve_flow_items(item))
                 flow.set_label(f'流转已选 {count} 项到设备…' if count > 1 else '流转到设备…')
                 flow.set_sensitive(count > 0)
+            refresh_flow()
             pop.connect('show', refresh_flow)
             self._action(pop, box, '打开', lambda: self._open_path(item.path))
             self._action(pop, box, '打开所在文件夹', lambda: self._reveal_path(item.path))

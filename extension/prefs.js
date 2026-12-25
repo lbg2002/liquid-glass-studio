@@ -21,23 +21,23 @@ function resolveManagerExecutable() {
 export default class LiquidShellPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         const settings = this.getSettings();
-        window.set_title('Liquid Shell · 扩展快捷设置');
+        window.set_title('Liquid Shell · 快捷设置');
 
         const page = new Adw.PreferencesPage({
-            title: 'Liquid Shell 引擎',
+            title: '外观与交互',
             icon_name: 'preferences-desktop-appearance-symbolic',
         });
 
         const launchGroup = new Adw.PreferencesGroup({
             title: '桌面管理器',
-            description: '使用独立工作台可实时预览液态玻璃与灵动岛、精细调节光学参数与省电策略',
+            description: '打开完整设置，按 Ctrl+F 搜索功能。',
         });
 
         const managerPath = resolveManagerExecutable();
         const launchRow = new Adw.ActionRow({
             title: '打开 Liquid Shell 管理器',
             subtitle: managerPath
-                ? '包含实时交互桌面预览画布、灵动岛排版、预设切换与电池策略'
+                ? '预览外观、设置中转站与应用联动'
                 : '未检测到本地桌面管理器（若通过扩展商店安装，可在下方直接切换开关，或克隆仓库运行 ./install.sh 获取完整工作台）',
         });
         const launchBtn = new Gtk.Button({
@@ -73,9 +73,9 @@ export default class LiquidShellPreferences extends ExtensionPreferences {
         quickGroup.add(enabledRow);
 
         const modes = [
-            ['touch-only', '触碰即渲 · 闲置零渲染 (推荐)'],
-            ['adaptive', '智能动态折射 · 全时开启'],
-            ['eco-css', '纯 CSS 省电模式 · 零 GPU 着色器'],
+            ['touch-only', '触碰时渲染'],
+            ['adaptive', '持续动态折射'],
+            ['eco-css', '静态玻璃 · 省电'],
         ];
         const model = Gtk.StringList.new(modes.map(m => m[1]));
         const modeRow = new Adw.ComboRow({
@@ -92,6 +92,13 @@ export default class LiquidShellPreferences extends ExtensionPreferences {
                 settings.set_string('render-mode', chosen[0]);
         });
         quickGroup.add(modeRow);
+
+        const motionRow = new Adw.SwitchRow({
+            title: '减弱动效',
+            subtitle: '跳过灵动岛、中转站与设置切页的过渡动画',
+        });
+        settings.bind('reduce-motion', motionRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        quickGroup.add(motionRow);
 
         const topBarRow = new Adw.SwitchRow({
             title: '顶栏静态玻璃 + 触碰流光',

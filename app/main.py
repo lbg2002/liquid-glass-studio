@@ -65,7 +65,7 @@ PAGE_LABELS = tuple(label for _, label, _ in NAV_ITEMS)
 SEARCH_ALIASES = {
     'quickstart': '风格 预设 主题 首页',
     'appearance': '模糊 透明 色彩 外观',
-    'surfaces': 'dock 顶栏 菜单 减弱动效',
+    'surfaces': 'dock 顶栏 菜单',
     'notifications': '屏蔽 置顶 勿扰 应用唤起',
     'island': '胶囊 动画 鲸鱼 媒体 歌词',
     'modules': '音量 蓝牙 充电 亮度',
@@ -98,6 +98,18 @@ APP_CSS = """
 .lgs-search-box row { border-radius: 10px; padding: 8px; }
 .lgs-content .lgs-found { background-color: alpha(@accent_bg_color, 0.16); }
 
+.lgs-swatch {
+    min-width: 23px;
+    min-height: 23px;
+    border-radius: 50%;
+    box-shadow: inset 0 1px 2px alpha(white, 0.36), inset 0 -1px 2px alpha(black, 0.13);
+}
+.ios27-clear { background-image: linear-gradient(145deg, #d3f5ff, #77adf6 55%, #7376c8); }
+.aurora-prism { background-image: linear-gradient(145deg, #59ffde, #7175fa 58%, #e488f6); }
+.ubuntu-yaru-amber { background-image: linear-gradient(145deg, #ffc985, #e75d29 58%, #7c2566); }
+.frost-office { background-image: linear-gradient(145deg, #ffffff, #d3ddeb 60%, #9caebd); }
+.cyber-night { background-image: linear-gradient(145deg, #9090fc, #393573 54%, #17172a); }
+.ultra-eco { background-image: linear-gradient(145deg, #d4ffb8, #46c69c 57%, #217d89); }
 .lgs-preview-dock {
     background-color: transparent;
 }
@@ -153,12 +165,12 @@ APP_CSS = """
 """
 
 PRESET_NOVICE_HINTS = {
-    'ios27-clear': '通透自然、接近原生苹果质感，适合大多数壁纸与日常使用',
-    'aurora-prism': '悬浮胶囊顶栏 + 触碰冰蓝紫罗兰扫光，喜欢氛围感可以选它',
-    'ubuntu-yaru-amber': '贴合 Ubuntu 原生暖橙紫氛围与 Dock，过渡和谐不突兀',
-    'frost-office': '磨砂与底色遮罩更强，白色网页与长期办公看字最清晰',
-    'cyber-night': '夜间微光暗夜模式，边缘彩虹色散与棱镜光泽更明显',
-    'ultra-eco': '完全关闭 GPU 玻璃渲染，仅保留轻盈半透明描边，最省电',
+    'ios27-clear': '清透玻璃，适合日常使用',
+    'aurora-prism': '悬浮顶栏，触碰时泛起蓝紫流光',
+    'ubuntu-yaru-amber': '暖橙与深紫，搭配 Ubuntu 默认主题',
+    'frost-office': '加深磨砂，适合长时间阅读',
+    'cyber-night': '深色玻璃，边缘带棱镜光泽',
+    'ultra-eco': '关闭动态折射，保留半透明描边',
 }
 
 GLOBAL_WEATHER_CITIES = [
@@ -320,6 +332,8 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         frame = Gtk.Frame(css_classes=['lgs-preview-frame'])
         frame.set_overflow(Gtk.Overflow.HIDDEN)
         self._preview = LiquidGlassPreviewWidget()
+        self._style_manager = Adw.StyleManager.get_default()
+        self._theme_id = self._style_manager.connect('notify::dark', lambda *_: self._preview.queue_draw())
         self._preview.set_content_height(210)
         frame.set_child(self._preview)
         preview_inner.append(frame)
@@ -466,6 +480,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         pop.set_child(box)
         entry = self._search = Gtk.SearchEntry(placeholder_text='搜索设置或功能')
         results = self._results = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        results.set_placeholder(Gtk.Label(label='没有匹配的设置', css_classes=['dim-label']))
         box.append(entry)
         scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
                                     propagate_natural_height=True, max_content_height=290)
@@ -493,10 +508,12 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
 
     def _matches(self):
         words = self._search.get_text().casefold().split()
+        pages = []
         for name, label, icon in NAV_ITEMS:
             if all(w in (label + ' ' + SEARCH_ALIASES.get(name, '')).casefold() for w in words):
-                yield name, label, icon, None
+                pages.append((name, label, icon, None))
         if not words:
+            yield from pages
             return
         for row in self._indexed_rows:
             title = row.get_title()
@@ -506,9 +523,10 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
                 if row.is_ancestor(self._stack.get_child_by_name(name)):
                     yield name, title, icon, row
                     break
+        yield from pages
 
     def _fill_results(self, *_):
-        while child := self._results.get_first_child():
+        while child := self._results.get_row_at_index(0):
             self._results.remove(child)
         for name, label, icon, target in self._matches():
             result = Gtk.ListBoxRow()
@@ -522,12 +540,10 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
                                       css_classes=['caption', 'dim-label']))
             result.set_child(line)
             self._results.append(result)
-        if self._results.get_first_child() is None:
-            self._results.append(Gtk.Label(label='没有匹配的设置', css_classes=['dim-label']))
 
     def _first_result(self, *_):
         self._fill_results()
-        self._jump(self._results, self._results.get_first_child())
+        self._jump(self._results, self._results.get_row_at_index(0))
 
     def _clear_jump(self):
         if self._jump_id:
@@ -541,11 +557,14 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
     def _jump(self, _list, result):
         if not hasattr(result, 'destination'):
             return
-        name, row = result.destination
         self._search_button.popdown()
+        self._focus_setting(*result.destination)
+
+    def _focus_setting(self, name, row):
         self._clear_jump()
         self._navigate_to(name)
         if row is None:
+            self._stack.get_visible_child().get_vadjustment().set_value(0)
             return
         parent = row.get_parent()
         while parent:
@@ -567,6 +586,9 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
     def _on_close_request(self, _win):
         self._clear_jump()
         self._closing = True
+        if self._theme_id:
+            self._style_manager.disconnect(self._theme_id)
+            self._theme_id = 0
         if self._integration_center is not None:
             self._integration_center.set_active(False)
         if self._refresh_id:
@@ -822,6 +844,8 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             title_lbl = Gtk.Label(label=preset['name'], xalign=0, hexpand=True, wrap=True)
             title_lbl.add_css_class('heading')
             badge_lbl = Gtk.Label(label=preset.get('badge', ''), css_classes=['lgs-badge'], valign=Gtk.Align.START)
+            swatch = Gtk.Box(valign=Gtk.Align.CENTER, css_classes=['lgs-swatch', pid])
+            top_row.append(swatch)
             top_row.append(title_lbl)
             top_row.append(badge_lbl)
 
@@ -1004,12 +1028,11 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         ))
 
         g_main = Adw.PreferencesGroup(
-            title='iOS 液态玻璃灵动岛',
-            description='事件驱动零轮询、复用整套液态玻璃与省电降级策略；左键点击胶囊原地展开，中键暂停/播放',
+            title='灵动岛',
         )
         self._add_switch_row(
             g_main, 'island-enabled', '启用灵动岛',
-            '关闭后彻底卸载全部监听器、归位顶栏时钟，恢复原生顶栏（零内存与电量占用）',
+            '关闭后恢复顶栏时钟和系统通知',
         )
         self._row_island_status = Adw.ActionRow(title='灵动岛运行状态', subtitle='检测中…')
         demo_btn = Gtk.Button(label='发送演示卡片', valign=Gtk.Align.CENTER)
@@ -1023,7 +1046,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             '顶栏显示位置',
             '默认在屏幕正上方居中显示，也可停靠时钟两侧或顶栏左右',
             [
-                ('center', '居中（覆盖时间位置 · 推荐）'),
+                ('center', '居中'),
                 ('center-left', '时钟左侧'),
                 ('center-right', '时钟右侧'),
                 ('left', '顶栏左侧'),
@@ -1036,43 +1059,28 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             '时钟自动让位策略',
             '灵动岛居中显示时如何安置原本正中的系统日期时间',
             [
-                ('auto', '活动激活时移至右侧，结束自动归位（推荐）'),
-                ('always', '开启居中灵动岛时始终移至右侧'),
-                ('keep-center', '不移动时钟（紧靠时钟旁显示）'),
+                ('auto', '有活动时移至右侧'),
+                ('always', '始终移至右侧'),
+                ('keep-center', '保留居中'),
             ],
         )
         self._row_island_width = self._add_slider_row(
-            g_main, 'island-compact-max-width', '胶囊固定长度（宽度）',
-            '固定顶栏小胶囊长度，不再随歌词/歌名长短忽宽忽窄',
+            g_main, 'island-compact-max-width', '胶囊宽度',
+            '保持宽度，长标题在胶囊内滚动',
             160, 480, 10, is_int=True, unit='px', mark_custom=False, recommend='260 ~ 320 px',
         )
-        self._row_island_wheel = self._add_combo_row(
-            g_main,
-            'island-pill-wheel-action',
-            '胶囊悬停滚轮盲操手势',
-            '鼠标悬停在顶栏小胶囊上滑动滚轮时的快捷动作',
-            [
-                ('volume', '调节系统主音量（并弹出胶囊进度）'),
-                ('track', '切换上一首 / 下一首媒体曲目'),
-                ('activity', '切换活动卡片'),
-                ('none', '关闭滚轮手势'),
-            ],
-        )
-        self._add_combo_row(g_main, 'island-idle-style', '无活动待机样式', '不影响现有通知、媒体及硬件活动', [['whale','鲸游'],['weather','彩色天气'],['signature','个性签名'],['wave','呼吸律动'],['minimal','极简'],['hidden','隐藏（原行为）']])
-        signature_row = Adw.ActionRow(title='个性签名', subtitle='最多显示 120 字符；仅签名模式生效')
-        signature_entry = Gtk.Entry(text=self.bridge.settings.get_string('island-signature-text'), max_length=120, valign=Gtk.Align.CENTER)
-        signature_entry.connect('changed', lambda entry: self.bridge.set_value('island-signature-text', entry.get_text(), mark_custom=False))
-        signature_row.add_suffix(signature_entry)
-        self._attach_row(g_main, signature_row)
-        self._add_color_row(g_main, 'island-signature-color', '签名颜色', '自定义签名文字颜色', mark_custom=False)
-        self._add_switch_row(g_main, 'island-signature-bold', '签名粗体', '仅签名模式生效')
-        self._add_slider_row(g_main, 'island-whale-period-sec', '鲸游周期', '越长游动越慢，开启自动化后电池供电时降为 5 次/秒', 30, 90, 2, is_int=True, unit='秒', mark_custom=False)
-        self._add_combo_row(g_main, 'island-expand-trigger', '通知展开方式', '悬浮展开不抢占桌面输入，点击模式保留原行为', [['hover','鼠标悬浮'],['click','鼠标点击']])
-        self._add_combo_row(g_main, 'island-animation-style', '过渡动画', '灵动岛和中转站共用动效风格，拖放时优先响应', [['spring','弹性展开'],['fluid','胶囊舒展'],['smooth','平滑伸缩'],['fade','柔和渐变'],['none','无动画']])
-        self._add_slider_row(g_main, 'island-animation-duration-ms', '展开动画时长',
+        self._add_combo_row(g_main, 'island-overlay-monitor', '展开卡片显示器',
+            '顶栏胶囊保持原位，卡片打开后固定到所选屏幕，关闭后重新判断',
+            [['primary','主显示器'],['pointer','鼠标所在屏幕'],['focus','当前窗口所在屏幕']])
+        box.append(g_main)
+
+        motion = Adw.PreferencesGroup(title='操作与动效')
+        self._add_combo_row(motion, 'island-expand-trigger', '通知展开方式', '悬浮展开不抢占桌面输入，点击模式保留原行为', [['hover','鼠标悬浮'],['click','鼠标点击']])
+        self._motion_row = self._add_combo_row(motion, 'island-animation-style', '过渡动画', '中转站跟随淡入淡出或无动画，其余样式沿屏幕边缘滑入', [['spring','弹性展开'],['fluid','胶囊舒展'],['smooth','平滑伸缩'],['fade','柔和渐变'],['none','无动画']])
+        self._add_slider_row(motion, 'island-animation-duration-ms', '展开动画时长',
             '使用系统减少动态效果设置时自动关闭动画', 150, 600, 50, is_int=True, unit='ms', mark_custom=False)
         self._row_panel_dbl = self._add_combo_row(
-            g_main,
+            motion,
             'panel-double-click-action',
             '顶栏空白处双击快捷动作',
             '双击顶部状态栏空白区域时执行的系统快捷操作',
@@ -1083,10 +1091,32 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
                 ('lock', '立即锁定屏幕'),
             ],
         )
-        self._add_combo_row(g_main, 'island-overlay-monitor', '展开卡片显示器',
-            '顶栏胶囊保持原位，卡片打开后固定到所选屏幕，关闭后重新判断',
-            [['primary','主显示器'],['pointer','鼠标所在屏幕'],['focus','当前窗口所在屏幕']])
-        box.append(g_main)
+        self._row_island_wheel = self._add_combo_row(
+            motion,
+            'island-pill-wheel-action',
+            '悬停时滚动',
+            '鼠标悬停在顶栏小胶囊上滑动滚轮时的快捷动作',
+            [
+                ('volume', '调节音量'),
+                ('track', '切换曲目'),
+                ('activity', '切换活动卡片'),
+                ('none', '关闭滚轮手势'),
+            ],
+        )
+        self._add_switch_row(motion, 'reduce-motion', '减弱动效', '跳过灵动岛、中转站与设置切页的过渡动画')
+        box.append(motion)
+
+        idle = Adw.PreferencesGroup(title='待机显示')
+        self._add_combo_row(idle, 'island-idle-style', '待机样式', '不影响现有通知、媒体及硬件活动', [['whale','鲸游'],['weather','彩色天气'],['signature','个性签名'],['wave','呼吸律动'],['minimal','极简'],['hidden','隐藏（原行为）']])
+        signature_row = Adw.ActionRow(title='个性签名', subtitle='最多显示 120 字符；仅签名模式生效')
+        signature_entry = Gtk.Entry(text=self.bridge.settings.get_string('island-signature-text'), max_length=120, valign=Gtk.Align.CENTER)
+        signature_entry.connect('changed', lambda entry: self.bridge.set_value('island-signature-text', entry.get_text(), mark_custom=False))
+        signature_row.add_suffix(signature_entry)
+        self._attach_row(idle, signature_row)
+        self._add_color_row(idle, 'island-signature-color', '签名颜色', '自定义签名文字颜色', mark_custom=False)
+        self._add_switch_row(idle, 'island-signature-bold', '签名粗体', '仅签名模式生效')
+        self._add_slider_row(idle, 'island-whale-period-sec', '鲸游周期', '越长游动越慢，开启自动化后电池供电时降为 5 次/秒', 30, 90, 2, is_int=True, unit='秒', mark_custom=False)
+        box.append(idle)
 
         g_style = Adw.PreferencesGroup(
             title='尺寸、歌词滚动与弹窗微调',
@@ -1135,7 +1165,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         box.append(g_style)
 
         g_sources = Adw.PreferencesGroup(
-            title='可插拔活动数据源（0 轮询事件驱动）',
+            title='活动来源',
             description='支持通用媒体播放控制与任意桌面应用的开放 Live Activity 接口',
         )
         self._row_island_mpris = self._add_switch_row(
@@ -1291,27 +1321,27 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
 
         g_hub = Adw.PreferencesGroup(
             title='文件中转站',
-            description='平时仅以隐形细条贴合屏幕边缘且完全点击穿透；拖入文件自动展开，支持多选批量拖往其他应用',
+            description='拖到屏幕边缘暂存，右键打开更多操作。按 Ctrl+F 搜索，Ctrl+A 切换全选。',
         )
         self._add_switch_row(
             g_hub,
             'island-enable-drop-shelf',
-            '启用屏幕边缘文件中转站（Drop Hub）',
+            '启用中转站',
             '支持从文件管理器/浏览器跨应用拖入文件、截图或文本，切窗后再单条/批量拖出',
         )
         self._add_combo_row(
             g_hub,
             'drop-hub-edge',
-            '中转站吸附边缘位置',
+            '吸附位置',
             '拖动手柄可预览吸附位置，三条边分别记住落点',
             [
-                ('right', '屏幕右侧边缘（推荐 · 贴近鼠标主操区）'),
-                ('left', '屏幕左侧边缘'),
-                ('top', '顶部边缘（顶栏下方）'),
+                ('right', '右侧'),
+                ('left', '左侧'),
+                ('top', '顶部'),
             ],
         )
         self._add_switch_row(g_hub, 'drop-hub-wake', '拖动文件靠近边缘时展开', '仅拖动文件或图片时扩大手柄附近的接收范围，平时保持点击穿透')
-        self._add_switch_row(g_hub, 'drop-hub-compact', '极简边缘手柄', '有文件时也只显示一条蓝色细线，隐藏缩略图和数量')
+        self._add_switch_row(g_hub, 'drop-hub-compact', '极简边缘手柄', '收起时只显示贴边细条，隐藏缩略图和数量')
         hover = self._add_switch_row(g_hub, 'drop-hub-hover', '悬停展开', '关闭后仍可点击手柄或拖入文件展开')
         delay = self._add_slider_row(g_hub, 'drop-hub-delay', '悬停延迟', '调高可减少鼠标经过时误触',
             100, 800, 50, is_int=True, unit=' ms', mark_custom=False)
@@ -1333,7 +1363,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
 
         hub_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
         hub_box.append(self._make_tutorial_banner(
-            '中转站与华为风格球形流转',
+            '中转站与跨端流转',
             [
                 '把文件/图片/文字拖向屏幕右侧细条即可暂存，也可开启「保持展开 · 连续收集」从多个窗口凑齐文件。',
                 '在文件卡片上点击右键 → 「流转到设备…」，即可呼出球形终端流转盘，拖动中心球或单击设备球通过 LocalSend 后台发送并实时显示百分比。',
@@ -1341,6 +1371,10 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             '打开中转站',
             self._launch_drop_hub,
         ))
+        motion_link = Adw.ActionRow(title='中转站动效', subtitle='与灵动岛共用时长和减弱动效设置', activatable=True)
+        motion_link.add_suffix(Gtk.Image.new_from_icon_name('go-next-symbolic'))
+        motion_link.connect('activated', lambda *_: self._focus_setting('island', self._motion_row))
+        g_hub.add(motion_link)
         hub_box.append(g_hub)
 
         g_flow = Adw.PreferencesGroup(
@@ -1773,7 +1807,6 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
             subtitle='调整鼠标移入跟随高光、悬停放大、按压回弹的速度与幅度',
             expanded=False,
         )
-        self._add_switch_row(phys_exp, 'reduce-motion', '减弱动效', '跳过灵动岛、中转站与设置切页的过渡动画')
         self._add_switch_row(phys_exp, 'hover-specular-follow', '高光跟随鼠标指针移动', '鼠标在图标或卡片内移动时，反光焦点跟着光标走')
         self._add_slider_row(
             phys_exp, 'hover-scale', '悬停轻微放大倍率',
