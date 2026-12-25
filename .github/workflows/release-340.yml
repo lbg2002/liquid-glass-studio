@@ -1,0 +1,56 @@
+name: Publish authorized Liquid Glass Studio 3.4.0
+on:
+  push:
+    branches: [delivery/release-340]
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: liquid-glass-studio-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'lbg2002/liquid-glass-studio' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      TARGET: "a44e3ea875d974c1ee98affea4f749608118c816"
+      RUN_ID: "51793544907"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: "a44e3ea875d974c1ee98affea4f749608118c816"
+          persist-credentials: false
+      - name: Verify immutable main and candidate CI, archive and version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TARGET"
+          test "$(gh api repos/$GITHUB_REPOSITORY/commits/main --jq .sha)" = "$TARGET"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e --arg sha "$TARGET" '.head_sha == $sha and .head_branch == "main" and .event == "push" and .path == ".github/workflows/ci.yml" and .status == "completed" and .conclusion == "success"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51793103961" | jq -e '.head_sha == "01ecbd17bf4bdbd5a0fa7e160a99b3bdb7ffb4d3" and .conclusion == "success"'
+          test -s docs/RELEASE-EXCEPTION-3.4.0.md
+          jq -e '.version == 32 and .["version-name"] == "3.4.0"' extension/metadata.json
+          gh run download "$RUN_ID" -n liquid-shell-3.4.0 -D dist
+          mkdir -p "$RUNNER_TEMP/source" "$RUNNER_TEMP/package"
+          git archive --format=tar HEAD | tar xf - -C "$RUNNER_TEMP/source"
+          tar xzf dist/liquid-shell-3.4.0.tar.gz -C "$RUNNER_TEMP/package"
+          root="$RUNNER_TEMP/package/liquid-glass-studio"
+          test -x "$root/libexec/liquid-transfer"
+          test -x "$root/install.sh"
+          file "$root/libexec/liquid-transfer" | grep -E 'ELF 64-bit.*x86-64'
+          diff -qr --exclude=libexec "$RUNNER_TEMP/source" "$root"
+          (cd dist && sha256sum liquid-shell-3.4.0.tar.gz >SHA256SUMS && sha256sum -c SHA256SUMS)
+      - name: Publish only the reviewed 3.4.0 tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GITHUB_REPOSITORY/commits/main --jq .sha)" = "$TARGET"
+          test "$(gh api repos/$GITHUB_REPOSITORY/releases/latest --jq .tag_name)" = "v3.3.3"
+          test "$(gh api repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v3.4.0 --jq '[.[] | select(.ref == "refs/tags/v3.4.0")] | length')" = "0"
+          cp docs/RELEASE-3.4.0.md "$RUNNER_TEMP/notes.md"
+          echo >>"$RUNNER_TEMP/notes.md"
+          echo "[主分支构建与回归](https://github.com/$GITHUB_REPOSITORY/actions/runs/$RUN_ID)" >>"$RUNNER_TEMP/notes.md"
+          gh release create v3.4.0 dist/liquid-shell-3.4.0.tar.gz dist/SHA256SUMS --target "$TARGET" --title "Liquid Glass Studio 3.4.0 · 灵动岛与中转站交互更新" --notes-file "$RUNNER_TEMP/notes.md" --latest
