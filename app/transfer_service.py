@@ -12,6 +12,8 @@ import time
 from gi.repository import Gio, GLib
 
 ROOT = Path(__file__).resolve().parents[1]
+# The GNOME login helper uses python -I; resolve only this trusted checkout.
+sys.path.insert(0, str(ROOT / 'app'))
 BUS = 'io.github.lbg2002.LiquidTransfer'
 PATH = '/' + BUS.replace('.', '/')
 BASE = Path(GLib.get_user_config_dir()) / 'liquid-glass-studio' / 'transfer'
@@ -56,6 +58,10 @@ def ensure(replacement=None):
         active = running()
         if active and replacement is None:
             return active['status']
+        binary = ROOT / 'libexec' / 'liquid-transfer'
+        if data['mode'] == 'smart' or (data['mode'] == 'eco' and replacement is None):
+            if not binary.is_file() or not os.access(binary, os.X_OK):
+                raise RuntimeError('缺少可执行的接收服务，请升级完整安装包或先构建传输服务')
         if active:
             if not call('Stop'):
                 raise RuntimeError('有文件正在传输，完成后再应用设置')
@@ -80,11 +86,6 @@ def ensure(replacement=None):
         save(data)
         if replacement and data['mode'] == 'eco':
             return '按需发送'
-        binary = ROOT / 'libexec' / 'liquid-transfer'
-        if not binary.is_file():
-            binary = ROOT / 'transfer' / 'target' / 'release' / 'liquid-transfer'
-        if not binary.is_file():
-            raise RuntimeError('缺少传输服务，请在中转站设置中构建')
         proc = subprocess.Popen([str(binary), str(ROOT), str(CONFIG)], start_new_session=True,
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 env=dict(os.environ, TOKIO_WORKER_THREADS='2'))
@@ -133,7 +134,7 @@ def preferences(group):
     for child in (mode, alias, directory, row):
         group.add(child)
 
-    if not (ROOT / 'libexec/liquid-transfer').is_file():
+    if not os.access(ROOT / 'libexec/liquid-transfer', os.X_OK):
         build_row = Adw.ActionRow(title='构建传输服务', subtitle='源码安装需要 Rust、libssl-dev 和网络连接')
         build_button = Gtk.Button(label='构建', valign=Gtk.Align.CENTER)
         build_row.add_suffix(build_button)
