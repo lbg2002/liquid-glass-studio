@@ -57,6 +57,8 @@ def ensure(replacement=None):
         data = replacement or settings()
         active = running()
         if active and replacement is None:
+            if active.get('mode') != data['mode']:
+                raise RuntimeError('运行中的服务版本或模式不一致，请重新应用设置')
             return active['status']
         binary = ROOT / 'libexec' / 'liquid-transfer'
         if data['mode'] == 'smart' or (data['mode'] == 'eco' and replacement is None):
@@ -92,11 +94,71 @@ def ensure(replacement=None):
         for _ in range(60):
             time.sleep(.05)
             status = running()
-            if status and (data['mode'] == 'eco' or status['status'] != '按需发送'):
-                return status['status']
+            if status and status.get('mode') == data['mode']:
+                if data['mode'] == 'eco' or (status.get('tcp_ready') and status.get('udp_ready')) or status.get('last_error'):
+                    return status['status']
             if proc.poll() is not None:
                 break
-        raise RuntimeError('传输服务启动失败')
+        raise RuntimeError('传输服务启动失败或尚未就绪，请检查状态后重试')
+
+
+def discover(on_device, stop_event, timeout_sec=5.5):
+    """Bounded subscription on the worker's private GLib context; no extra UDP socket."""
+    ensure()
+    snapshot = running()
+    if not snapshot or not snapshot.get('tcp_ready') or not snapshot.get('udp_ready'):
+        raise RuntimeError('自动发现不可用，请手动输入 IP 或检查接收服务状态')
+    context = GLib.MainContext.new()
+    context.push_thread_default()
+    bus = None
+    subscription = None
+    timer = None
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        def received(_bus, _sender, _path, _iface, _name, params):
+            if not stop_event.is_set():
+                try:
+                    on_device(json.loads(params.unpack()[0]))
+                except (ValueError, TypeError):
+                    pass
+        subscription = bus.signal_subscribe(BUS, BUS, 'Device', PATH, None,
+                                             Gio.DBusSignalFlags.NONE, received)
+        if not call('Discover'):
+            raise RuntimeError('发现服务未就绪，请手动输入 IP')
+        loop = GLib.MainLoop.new(context, False)
+        deadline = time.monotonic() + timeout_sec
+        def check(*_args):
+            if stop_event.is_set() or time.monotonic() >= deadline:
+                loop.quit()
+                return GLib.SOURCE_REMOVE
+            return GLib.SOURCE_CONTINUE
+        timer = GLib.timeout_source_new(100)
+        timer.set_callback(check)
+        timer.attach(context)
+        if not stop_event.is_set():
+            loop.run()
+    finally:
+        if timer is not None:
+            timer.destroy()
+        if bus is not None and subscription is not None:
+            bus.signal_unsubscribe(subscription)
+        context.pop_thread_default()
+
+
+def status_text(data, snapshot):
+    if data['mode'] == 'off':
+        return '已关闭'
+    if data['mode'] == 'eco':
+        return '仅发送'
+    if not snapshot or snapshot.get('mode') != 'smart':
+        return '接收不可用 · 服务未启动或版本不一致'
+    errors = {'port_in_use': '端口被占用', 'no_interface': '没有可用局域网接口',
+              'certificate': 'TLS 证书异常', 'permission_denied': '权限不足',
+              'tcp_bind': 'TCP 绑定失败', 'tcp_accept': 'TCP 监听中断',
+              'udp_bind': 'UDP 绑定失败', 'udp_receive': 'UDP 发现中断'}
+    reason = errors.get(snapshot.get('last_error'), '')
+    state = ('可接收' if snapshot.get('udp_ready') else '发现受限 · 可通过 IP 接收') if snapshot.get('tcp_ready') else '接收不可用'
+    return f'{state} · 53317' + (f' · {reason}' if reason else '')
 
 
 def trusted():
@@ -128,7 +190,7 @@ def preferences(group):
     mode.set_selected(modes.index(data['mode']))
     alias = Adw.EntryRow(title='设备名称', text=data['alias'])
     directory = Adw.EntryRow(title='接收根目录 · 自动按日期分文件夹', text=data['directory'])
-    row = Adw.ActionRow(title='接收前由灵动岛确认', subtitle='智能待机使用 TCP / UDP 53317，请先退出原版 LocalSend')
+    row = Adw.ActionRow(title='接收前由灵动岛确认', subtitle='正在检查服务状态…')
     button = Gtk.Button(label='应用', valign=Gtk.Align.CENTER)
     row.add_suffix(button)
     for child in (mode, alias, directory, row):
@@ -178,12 +240,20 @@ def preferences(group):
                        directory=os.path.expanduser(directory.get_text().strip()))
         def work():
             try:
-                status = ensure(changes)
+                ensure(changes)
+                status = status_text(settings(), running())
             except Exception as exc:
                 status = str(exc)
             GLib.idle_add(finish, status)
         threading.Thread(target=work, daemon=True).start()
     button.connect('clicked', apply)
+    def refresh():
+        try:
+            message = status_text(settings(), running())
+        except Exception as exc:
+            message = str(exc)
+        GLib.idle_add(finish, message)
+    threading.Thread(target=refresh, daemon=True).start()
 
 
 def island_online():
@@ -242,6 +312,5 @@ def watch_received(callback):
 
 
 if __name__ == '__main__':
-    sys.path.insert(0, str(ROOT / 'app'))
     if settings()['mode'] == 'smart':
         ensure()
