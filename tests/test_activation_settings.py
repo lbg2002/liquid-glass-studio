@@ -4,7 +4,7 @@ os.environ['GSETTINGS_BACKEND']='memory'
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'app'))
 import gi
 gi.require_version('Gtk','4.0');gi.require_version('Adw','1')
-from gi.repository import Gtk,Adw
+from gi.repository import Gtk,Adw,Gio,GLib
 from settings_bridge import SettingsBridge
 from activation_settings import build_activation_group,read_rules,key_of,read_appearance,write_appearance,STYLE_KEY,DURATION_KEY
 Gtk.init();Adw.init()
@@ -30,7 +30,6 @@ print('ACTIVATION_SETTINGS_OK')
 # Exercise the real window, not just the settings schema.
 from unittest.mock import patch
 import main
-from gi.repository import Gio, GLib
 css = Gtk.CssProvider()
 errors = []
 css.connect('parsing-error', lambda _p, _s, err: errors.append(err.message))
@@ -57,6 +56,10 @@ with patch.object(main.LiquidGlassWindow, '_refresh_telemetry'), \
         win._search.set_text('过渡动画')
         win._first_result()
         assert win._stack.get_visible_child_name() == 'island' and win._found
+        assert win._found is win._motion_row
+        win._search.set_text('unlikely-absent-key-340')
+        win._first_result()
+        assert win._stack.get_visible_child_name() == 'island'
         win._navigate_to('notifications')
         assert scan.call_count == 1
         win._navigate_to('island')

@@ -1,3 +1,4 @@
+from functools import lru_cache
 import math
 import time
 
@@ -5,8 +6,8 @@ import cairo
 import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('PangoCairo', '1.0')
-from gi.repository import Gio, Gtk, Pango, PangoCairo
-from functools import lru_cache
+gi.require_version('Adw', '1')
+from gi.repository import Gtk, Pango, PangoCairo, Adw
 
 from settings_bridge import parse_rgba, resolve_effective_power_mode, resolve_shimmer_colors
 
@@ -102,12 +103,6 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
         self._config = {}
         self._power_state = {'onBattery': False, 'batteryPercent': -1, 'powerProfile': 'balanced'}
         self._preview_dark = None
-        # Gio.Settings.new aborts the process if the desktop schema is missing.
-        source = Gio.SettingsSchemaSource.get_default()
-        schema = source.lookup('org.gnome.desktop.interface', True) if source else None
-        self._iface_settings = (Gio.Settings.new_full(schema, None, None)
-                                if schema and schema.has_key('color-scheme') else None)
-
         self._pointer_x = -1.0
         self._pointer_y = -1.0
         self._hover_target = None  # None | 'topbar' | 'dock' | 'notif' | 'popover'
@@ -149,12 +144,7 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
     def is_preview_dark(self) -> bool:
         if self._preview_dark is not None:
             return self._preview_dark
-        if self._iface_settings is not None:
-            try:
-                return self._iface_settings.get_string('color-scheme') == 'prefer-dark'
-            except Exception:
-                pass
-        return False
+        return Adw.StyleManager.get_default().get_dark()
 
     def update_state(self, config: dict, power_state: dict):
         power_state = {k: power_state.get(k, default) for k, default in

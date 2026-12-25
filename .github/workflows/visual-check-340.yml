@@ -45,4 +45,5 @@ jobs:
           PY
           dbus-run-session -- xvfb-run -a /usr/bin/python3 tests/test_activation_settings.py
           dbus-run-session -- xvfb-run -a /usr/bin/python3 tests/test_drop_hub.py
+          dbus-run-session -- xvfb-run -a /usr/bin/python3 tests/test_agent_center.py
           dbus-run-session -- xvfb-run -a /usr/bin/python3 /tmp/shot.py
