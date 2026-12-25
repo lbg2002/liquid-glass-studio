@@ -10,7 +10,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 use tempfile::NamedTempFile;
-const PORT: u16 = 53317;
+pub(super) const PORT: u16 = 53317;
 const GROUP: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 167);
 const TIMEOUT: Duration = Duration::from_secs(120);
 struct Entry {
@@ -429,7 +429,22 @@ fn handle(
         .into_owned()
         .collect();
     match (req.method, route) {
-        (Some("GET"), "info") | (Some("POST"), "register") => Ok((200, info.clone())),
+        (Some("GET"), "info") => Ok((200, info.clone())),
+        (Some("POST"), "register") => {
+            if let Some(n) = len {
+                if n > 8192 || chunked {
+                    return Err("register size".into());
+                }
+                let mut b = vec![0; n as usize];
+                reader.read_exact(&mut b)?;
+                if let Ok(v) = serde_json::from_slice::<V>(&b) {
+                    if let Some((ip, _)) = peer.split_once('|') {
+                        record_peer(state, v, ip);
+                    }
+                }
+            }
+            Ok((200, info.clone()))
+        }
         (Some("POST"), "prepare-upload") => {
             let n = len.ok_or("length")?;
             if n > 1048576 {
@@ -453,48 +468,153 @@ fn handle(
         _ => Ok((404, json!({}))),
     }
 }
-pub(super) fn listen(state: Shared) -> Result<()> {
-    let tcp = TcpListener::bind((Ipv4Addr::UNSPECIFIED, PORT))?;
-    let udp = Socket::new(Domain::IPV4, Type::DGRAM, None)?;
-    udp.set_reuse_address(true)?;
-    udp.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, PORT).into())?;
-    let udp = UdpSocket::from(udp);
-    udp.join_multicast_v4(&GROUP, &Ipv4Addr::UNSPECIFIED)?;
+#[derive(Default)]
+pub(super) struct Health {
+    pub(super) tcp: bool,
+    pub(super) udp: bool,
+    pub(super) error: String,
+    tcp_error: String,
+    udp_error: String,
+}
+impl Health {
+    pub(super) fn status(&self, mode: &str) -> String {
+        if mode != "smart" {
+            return if mode == "eco" { "按需发送" } else { "已关闭" }.into();
+        }
+        match (self.tcp, self.udp) {
+            (true, true) => "正在监听".into(),
+            (true, false) => "可通过 IP 接收，自动发现不可用".into(),
+            _ if self.error.is_empty() => "正在启动".into(),
+            _ => format!("接收不可用 · {}", self.error),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Discovery {
+    socket: Option<Arc<UdpSocket>>,
+    until: Option<Instant>,
+    devices: HashMap<String, V>,
+}
+fn info(state: &Shared, announce: bool) -> V {
+    json!({"alias":state.config["alias"],"version":"2.1","deviceType":"desktop",
+        "deviceModel":"Linux","fingerprint":state.config["fingerprint"],"port":PORT,
+        "protocol":"https","download":false,"announce":announce})
+}
+fn health(state: &Shared, tcp: bool, ready: bool, error: &str) {
+    let (status, both) = {
+        let mut h = state.health.lock().unwrap();
+        if tcp {
+            h.tcp = ready;
+            h.tcp_error = error.into();
+        } else {
+            h.udp = ready;
+            h.udp_error = error.into();
+        }
+        h.error = if h.tcp_error.is_empty() { h.udp_error.clone() } else { h.tcp_error.clone() };
+        (h.status("smart"), h.tcp && h.udp)
+    };
+    state.signal("Status", &json!(status));
+    if both {
+        announce(state, true);
+    }
+}
+fn announce(state: &Shared, is_announcement: bool) -> bool {
+    // Hold health through the send: a failed listener may not advertise itself.
+    let h = state.health.lock().unwrap();
+    if !h.tcp || !h.udp {
+        return false;
+    }
+    let d = state.discovery.lock().unwrap();
+    d.socket.as_ref().is_some_and(|sock| {
+        sock.send_to(info(state, is_announcement).to_string().as_bytes(), (GROUP, PORT)).is_ok()
+    })
+}
+pub(super) fn discover(state: &Shared) -> bool {
+    if state.config["mode"] != "smart" {
+        return false;
+    }
+    {
+        let mut d = state.discovery.lock().unwrap();
+        // Concurrent scans share the same socket and window.
+        if !d.until.is_some_and(|until| until > Instant::now()) {
+            d.devices.clear();
+        }
+        d.until = Some(Instant::now() + Duration::from_secs(6));
+    }
+    announce(state, true)
+}
+fn record_peer(state: &Shared, mut value: V, ip: &str) {
+    let Some(fp) = value["fingerprint"].as_str() else { return };
+    if fp.is_empty() || fp.len() > 128 || fp.eq_ignore_ascii_case(state.config["fingerprint"].as_str().unwrap_or(""))
+        || ip.parse::<Ipv4Addr>().is_err() {
+        return;
+    }
+    let key = fp.to_ascii_lowercase().replace(':', "");
+    value["ip"] = json!(ip);
+    let mut d = state.discovery.lock().unwrap();
+    if !d.until.is_some_and(|until| until > Instant::now()) {
+        return;
+    }
+    if d.devices.get(&key) == Some(&value) || (d.devices.len() >= 128 && !d.devices.contains_key(&key)) {
+        return;
+    }
+    d.devices.insert(key, value.clone());
+    drop(d);
+    state.signal("Device", &value);
+}
+fn error_category(e: &std::io::Error, fallback: &'static str) -> &'static str {
+    match e.kind() {
+        std::io::ErrorKind::AddrInUse => "port_in_use",
+        std::io::ErrorKind::AddrNotAvailable => "no_interface",
+        std::io::ErrorKind::PermissionDenied => "permission_denied",
+        _ => fallback,
+    }
+}
+fn retry_delay(delay: &mut u64) {
+    thread::sleep(Duration::from_secs(*delay));
+    *delay = (*delay * 2).min(30);
+}
+fn tls_acceptor(state: &Shared) -> Result<SslAcceptor> {
     let mut tls = SslAcceptor::mozilla_intermediate_v5(SslMethod::tls())?;
-    tls.set_certificate_file(
-        state.config["cert"].as_str().ok_or("cert")?,
-        SslFiletype::PEM,
-    )?;
+    tls.set_certificate_file(state.config["cert"].as_str().ok_or("cert")?, SslFiletype::PEM)?;
     tls.set_private_key_file(state.config["key"].as_str().ok_or("key")?, SslFiletype::PEM)?;
     tls.check_private_key()?;
-    // LocalSend uses self-signed identities. Bind uploads to the handshake certificate and address.
+    // LocalSend uses self-signed identities. Bind uploads to certificate and address.
     tls.set_verify_callback(SslVerifyMode::PEER, |_, _| true);
-    let tls = Arc::new(tls.build());
-    let info = json!({"alias":state.config["alias"],"version":"2.1","deviceType":"desktop","deviceModel":"Linux","fingerprint":state.config["fingerprint"],"port":PORT,"protocol":"https","download":false,"announce":false});
-    let mut adv = info.clone();
-    thread::spawn(move || {
-        let mut buf = [0; 8192];
-        let target = (GROUP, PORT);
-        adv["announce"] = json!(true);
-        let _ = udp.send_to(adv.to_string().as_bytes(), target);
-        adv["announce"] = json!(false);
-        let reply = adv.to_string();
-        let mut last = Instant::now() - Duration::from_secs(2);
-        while let Ok((n, _)) = udp.recv_from(&mut buf) {
-            if last.elapsed() < Duration::from_millis(500) {
+    Ok(tls.build())
+}
+fn tcp_loop(state: Shared) {
+    let active = Arc::new(AtomicUsize::new(0));
+    let mut delay = 1;
+    loop {
+        let tls = match tls_acceptor(&state) {
+            Ok(tls) => Arc::new(tls),
+            Err(_) => {
+                health(&state, true, false, "certificate");
+                retry_delay(&mut delay);
                 continue;
             }
-            if let Ok(v) = serde_json::from_slice::<V>(&buf[..n]) {
-                if v["announce"] == true && v["fingerprint"] != adv["fingerprint"] {
-                    let _ = udp.send_to(reply.as_bytes(), target);
-                    last = Instant::now()
-                }
+        };
+        let tcp = match TcpListener::bind((Ipv4Addr::UNSPECIFIED, PORT)) {
+            Ok(tcp) => tcp,
+            Err(e) => {
+                health(&state, true, false, error_category(&e, "tcp_bind"));
+                retry_delay(&mut delay);
+                continue;
             }
-        }
-    });
-    thread::spawn(move || {
-        let active = Arc::new(AtomicUsize::new(0));
-        while let Ok((sock, addr)) = tcp.accept() {
+        };
+        health(&state, true, true, "");
+        delay = 1;
+        loop {
+            let (sock, addr) = match tcp.accept() {
+                Ok(pair) => pair,
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::Interrupted | std::io::ErrorKind::ConnectionAborted) => continue,
+                Err(e) => {
+                    health(&state, true, false, error_category(&e, "tcp_accept"));
+                    break;
+                }
+            };
             if active.load(Ordering::Relaxed) >= 16 {
                 continue;
             }
@@ -502,29 +622,87 @@ pub(super) fn listen(state: Shared) -> Result<()> {
             let _ = sock.set_write_timeout(Some(Duration::from_secs(10)));
             let tls = tls.clone();
             let state = state.clone();
-            let info = info.clone();
             let active = active.clone();
             active.fetch_add(1, Ordering::Relaxed);
             thread::spawn(move || {
                 if let Ok(mut stream) = tls.accept(sock) {
-                    let fp = stream
-                        .ssl()
-                        .peer_certificate()
+                    let fp = stream.ssl().peer_certificate()
                         .and_then(|c| c.digest(MessageDigest::sha256()).ok())
                         .map(|d| d.iter().map(|x| format!("{x:02x}")).collect::<String>())
                         .unwrap_or_default();
                     let peer = format!("{}|{}", addr.ip(), fp);
-                    let (status, v) =
-                        handle(&state, &peer, &mut stream, &info).unwrap_or((400, json!({})));
+                    let (status, v) = handle(&state, &peer, &mut stream, &info(&state, false))
+                        .unwrap_or((400, json!({})));
                     let body = v.to_string();
-                    let _=write!(stream,"HTTP/1.1 {status} Result\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",body.len());
+                    let _ = write!(stream,"HTTP/1.1 {status} Result\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",body.len());
                     let _ = stream.shutdown();
                 }
                 active.fetch_sub(1, Ordering::Relaxed);
             });
         }
-    });
-    Ok(())
+        drop(tcp);
+        retry_delay(&mut delay);
+    }
+}
+fn udp_socket() -> std::io::Result<UdpSocket> {
+    let udp = Socket::new(Domain::IPV4, Type::DGRAM, None)?;
+    udp.set_reuse_address(true)?;
+    udp.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, PORT).into())?;
+    let udp = UdpSocket::from(udp);
+    udp.join_multicast_v4(&GROUP, &Ipv4Addr::UNSPECIFIED)?;
+    Ok(udp)
+}
+fn udp_loop(state: Shared) {
+    let mut delay = 1;
+    loop {
+        let udp = match udp_socket() {
+            Ok(udp) => Arc::new(udp),
+            Err(e) => {
+                health(&state, false, false, error_category(&e, "udp_bind"));
+                retry_delay(&mut delay);
+                continue;
+            }
+        };
+        state.discovery.lock().unwrap().socket = Some(udp.clone());
+        health(&state, false, true, "");
+        delay = 1;
+        let mut buf = [0; 8192];
+        let mut last = Instant::now() - Duration::from_secs(2);
+        loop {
+            let (n, addr) = match udp.recv_from(&mut buf) {
+                Ok(pair) => pair,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => {
+                    health(&state, false, false, error_category(&e, "udp_receive"));
+                    break;
+                }
+            };
+            if let Ok(v) = serde_json::from_slice::<V>(&buf[..n]) {
+                if v["fingerprint"].is_string() && v["fingerprint"] != state.config["fingerprint"] {
+                    let reply = v["announce"] == true;
+                    record_peer(&state, v, &addr.ip().to_string());
+                    if reply && last.elapsed() >= Duration::from_millis(500) {
+                        if announce(&state, false) {
+                            last = Instant::now();
+                        }
+                    }
+                }
+            }
+        }
+        {
+            let mut d = state.discovery.lock().unwrap();
+            d.socket = None;
+            d.devices.clear();
+            d.until = None;
+        }
+        drop(udp);
+        retry_delay(&mut delay);
+    }
+}
+pub(super) fn listen(state: Shared) {
+    let tcp_state = state.clone();
+    thread::spawn(move || tcp_loop(tcp_state));
+    thread::spawn(move || udp_loop(state));
 }
 
 #[cfg(test)]
@@ -543,7 +721,8 @@ mod tests {
             sessions: Default::default(),
             replies: Default::default(),
             idle: Mutex::new(Instant::now()),
-            status: Mutex::new(String::new()),
+            discovery: Default::default(),
+            health: Default::default(),
         });
         (t, state)
     }
