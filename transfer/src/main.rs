@@ -123,7 +123,7 @@ impl Service {
         let h = self.0.health.lock().unwrap();
         json!({"cards":self.0.cards.lock().unwrap().values().cloned().collect::<Vec<_>>(),
             "status":h.status(self.0.config["mode"].as_str().unwrap_or("off")),
-            "mode":self.0.config["mode"],"online":true,"tcp_ready":h.tcp,"udp_ready":h.udp,
+            "mode":self.0.config["mode"],"online":true,"build_revision":option_env!("LIQUID_TRANSFER_BUILD_SHA").unwrap_or("unknown"),"tcp_ready":h.tcp,"udp_ready":h.udp,
             "port":receive::PORT,"last_error":h.error}).to_string()
     }
     fn discover(&self) -> bool {
