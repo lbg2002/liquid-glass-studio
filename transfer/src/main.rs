@@ -31,7 +31,8 @@ struct State {
     replies: Mutex<HashMap<String, mpsc::Sender<String>>>,
     sessions: Mutex<HashMap<String, receive::Session>>,
     idle: Mutex<Instant>,
-    status: Mutex<String>,
+    discovery: Mutex<receive::Discovery>,
+    health: Mutex<receive::Health>,
 }
 impl State {
     fn signal(&self, name: &str, data: &V) {
@@ -119,7 +120,14 @@ impl Service {
         self.0.received.lock().unwrap().drain(..).collect()
     }
     fn snapshot(&self) -> String {
-        json!({"cards":self.0.cards.lock().unwrap().values().cloned().collect::<Vec<_>>(),"status":*self.0.status.lock().unwrap()}).to_string()
+        let h = self.0.health.lock().unwrap();
+        json!({"cards":self.0.cards.lock().unwrap().values().cloned().collect::<Vec<_>>(),
+            "status":h.status(self.0.config["mode"].as_str().unwrap_or("off")),
+            "mode":self.0.config["mode"],"online":true,"tcp_ready":h.tcp,"udp_ready":h.udp,
+            "port":receive::PORT,"last_error":h.error}).to_string()
+    }
+    fn discover(&self) -> bool {
+        receive::discover(&self.0)
     }
     fn respond(&self, id: &str, action: &str) -> bool {
         if matches!(action, "open" | "open-folder") {
@@ -254,7 +262,8 @@ fn main() -> Result<()> {
         sessions: Default::default(),
         replies: Default::default(),
         idle: Mutex::new(Instant::now()),
-        status: Mutex::new("按需发送".into()),
+        discovery: Default::default(),
+        health: Default::default(),
     });
     let conn = zbus::blocking::connection::Builder::session()?
         .name(BUS)?
@@ -262,12 +271,7 @@ fn main() -> Result<()> {
         .build()?;
     state.bus.set(conn).ok();
     if smart {
-        let status = match receive::listen(state.clone()) {
-            Ok(()) => "正在监听".into(),
-            Err(e) => format!("接收不可用 · {e}"),
-        };
-        *state.status.lock().unwrap() = status.clone();
-        state.signal("Status", &json!(status));
+        receive::listen(state.clone());
         loop {
             thread::park()
         }
