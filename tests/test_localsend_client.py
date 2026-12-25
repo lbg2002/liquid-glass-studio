@@ -4,6 +4,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch, MagicMock
 import urllib.parse
 from pathlib import Path
 
@@ -125,6 +126,30 @@ class LocalSendClientTests(unittest.TestCase):
             '172.18.0.2       0x1         0x2         56:0f:a8:c7:f2:1b     *        br-524d465cefb5',
         ])
         self.assertEqual(parse_arp_table(arp_out, {'wlp2s0'}), ['192.168.31.96'])
+
+    def test_sender_discovery_never_advertises_callback(self):
+        client = LocalSendClient(alias='QA', fingerprint='qa-self')
+        with patch.object(client, '_detect_lan_interfaces', return_value=([], {'127.0.0.1'})), \
+             patch.object(client, '_read_arp_candidates', return_value=[]), \
+             patch('localsend_client.socket.socket') as factory:
+            import socket
+            factory.return_value.recvfrom.side_effect = socket.timeout
+            client.discover(lambda _: None, timeout_sec=0.5)
+            factory.return_value.sendto.assert_not_called()
+            factory.return_value.close.assert_called_once()
+
+    def test_probe_only_requests_info(self):
+        response = MagicMock()
+        response.status = 200
+        response.read.return_value = json.dumps({
+            'fingerprint': 'peer', 'alias': 'Phone', 'port': 53317,
+            'protocol': 'https'
+        }).encode()
+        with patch('localsend_client._make_connection') as connect:
+            connect.return_value.getresponse.return_value = response
+            client = LocalSendClient(alias='QA', fingerprint='qa-self')
+            self.assertIsNotNone(client.probe_device('192.168.1.2'))
+            connect.return_value.request.assert_called_once_with('GET', '/api/localsend/v2/info')
 
     def test_probe_and_send_with_percentage(self):
         srv = MockLocalSendServer()

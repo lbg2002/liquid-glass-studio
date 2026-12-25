@@ -287,10 +287,21 @@ class DropHubFlowWindow(Gtk.Window):
 
         def worker():
             try:
-                if self._client is None:
-                    self._client = LocalSendClient(alias=service.settings()['alias'], cache_dir=service.BASE)
-                self._client.discover(on_dev, stop_event=stop_ev, timeout_sec=5.5)
-            finally:
+                cfg = service.settings()
+                if cfg['mode'] == 'off':
+                    raise RuntimeError('跨端流转已关闭，请先在设置中启用')
+                self._client = LocalSendClient(alias=cfg['alias'], cache_dir=service.BASE)
+                if cfg['mode'] == 'smart':
+                    def from_service(item):
+                        dev = self._client._parse_device(item, item.get('ip', ''))
+                        if dev is not None:
+                            on_dev(dev)
+                    service.discover(from_service, stop_ev, 5.5)
+                else:
+                    self._client.discover(on_dev, stop_event=stop_ev, timeout_sec=5.5)
+            except Exception as exc:
+                GLib.idle_add(self._on_scan_finished, stop_ev, str(exc))
+            else:
                 GLib.idle_add(self._on_scan_finished, stop_ev)
 
         threading.Thread(target=worker, daemon=True).start()
@@ -310,14 +321,16 @@ class DropHubFlowWindow(Gtk.Window):
         self._canvas.queue_draw()
         return GLib.SOURCE_REMOVE
 
-    def _on_scan_finished(self, stop_ev: threading.Event):
+    def _on_scan_finished(self, stop_ev: threading.Event, error=None):
         if self._closed or self._scan_stop is not stop_ev:
             return GLib.SOURCE_REMOVE
         self._scanning = False
         self._rescan_btn.set_sensitive(True)
-        if not self._devices and not self._transferring:
+        if error and not self._transferring:
+            self._status_lbl.set_text(error)
+        elif not self._devices and not self._transferring:
             self._status_lbl.set_text(
-                '暂未发现附近设备 · 请确认对方已打开 LocalSend，或点击「输入 IP」手动连接'
+                '暂未发现附近设备 · 请确认对方已打开 LocalSend，手动输入 IP，或启用智能待机'
             )
         self._canvas.queue_draw()
         return GLib.SOURCE_REMOVE
@@ -338,7 +351,7 @@ class DropHubFlowWindow(Gtk.Window):
         self._status_lbl.set_text(f'正在探测 {host}:{port}…')
 
         def work():
-            dev = self._client.probe_device(host, port)
+            dev = None if service.settings()['mode'] == 'off' else self._client.probe_device(host, port)
             GLib.idle_add(self._on_probe_done, dev, host, port)
 
         threading.Thread(target=work, daemon=True).start()
@@ -499,6 +512,8 @@ class DropHubFlowWindow(Gtk.Window):
 
         def worker():
             try:
+                if service.settings()['mode'] == 'off':
+                    raise RuntimeError('跨端流转已关闭')
                 service.ensure()
                 request = json.dumps(dict(device=dataclasses.asdict(device), paths=self._paths, pin=pin))
                 self._job = service.call('Send', (request,))
