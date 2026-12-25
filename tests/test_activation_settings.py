@@ -42,6 +42,11 @@ with patch.object(main.LiquidGlassWindow, '_refresh_telemetry'), \
         patch.object(SettingsBridge, 'discover_local_apps', return_value=[]) as scan:
     win = main.LiquidGlassWindow(app)
     try:
+        win.present()
+        loop = GLib.MainLoop()
+        GLib.timeout_add(300, loop.quit)
+        loop.run()
+        assert win.get_mapped()
         assert scan.call_count == 0
         win._preview_toggle.set_active(False)
         win._search.set_text('LocalSend')

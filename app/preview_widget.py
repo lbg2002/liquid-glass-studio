@@ -4,9 +4,76 @@ import time
 import cairo
 import gi
 gi.require_version('Gtk', '4.0')
-from gi.repository import Gio, Gtk
+gi.require_version('PangoCairo', '1.0')
+from gi.repository import Gio, Gtk, Pango, PangoCairo
+from functools import lru_cache
 
 from settings_bridge import parse_rgba, resolve_effective_power_mode, resolve_shimmer_colors
+
+
+@lru_cache(maxsize=64)
+def _caption(text, size, bold):
+    # Cairo's toy font API cannot fall back to CJK fonts on many desktops.
+    context = PangoCairo.FontMap.get_default().create_context()
+    layout = Pango.Layout.new(context)
+    font = Pango.FontDescription.from_string('Sans')
+    font.set_absolute_size(round(size * Pango.SCALE))
+    font.set_weight(Pango.Weight.BOLD if bold else Pango.Weight.NORMAL)
+    layout.set_font_description(font)
+    layout.set_text(text, -1)
+    return layout
+
+
+def caption(cr, text, centered=False):
+    layout = _caption(text, cr.get_font_matrix().yy,
+                      cr.get_font_face().get_weight() == cairo.FONT_WEIGHT_BOLD)
+    x, y = cr.get_current_point()
+    if centered:
+        w, h = layout.get_pixel_size()
+        cr.move_to(x - w / 2, y - h / 2)
+    else:
+        cr.move_to(x, y - layout.get_baseline() / Pango.SCALE)
+    PangoCairo.show_layout(cr, layout)
+    cr.new_path()
+
+
+def draw_symbol(cr, cx, cy, kind):
+    cr.save()
+    cr.translate(cx, cy)
+    cr.set_line_width(1.9)
+    cr.set_line_cap(cairo.LINE_CAP_ROUND)
+    cr.set_source_rgba(1, 1, 1, 0.97)
+    if kind == 0:
+        for i, height in enumerate((3, 6, 9, 4, 7)):
+            cr.move_to(i * 4 - 8, -height)
+            cr.line_to(i * 4 - 8, height)
+    elif kind == 1:
+        for y in (-5, 0, 5):
+            cr.move_to(-7, y)
+            cr.line_to(7 if y < 5 else 2, y)
+    elif kind == 2:
+        rounded_rect_path(cr, -9, -7, 18, 13, 6)
+        cr.move_to(-5, 6)
+        cr.line_to(-6, 9)
+        cr.line_to(-1, 6)
+    elif kind == 3:
+        cr.move_to(-5, -7)
+        cr.line_to(7, 0)
+        cr.line_to(-5, 7)
+        cr.close_path()
+        cr.fill()
+    elif kind == 4:
+        cr.arc(0, 0, 8, 0, math.tau)
+        cr.move_to(0, -5)
+        cr.line_to(0, 0)
+        cr.line_to(4, 2)
+    else:
+        rounded_rect_path(cr, -9, -7, 18, 14, 3)
+        cr.move_to(-8, -5)
+        cr.line_to(0, 1)
+        cr.line_to(8, -5)
+    cr.stroke()
+    cr.restore()
 
 
 def rounded_rect_path(cr: cairo.Context, x: float, y: float, w: float, h: float, r: float):
@@ -35,10 +102,11 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
         self._config = {}
         self._power_state = {'onBattery': False, 'batteryPercent': -1, 'powerProfile': 'balanced'}
         self._preview_dark = None
-        try:
-            self._iface_settings = Gio.Settings.new('org.gnome.desktop.interface')
-        except Exception:
-            self._iface_settings = None
+        # Gio.Settings.new aborts the process if the desktop schema is missing.
+        source = Gio.SettingsSchemaSource.get_default()
+        schema = source.lookup('org.gnome.desktop.interface', True) if source else None
+        self._iface_settings = (Gio.Settings.new_full(schema, None, None)
+                                if schema and schema.has_key('color-scheme') else None)
 
         self._pointer_x = -1.0
         self._pointer_y = -1.0
@@ -106,6 +174,7 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
             cx, cy, cw, ch = self._island_card_rect
             if cx <= x <= cx + cw and cy <= y <= cy + ch:
                 return 'island-card', -1, -1
+            return None, -1, -1
 
         ix, iy, iw, ih = self._island_pill_rect
         if self._config.get('island-enabled', True) and ix <= x <= ix + iw and iy <= y <= iy + ih:
@@ -474,7 +543,10 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
         clock_relocated = island_on and island_pos == 'center' and clock_mode in ('auto', 'always')
 
         btn_specs = [('工作区', tx + 10, 62.0)]
-        if clock_relocated:
+        if island_on and tw < 710:
+            # Reserve both margins for the workspace and status icons.
+            pass
+        elif clock_relocated:
             btn_specs.append(('11月27日 19:50', tx + tw - 210, 108.0))
         else:
             btn_specs.append(('11月27日 19:50', tx + tw * 0.5 - 56, 112.0))
@@ -500,9 +572,8 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
             cr.set_source_rgba(0.96, 0.98, 1.0, 0.94)
             cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD if idx == 1 else cairo.FONT_WEIGHT_NORMAL)
             cr.set_font_size(11.0)
-            ext = cr.text_extents(label)
-            cr.move_to(bx + (bw - ext.width) * 0.5, by + bh * 0.5 + ext.height * 0.42)
-            cr.show_text(label)
+            cr.move_to(bx + bw * 0.5, by + bh * 0.5)
+            caption(cr, label, True)
 
         # Miniature Dynamic Island Pill
         if island_on:
@@ -521,6 +592,7 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
             else:
                 px = tx + (tw - pw) * 0.5
 
+            px = max(tx + 76, min(px, tx + tw - 100 - pw))
             self._island_pill_rect = (px, py, pw, ph)
             if not self._island_expanded:
                 island_hover = self._hover_anim if self._hover_target == 'island' else 0.0
@@ -553,7 +625,7 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
                 else:
                     cr.set_source_rgba(0.96, 0.98, 1.0, 0.95)
                 cr.move_to(px + 24.0, py + ph * 0.5 + 3.5)
-                cr.show_text('海岸电台 · 正在播放')
+                caption(cr, '海岸电台 · 正在播放')
 
                 # Accent status dot
                 cr.set_source_rgba(0.39, 0.82, 1.0, 0.95)
@@ -568,7 +640,7 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
         cw, ch = min(292.0, w - 32.0), 144.0
         pill_cx = (px_pill + pw_pill * 0.5) if pw_pill > 0 else w * 0.5
         cx = max(14.0, min(w - cw - 14.0, pill_cx - cw * 0.5))
-        cy = max(6.0, py_pill)
+        cy = max(4.0, py_pill + 31)
         self._island_card_rect = (cx, cy, cw, ch)
 
         allow_refract = bool(cfg.get('island-glass-refraction', True))
@@ -588,17 +660,19 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
         cr.set_source_rgba(0.28, 0.72, 0.90, 0.92)
         cr.fill()
 
+        draw_symbol(cr, cx + 36, cy + 36, 0)
+
         # Metadata
         cr.set_source_rgba(fg[0], fg[1], fg[2], fg[3])
         cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
         cr.set_font_size(12.0)
         cr.move_to(cx + 68.0, cy + 31.0)
-        cr.show_text('海岸电台')
+        caption(cr, '海岸电台')
         cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
         cr.set_font_size(10.0)
         cr.set_source_rgba(fg[0], fg[1], fg[2], 0.74)
         cr.move_to(cx + 68.0, cy + 48.0)
-        cr.show_text('媒体播放')
+        caption(cr, '媒体播放')
 
         # Lyrics strip
         rounded_rect_path(cr, cx + 14.0, cy + 68.0, cw - 28.0, 26.0, 9.0)
@@ -611,7 +685,7 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
         else:
             cr.set_source_rgba(fg[0], fg[1], fg[2], 0.95)
         cr.move_to(cx + 22.0, cy + 84.5)
-        cr.show_text('海岸电台 · 正在播放')
+        caption(cr, '海岸电台 · 正在播放')
 
         # Progress bar
         bar_w = cw - 28.0
@@ -632,6 +706,21 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
                 cr.set_source_rgba(fg[0], fg[1], fg[2], 0.16)
             cr.arc(mid_x + dx, ctrl_y, rad, 0, 2 * math.pi)
             cr.fill()
+            cr.save()
+            cr.translate(mid_x + dx, ctrl_y)
+            if is_primary:
+                cr.set_source_rgb(0.03, 0.13, 0.21)
+                cr.rectangle(-4, -5, 3, 10)
+                cr.rectangle(1, -5, 3, 10)
+            else:
+                cr.set_source_rgba(*fg)
+                cr.scale(1 if dx > 0 else -1, 1)
+                cr.move_to(-4, -4)
+                cr.line_to(2, 0)
+                cr.line_to(-4, 4)
+                cr.rectangle(2, -4, 2, 8)
+            cr.fill()
+            cr.restore()
 
     def _on_draw(self, _area, cr: cairo.Context, w: int, h: int):
         if self._backdrop_size != (w, h):
@@ -655,10 +744,19 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
         default_text = 'rgba(243,246,252,0.96)' if surface_dark else 'rgba(20,26,38,0.96)'
         fg_rgba = parse_rgba(self._config.get(text_key, default_text))
         preserve_warm = bool(self._config.get('dock-preserve-tint', True))
-        dock_rgba = (0.36, 0.40, 0.12, 0.62) if preserve_warm else tint_rgba
+        dock_rgba = (0.26, 0.23, 0.28, 0.65) if preserve_warm else tint_rgba
 
         # 0. Interactive Miniature Top Bar
         self._draw_top_bar(cr, w, eff_mode)
+
+        # Refract the backdrop rather than unrelated text beneath expanded media.
+        if self._island_expanded:
+            self._notif_rect = (0, 0, 0, 0)
+            self._icon_rects = []
+            self._dock_rect = (0, 0, 0, 0)
+            self._draw_island_expanded(cr, w, eff_mode, surface_dark, tint_rgba, fg_rgba)
+            return
+        self._island_card_rect = (0, 0, 0, 0)
 
         # 1. Floating Notification Banner (top right, below top bar)
         nw, nh = min(290.0, w * 0.44), 66.0
@@ -684,13 +782,14 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
         cr.set_source_rgba(fg_rgba[0], fg_rgba[1], fg_rgba[2], max(0.88, fg_rgba[3]))
         cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
         cr.set_font_size(12.2)
+        draw_symbol(cr, nx + 31, ny + 33, 5)
         cr.move_to(nx + 60, ny + 29)
-        cr.show_text('文件已接收')
+        caption(cr, '文件已接收')
         cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
         cr.set_font_size(10.8)
         cr.set_source_rgba(fg_rgba[0], fg_rgba[1], fg_rgba[2], 0.78)
         cr.move_to(nx + 60, ny + 47)
-        cr.show_text('旅行相册 · 12 张照片')
+        caption(cr, '旅行相册 · 12 张照片')
 
         # AppsMenu / DateMenu over the bright application window.
         px, py, pw, ph = self._popover_rect
@@ -706,7 +805,7 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
         cr.set_font_size(11)
         cr.set_source_rgba(fg_rgba[0], fg_rgba[1], fg_rgba[2], max(0.90, fg_rgba[3]))
         cr.move_to(px + 12, py + 24)
-        cr.show_text('快捷操作')
+        caption(cr, '快捷操作')
         cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
         for idx, label in enumerate(('文件', '今日安排')):
             ry = py + 30 + idx * 28
@@ -718,7 +817,7 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
             cr.fill()
             cr.set_source_rgba(fg_rgba[0], fg_rgba[1], fg_rgba[2], max(0.88, fg_rgba[3]))
             cr.move_to(px + 18, ry + 17)
-            cr.show_text(label)
+            caption(cr, label)
 
         # 2. Floating Dock Pill (bottom center)
         icon_colors = [
@@ -786,6 +885,7 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
             cr.fill()
 
             cr.set_source_rgba(1.0, 1.0, 1.0, 0.92)
+            draw_symbol(cr, cx, cy, idx)
             cr.arc(cx, iy + icon_size + 5.0, 2.0, 0, 2 * math.pi)
             cr.fill()
 
@@ -796,7 +896,7 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
                 cr.set_source_rgba(1, 1, 1, 1)
                 cr.set_font_size(9.5)
                 cr.move_to(ix + icon_size - 6, iy + 7.5)
-                cr.show_text(badge)
+                caption(cr, badge)
             cr.restore()
 
         # 3. Miniature Hover Preview Popup when hovering a Dock icon
@@ -821,7 +921,7 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
             cr.set_source_rgba(fg_rgba[0], fg_rgba[1], fg_rgba[2], max(0.88, fg_rgba[3]))
             cr.set_font_size(10.0)
             cr.move_to(px + 12, py + 17)
-            cr.show_text('悬浮预览窗口')
+            caption(cr, '悬浮预览窗口')
 
         # Keep the status clear of the dock, including compact previews.
         if w >= 640:
@@ -836,10 +936,4 @@ class LiquidGlassPreviewWidget(Gtk.DrawingArea):
             cr.set_source_rgba(1, 1, 1, 0.96)
             cr.set_font_size(11.5)
             cr.move_to(44, h - 31)
-            cr.show_text(badge)
-
-        # 5. Expanded Liquid Glass Dynamic Island Floating Card
-        if self._config.get('island-enabled', True) and self._island_expanded:
-            self._draw_island_expanded(cr, w, eff_mode, surface_dark, tint_rgba, fg_rgba)
-        else:
-            self._island_card_rect = (0.0, 0.0, 0.0, 0.0)
+            caption(cr, badge)
