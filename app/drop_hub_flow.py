@@ -29,6 +29,10 @@ from localsend_client import (
 )
 
 FLOW_CSS = """
+window.flow-window { background: transparent; }
+.flow-device { padding: 10px 14px; border-radius: 14px; }
+.flow-device:hover { background: alpha(@theme_fg_color, 0.06); }
+
 .flow-card {
     background-color: alpha(@theme_bg_color, 0.97);
     color: @theme_fg_color;
@@ -104,6 +108,7 @@ class DropHubFlowWindow(Gtk.Window):
             self.set_transient_for(parent)
         self.set_modal(False)
         self.set_decorated(False)
+        self.add_css_class("flow-window")
         self.set_resizable(False)
         self.set_default_size(460, 520)
 
@@ -137,6 +142,7 @@ class DropHubFlowWindow(Gtk.Window):
         self._last_tick = time.monotonic()
         self._tick_id = 0
 
+        self._rows = {}
         self._layouts = {}
         self._motion_settings = getattr(parent, '_settings', None)
         self._reset_id = 0
@@ -184,14 +190,15 @@ class DropHubFlowWindow(Gtk.Window):
         if count == 1:
             head_txt = short_hub_title(safe_display_text(os.path.basename(self._paths[0])), 22)
         elif count > 1:
-            head_txt = f'已选 {count} 个文件准备流转'
+            head_txt = f'发送 {count} 项'
         else:
             head_txt = '文件流转'
         title_lbl = Gtk.Label(label=head_txt, ellipsize=Pango.EllipsizeMode.MIDDLE, max_width_chars=27, xalign=0)
         title_lbl.add_css_class('flow-title')
         summary = f'{count} 项' if any(os.path.isdir(p) for p in self._paths) else format_size(self._total_size, False, 'file')
-        sub_lbl = Gtk.Label(
-            label=f'{summary} · 点击设备发送，或将文件拖到设备上',
+        self._summary = summary
+        self._subtitle = sub_lbl = Gtk.Label(
+            label=f'{summary} · 点击设备或拖动文件发送',
             xalign=0,
         )
         sub_lbl.add_css_class('flow-sub')
@@ -199,6 +206,10 @@ class DropHubFlowWindow(Gtk.Window):
         title_box.append(sub_lbl)
         hdr.append(title_box)
 
+        self._view_btn = Gtk.ToggleButton(icon_name='view-list-symbolic', css_classes=['flat', 'circular'],
+                                          tooltip_text='显示设备列表')
+        self._view_btn.connect('toggled', self._change_view)
+        hdr.append(self._view_btn)
         close_btn = Gtk.Button(icon_name='window-close-symbolic', css_classes=['flat', 'circular'])
         close_btn.connect('clicked', lambda *_: self.close())
         hdr.append(close_btn)
@@ -223,7 +234,22 @@ class DropHubFlowWindow(Gtk.Window):
         drag.connect('drag-end', self._on_drag_end)
         self._canvas.add_controller(drag)
 
-        root.append(self._canvas)
+        self._stack = Gtk.Stack(vexpand=True, transition_duration=140)
+        self._stack.add_named(self._canvas, 'orbit')
+        pane = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self._search = Gtk.SearchEntry(placeholder_text='查找设备名称或 IP')
+        self._search.connect('search-changed', lambda *_: self._list.invalidate_filter())
+        self._search.connect('activate', self._focus_match)
+        pane.append(self._search)
+        self._list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        self._list.set_filter_func(self._matches)
+        self._list.set_placeholder(Gtk.Label(label='没有匹配的设备', css_classes=['dim-label']))
+        self._list.connect('row-activated', lambda _, row: self._start_transfer(row.device))
+        scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        scroll.set_child(self._list)
+        pane.append(scroll)
+        self._stack.add_named(pane, 'list')
+        root.append(self._stack)
 
         # Optional inline PIN bar (shown only when receiver returns 401 PIN required)
         self._pin_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, visible=False)
@@ -250,7 +276,7 @@ class DropHubFlowWindow(Gtk.Window):
         self._status_lbl.add_css_class('flow-sub')
         root.append(self._status_lbl)
 
-        self._pbar = Gtk.ProgressBar(show_text=True, visible=False)
+        self._pbar = Gtk.ProgressBar(show_text=True, visible=False, ellipsize=Pango.EllipsizeMode.END)
         root.append(self._pbar)
 
         # Bottom Actions
@@ -270,21 +296,77 @@ class DropHubFlowWindow(Gtk.Window):
         spacer = Gtk.Box(hexpand=True)
         actions.append(spacer)
 
-        done_btn = Gtk.Button(label='关闭', css_classes=['flow-pill'])
-        done_btn.connect('clicked', lambda *_: self.close())
-        actions.append(done_btn)
         root.append(actions)
 
+    def _matches(self, row):
+        query = self._search.get_text().strip().casefold()
+        return query in (row.device.alias + ' ' + row.device.ip).casefold()
+
+    def _focus_match(self, *_):
+        for row in self._rows.values():
+            if self._matches(row):
+                row.grab_focus()
+                break
+
+    def _motion_enabled(self):
+        return self.get_settings().props.gtk_enable_animations and not (
+            self._motion_settings and self._motion_settings.get_boolean('reduce-motion'))
+
+    def _change_view(self, btn):
+        listing = btn.get_active()
+        btn.set_icon_name('view-grid-symbolic' if listing else 'view-list-symbolic')
+        btn.set_tooltip_text('显示环形视图' if listing else '显示设备列表')
+        self._stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE if self._motion_enabled()
+                                        else Gtk.StackTransitionType.NONE)
+        self._stack.set_visible_child_name('list' if listing else 'orbit')
+        hint = '选择接收设备' if listing else '点击设备或拖动文件发送'
+        self._subtitle.set_text(f'{self._summary} · {hint}')
+        if listing:
+            self._search.grab_focus()
+        elif self._scanning or self._transferring:
+            self._start_tick()
+
+    def _put_device(self, dev):
+        key = dev.fingerprint.replace(':', '').casefold()
+        row = self._rows.get(key)
+        if row is None:
+            if len(self._rows) >= 128:
+                return False
+            row = Gtk.ListBoxRow(css_classes=['flow-device'])
+            row.device = dev
+            row.slot = len(self._devices)
+            self._devices.append(dev)
+            line = Gtk.Box(spacing=12)
+            row.icon = Gtk.Image(pixel_size=20)
+            line.append(row.icon)
+            row.name = Gtk.Label(xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END)
+            line.append(row.name)
+            row.address = Gtk.Label(css_classes=['dim-label'])
+            line.append(row.address)
+            row.set_child(line)
+            self._rows[key] = row
+            self._list.append(row)
+        else:
+            self._devices[row.slot] = row.device = dev
+            self._orb_rects.clear()
+            row.changed()
+        row.name.set_text(dev.alias)
+        row.address.set_text(dev.ip)
+        row.icon.set_from_icon_name('phone-symbolic' if dev.device_type in ('mobile', 'phone', 'tablet')
+                                    else 'computer-symbolic')
+        if len(self._rows) > 6:
+            self._view_btn.set_active(True)
+            self._view_btn.set_visible(False)
+        return True
+
     def _start_tick(self):
-        if self._tick_id or not self.get_settings().props.gtk_enable_animations:
-            return
-        if self._motion_settings and self._motion_settings.get_boolean('reduce-motion'):
+        if self._tick_id or not self._motion_enabled() or self._view_btn.get_active():
             return
         self._last_tick = time.monotonic()
         self._tick_id = self.add_tick_callback(self._on_tick)
 
     def _on_tick(self, _w, _clock):
-        if self._closed or not ((self._scanning and not self._devices) or (self._transferring and self._devices)):
+        if self._closed or self._view_btn.get_active() or not ((self._scanning and not self._devices) or (self._transferring and self._devices)):
             self._tick_id = 0
             return False
         now = time.monotonic()
@@ -304,6 +386,11 @@ class DropHubFlowWindow(Gtk.Window):
         self._client = None
         self._scanning = self._drag_active = False
         self._devices.clear()
+        for row in self._rows.values():
+            self._list.remove(row)
+        self._rows.clear()
+        self._view_btn.set_visible(True)
+        self._search.set_text('')
         self._orb_rects.clear()
         self._snap_fp = self._hover_fp = ''
         self._canvas.set_cursor_from_name(None)
@@ -368,15 +455,9 @@ class DropHubFlowWindow(Gtk.Window):
     def _add_device(self, dev: LocalSendDevice, stop_ev: threading.Event):
         if self._closed or self._scan_stop is not stop_ev or stop_ev.is_set():
             return GLib.SOURCE_REMOVE
-        existing = next((i for i, d in enumerate(self._devices) if d.fingerprint == dev.fingerprint), None)
-        if existing is not None:
-            self._devices[existing] = dev
-        else:
-            self._devices.append(dev)
-        if not self._transferring:
-            self._status_lbl.set_text(
-                f'附近有 {len(self._devices)} 台设备'
-            )
+        if self._transferring or not self._put_device(dev):
+            return GLib.SOURCE_REMOVE
+        self._status_lbl.set_text(f'附近有 {len(self._devices)} 台设备')
         self._canvas.queue_draw()
         return GLib.SOURCE_REMOVE
 
@@ -384,7 +465,7 @@ class DropHubFlowWindow(Gtk.Window):
         if self._closed or self._scan_stop is not stop_ev:
             return GLib.SOURCE_REMOVE
         self._scanning = False
-        self._rescan_btn.set_sensitive(True)
+        self._rescan_btn.set_sensitive(not self._transferring)
         if error and not self._transferring:
             self._status_lbl.set_text(error)
         elif not self._devices and not self._transferring:
@@ -425,11 +506,10 @@ class DropHubFlowWindow(Gtk.Window):
         if dev is None:
             self._status_lbl.set_text(f'未能连接到 {host}:{port}（请检查设备是否打开 LocalSend 与同一局域网）')
         else:
-            existing = next((i for i, d in enumerate(self._devices) if d.fingerprint == dev.fingerprint), None)
-            if existing is not None:
-                self._devices[existing] = dev
-            else:
-                self._devices.append(dev)
+            if not self._put_device(dev):
+                self._status_lbl.set_text('设备过多，请重新扫描')
+                return GLib.SOURCE_REMOVE
+            self._search.set_text('')
             self._ip_toggle.set_active(False)
             self._status_lbl.set_text(f'已添加设备：{dev.alias}（{dev.ip}）· 点击或拖向它即可发送')
             self._canvas.queue_draw()
@@ -559,6 +639,9 @@ class DropHubFlowWindow(Gtk.Window):
 
     def _dispatch(self, device, pin):
         self._transferring = True
+        self._list.set_sensitive(False)
+        self._ip_toggle.set_active(False)
+        self._ip_toggle.set_sensitive(False)
         self._last_device = device
         self._active_device_fp = device.fingerprint
         self._start_tick()
@@ -617,16 +700,19 @@ class DropHubFlowWindow(Gtk.Window):
         elif prog.phase == 'uploading':
             spd = format_transfer_speed(prog.speed_bps)
             idx_txt = f'({prog.file_index}/{prog.file_count}) ' if prog.file_count > 1 else ''
-            self._pbar.set_text(f'{pct:.0f}% · {spd}' if spd else f'{pct:.0f}%')
-            self._status_lbl.set_text(f'正在流转到 {device.alias} {idx_txt}{prog.current_file} · {pct:.1f}%')
+            percent = min(99, int(pct))
+            self._pbar.set_text(f'{percent}% · {spd}' if spd else f'{percent}%')
+            self._status_lbl.set_text(f'发送至 {device.alias} · {idx_txt}{short_hub_title(prog.current_file, 26)}')
         elif prog.phase in ('done', 'rejected', 'cancelled', 'error'):
             self._transferring = False
+            self._list.set_sensitive(True)
+            self._ip_toggle.set_sensitive(True)
             self._cancel_btn.set_visible(False)
             self._rescan_btn.set_sensitive(True)
             if prog.phase == 'done':
                 self._pbar.set_fraction(1.0)
                 self._pbar.set_text('100% · 已完成')
-                self._status_lbl.set_text(f'已流转至 {device.alias} · 100%')
+                self._status_lbl.set_text(f'已发送至 {device.alias}')
                 if self._on_status:
                     self._on_status(f'已通过 LocalSend 流转至 {device.alias}（100%）')
             else:
@@ -655,6 +741,7 @@ class DropHubFlowWindow(Gtk.Window):
             self._layouts[key] = layout
         cr.move_to(round(x - width / 2), round(y - layout.get_pixel_size()[1] / 2))
         PangoCairo.show_layout(cr, layout)
+        cr.new_path()  # Do not connect subsequent arcs to the label origin.
 
     def _on_draw(self, _area, cr: cairo.Context, w: int, h: int):
         dark = self._is_dark()
@@ -767,16 +854,13 @@ class DropHubFlowWindow(Gtk.Window):
                     cr.arc(ox, oy, r_draw + 4.0, start_a, start_a + math.pi * 0.85)
                     cr.stroke()
 
-            # Device badge / percentage inside orb
             cr.set_source_rgba(*fg)
-            if is_active and phase in ('uploading', 'done'):
-                self._label(cr, '100%' if phase == 'done' else f'{pct:.0f}%', ox, oy, 14, 62, True)
-                type_label = '设备'
-            else:
-                type_label = _device_icon(cr, dev, ox, oy)
+            type_label = _device_icon(cr, dev, ox, oy)
             self._label(cr, dev.alias, ox, oy + r_draw + 11, 12, 100, True)
             cr.set_source_rgba(*sub_fg)
-            self._label(cr, dev.device_model or type_label, ox, oy + r_draw + 26, 11, 100)
+            detail = dev.device_model or type_label
+            if detail != dev.alias and len(self._devices) < 5:
+                self._label(cr, detail, ox, oy + r_draw + 26, 11, 100)
 
         # Center File Orb (follows cursor while dragging)
         fcx, fcy = self._drag_xy if self._drag_active else (cx, cy)
@@ -813,9 +897,9 @@ class DropHubFlowWindow(Gtk.Window):
 
         cr.set_source_rgba(1.0, 1.0, 1.0, 0.98)
         if self._transferring and phase == 'uploading':
-            main_lbl, sub_lbl = f'{pct:.0f}%', '传输中'
+            main_lbl, sub_lbl = f'{len(self._paths)} 项', '发送中'
         elif phase == 'done':
-            main_lbl, sub_lbl = '100%', '已发送'
+            main_lbl, sub_lbl = '完成', '已发送'
         elif self._transferring and phase == 'waiting_accept':
             main_lbl, sub_lbl = '等待', '对方确认'
         else:
