@@ -49,13 +49,36 @@ class CenterTest(unittest.TestCase):
         dummy=SimpleNamespace(current_version=lambda:'3.0.0',status=lambda:{'state':{'phase':'staged'}},last_result=lambda:None)
         with patch('maintenance_page.Maintenance',return_value=dummy):
             page=MaintenancePage(lambda _:None)
-            self.assertEqual(page.row.get_subtitle(),'3.0.0')
-            self.assertTrue(page.apply_button.get_sensitive())
-            self.assertFalse(page.rollback_button.get_sensitive())
-            dummy.status=lambda:{'state':{'phase':'applied'}}
-            page.refresh_state()
-            self.assertFalse(page.apply_button.get_sensitive())
-            self.assertTrue(page.rollback_button.get_sensitive())
+            self.assertEqual(page.button.get_label(), '检查更新')
+            self.assertFalse(hasattr(page, 'rollback_button'))
+            self.assertFalse(hasattr(page, 'stage'))
+            win = Gtk.Window()
+            win.set_child(page)
+            win.present()
+            try:
+                page._checked(None, None)
+                self.assertEqual(page.title.get_text(), '已是最新版本')
+                offer = dict(tag='v3.1.0', size=1048576, notes='•  新功能 <test>', token='test')
+                with patch.object(page, '_start') as start:
+                    page._checked(offer, None)
+                    if page.dialog is None:
+                        page._confirm()
+                    page.dialog.response('cancel')
+                    start.assert_not_called()
+                    page._checked(offer, None)
+                    if page.dialog is None:
+                        page._confirm()
+                    page.dialog.response('install')
+                    start.assert_called_once_with(offer)
+                page._event('download', .63)
+                self.assertEqual(page.progress.get_fraction(), .63)
+                page._event('verify', None)
+                self.assertTrue(page.busy)
+                page._event('error', '未能下载')
+                self.assertFalse(page.busy)
+                self.assertEqual(page.button.get_label(), '重试')
+            finally:
+                win.destroy()
     def test_folder_menu_and_path(self):
         self.assertEqual(containing_directory('/tmp/中文 空格.md'), '/tmp')
         self.assertEqual(containing_directory('/foo'), '/')

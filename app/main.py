@@ -53,7 +53,7 @@ NAV_GROUPS = [
     ]),
     ('性能与系统', [
         ('power', '性能与维护', 'battery-good-symbolic'),
-        ('about', '关于', 'help-about-symbolic'),
+        ('about', '软件更新', 'software-update-available-symbolic'),
     ]),
 ]
 NAV_ITEMS = [item for _, items in NAV_GROUPS for item in items]
@@ -74,10 +74,29 @@ SEARCH_ALIASES = {
     'integrations': 'bridge chrome 下载 日历 浏览器',
     'agents': 'mcp codex zcode deepseek',
     'power': '电池 节能 省电',
-    'about': '版本 升级 检查更新 回滚',
+    'about': '关于 版本 升级 检查更新 一键更新 更新内容',
 }
 
 APP_CSS = """
+.lgs-update-card {
+    background-color: @card_bg_color;
+    border-radius: 20px;
+    box-shadow: 0 1px 3px alpha(black, 0.08);
+    padding: 20px;
+}
+.lgs-update-icon {
+    color: @accent_color;
+    padding: 10px;
+    border-radius: 14px;
+    background: alpha(@accent_bg_color, 0.12);
+}
+.lgs-update-action { padding: 8px 22px; }
+.lgs-update-notes {
+    background-color: alpha(@window_fg_color, 0.045);
+    padding: 14px;
+    border-radius: 14px;
+}
+
 .lgs-rail { background-color: alpha(@headerbar_bg_color, 0.65); }
 .lgs-rail list { background: transparent; padding: 0 8px 12px; }
 .lgs-rail row { margin: 1px 0; padding: 0; border-radius: 11px; }
@@ -383,7 +402,7 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
         self._agent_center = None
         self._integration_center = None
         self._lazy_pages = {}
-        for name, title, icon in [('integrations','应用联动','applications-system-symbolic'),('agents','智能体','system-users-symbolic'),('about','关于','help-about-symbolic')]:
+        for name, title, icon in [('integrations','应用联动','applications-system-symbolic'),('agents','智能体','system-users-symbolic'),('about','软件更新','software-update-available-symbolic')]:
             holder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             self._lazy_pages[name] = holder
             self._stack.add_titled(self._wrap_page(holder), name, title).set_icon_name(icon)
@@ -625,7 +644,8 @@ class LiquidGlassWindow(Adw.ApplicationWindow):
                 self._integration_center = IntegrationCenter(self.bridge.settings,self._show_toast)
                 holder.append(self._integration_center)
             else:
-                holder.append(MaintenancePage(self._show_toast))
+                self._updates = MaintenancePage(self._show_toast)
+                holder.append(self._updates)
         if self._integration_center is not None:
             self._integration_center.set_active(page == 'integrations')
         if page == 'agents':

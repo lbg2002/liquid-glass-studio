@@ -30,7 +30,7 @@ def version(value):
     if not m:raise PolicyError('Unsupported version format')
     return tuple(map(int,m.groups()[:3]))+(1 if m[4] is None else 0,int(m[4] or 0))
 
-def latest():
+def latest_release():
     req=urllib.request.Request(API,headers={'Accept':'application/vnd.github+json','User-Agent':'LiquidGlassStudio-update'})
     try:
         with urllib.request.urlopen(req,timeout=8) as response:
@@ -44,7 +44,11 @@ def latest():
     except (OSError,ValueError) as exc:raise PolicyError('GitHub release query failed') from exc
     if not isinstance(data,dict) or data.get('draft') is not False or data.get('prerelease') is not False or not isinstance(data.get('tag_name'),str) or not TAG.fullmatch(data['tag_name']):
         raise PolicyError('No supported stable release tag')
-    return data['tag_name']
+    return data
+
+def latest():
+    release = latest_release()
+    return release['tag_name'] if release else None
 
 class Maintenance:
     def __init__(self,root=ROOT,store=None,release=latest):
@@ -179,7 +183,7 @@ class Maintenance:
     def switch(self,sha):
         self.git('switch','--detach','--no-overwrite-ignore',sha,timeout=60)
         self.compile()
-    def apply(self,expected_target=None):
+    def apply(self,expected_target=None,*,after_switch=None):
         with self.lock(), component_lock(self.store,exclusive=True):
             self.require_quiet()
             state=self._state()
@@ -188,8 +192,11 @@ class Maintenance:
             if version(self.current_version(state['target']))!=version(state['tag']):raise PolicyError('Staged version changed')
             self.require_quiet()
             state['phase']='applying';self._save(state)
-            try:self.switch(state['target'])
-            except PolicyError:
+            try:
+                self.switch(state['target'])
+                if after_switch is not None:
+                    after_switch()
+            except (PolicyError, OSError):
                 # Restore only when no external edits have appeared.
                 if self.clean() in (state['previous'],state['target']):
                     self.switch(state['previous']);state['phase']='staged';self._save(state)
