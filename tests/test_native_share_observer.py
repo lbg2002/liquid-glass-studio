@@ -1,5 +1,8 @@
 """Offline tests: verify no writable character or successful read."""
+import base64
 import contextlib
+import json
+import subprocess
 import importlib.util
 import io
 from pathlib import Path
@@ -37,6 +40,39 @@ class TestObserver(unittest.TestCase):
         props = observer.discovery.payload(b"12", b"lbg-NS01-G2")
         value = props["ScanResponseServiceData"]["0000ffff" + observer.discovery.BASE]
         self.assertEqual(bytes(value)[10:21], b"lbg-NS01-G2")
+
+    def test_public_status_is_stable_and_offsets(self):
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        fixture = "02:11:22:33:44:55"  # Synthetic only, never transmitted.
+        first = observer.build_public_status(fixture)
+        second = observer.build_public_status(fixture)
+        state = json.loads(first)
+        self.assertEqual(set(state), {"state", "key", "mac"})
+        self.assertEqual(state["mac"], fixture)
+        self.assertNotEqual(state["key"], json.loads(second)["key"])
+        public = serialization.load_der_public_key(base64.b64decode(state["key"]))
+        self.assertIsInstance(public.curve, ec.SECP256R1)
+        obs = observer.Observation(first)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(bytes(obs.read({"offset":0})), first)
+            self.assertEqual(bytes(obs.read({"offset":22})), first[22:])
+            self.assertEqual(bytes(obs.read({"offset":len(first)})), b"")
+            with self.assertRaises(observer.InvalidOffset):
+                obs.read({"offset":len(first)+1})
+            with self.assertRaises(observer.Denied):
+                obs.write()
+
+    def test_reject_placeholder_without_disclosure(self):
+        for bad in ("02:00:00:00:00:00", "00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff", ""):
+            with self.assertRaises(ValueError):
+                observer.build_public_status(bad)
+
+    def test_missing_consent_no_live_action(self):
+        result = subprocess.run(["/usr/bin/python3", str(Path(observer.__file__)), "--publish-status"],
+                                capture_output=True, env={"PYTHONDONTWRITEBYTECODE":"1"})
+        self.assertEqual(result.returncode, 2)
+        self.assertIn(b"explicit address disclosure authorization", result.stderr)
 
     def test_denied_without_payload(self):
         observation = observer.Observation()

@@ -65,3 +65,17 @@ timeout --signal=TERM --kill-after=15s 110s env PYTHONDONTWRITEBYTECODE=1 /usr/b
 上游 Rust DeviceInfo 和 CatShare Kotlin DeviceInfo 均需要 state、mac；key 使用 P-256 SPKI DER Base64，CatShare 的 key 缺失/空可能触发明文回退，不允许。mac 预期真实本机 Wi-Fi 接口地址（cattysend receiver.rs 从指定接口读取；回退占位不可作为真实身份），catShare 可选且本次不冒用其版本。即使真实本机地址也不等于可验证身份，不能据此通过 A07。未获得用户明确允许向手机披露本机真实无线接口 MAC 前，禁止返回 DeviceInfo；不替换为伪造地址或空字符串。
 
 新增 docs/ns-review/status-model 独立 Rust crate（不加入产品、无 CLI/网络/设备读取）。复用已有 OpenSSL、serde_json 版本，使用真实随机 P-256 生成 SPKI 公钥，立即丢弃临时私钥以确保此观察用途无法派生会话或解密后续数据；仅返回公开 JSON，地址必须由独立可信来源验证且确认披露，模型本身不访问真实地址。合成测试 3/3：缺披露/地址拒绝、非法/占位拒绝、新鲜合法 EC 公钥和字段结构。命令：`CARGO_TARGET_DIR=/tmp/lbg-ns01-status-build cargo test --offline --locked --manifest-path docs/ns-review/status-model/Cargo.toml`。下一步若用户明确同意真实本机地址披露及手机可能发起 P2P 写入，只考虑短时固定状态 JSON 分段只读，拒绝全部 P2P 写入；不读取其参数、不派生共享密钥、不认证、不组网。需另行核对该接口地址实际所属与披露范围，之后仍需正规安全身份绑定方案才能开启接收。未授权时保持拒绝式探针。
+
+### 第四轮公共 STATUS 响应观察（待明确授权，未实际启动）
+独立 Rust 模型通过后，现有 Python/BlueZ 观察器新增隔离可选模式，使用本机已有 python3-cryptography 的 P-256/SPKI 实现，无需编译或运行服务。默认仍 dry-run；仅同时指定全部三个操作/披露参数及 full-shape 才返回公开状态。一次运行内生成一次新公钥，立即释放临时私钥，不序列化私钥、不建立密钥协议；返回固定 JSON，由 BlueZ 负责 ATT MTU 分帧，按 ReadValue 的 offset 返回剩余字节，越界返回 InvalidOffset。P2P 字节/选项绝不处理、存储或打印，所有 P2P 写入拒绝。
+
+仅在明确授权后，通过只读 nmcli 查询唯一 connected Wi-Fi 接口，核对 sysfs 无线设备，再读取真实当前接口地址到内存；不打印具体 MAC、不在命令行传递、不写入磁盘，不修改网卡。**在最多90秒窗口内，不仅目标荣耀手机，任何成功连接的附近设备都可能读取该真实 Wi-Fi MAC 与本轮公钥。** 本机没有通过公开身份认证来限制读取者，不能保证只向手机披露；未经单独、明确的用户同意不得运行。合成无隐私文件，手机只点新名称 `lbg-NS01-G3` 一次，预期传输失败；P2P 仅计数/有无，不解析、不组网、不接收。
+
+取得明确许可后执行：
+```sh
+timeout --signal=TERM --kill-after=15s 110s env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -u scripts/native-share-gatt-observer.py --observe --full-shape --publish-status --allow-local-wifi-mac-disclosure
+```
+等90秒自然结束，核对三个布尔、退出码及蓝牙/网络资源；不要提前强杀。离线测试 7/7 通过（包含缺授权退出、真实公钥类型、同轮固定状态分段及拒绝），不是实机证据。
+
+### 正规身份绑定资料复核
+[荣耀官方用户指南](https://www.honor.com/global/support/content/en-us15885817/) 说明通过 Bluetooth 发现和 Wi-Fi Direct 传文件，但不提供第三方身份绑定或证书规范。[HONOR DV SDK](https://developer.honor.com/cn/doc/guides/100844) 的公开定位是外设 Camera 硬件能力共享；[鉴权开发流程](https://developer.honor.com/doc/guides/100847) 依赖 IOT SDK 等体系，Camera 场景还注册设备云。不能把这个 SDK 当成无账户的荣耀原生分享协议或身份凭据。查到的官方公开资料未给出原生分享跨 BLE/直连/TLS 的可信绑定方式。继续寻找正规无账户认证规范，例如经过手机原生界面确认的短码/指纹绑定或官方可验证签名；未实测手机真正支持之前不得假设存在，不能替换自签名证书校验或降低 A07 门槛。
