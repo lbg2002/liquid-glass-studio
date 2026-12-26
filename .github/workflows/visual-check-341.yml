@@ -1,0 +1,57 @@
+name: GTK window check 3.4.1
+on:
+  push:
+    branches: [delivery/visual-check-341]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth dbus-x11 fonts-noto-cjk imagemagick
+      - run: |
+          glib-compile-schemas --strict extension/schemas
+          export GSK_RENDERER=cairo GTK_A11Y=none GSETTINGS_BACKEND=memory
+          cat >/tmp/shot.py <<'PY'
+          import sys, subprocess, base64
+          sys.path.insert(0,'app')
+          from unittest.mock import patch
+          from drop_hub_flow import *
+          gi.require_version('Adw','1')
+          from gi.repository import Adw
+          Adw.init()
+          Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
+          with patch.object(DropHubFlowWindow,'_start_scan'):
+              w=DropHubFlowWindow(None,['README.md','install.sh'])
+          w._scan_stop=threading.Event()
+          def add(n):
+              for i in range(len(w._devices), n):
+                  d=LocalSendDevice(str(i)*64,['荣耀手机','工作站','平板','便携笔记本','实验室电脑','备用手机'][i],'192.168.1.23',device_type=['mobile','desktop','tablet','laptop','desktop','mobile'][i])
+                  w._add_device(d,w._scan_stop)
+          add(3)
+          w.present()
+          loop=GLib.MainLoop()
+          def frame(name):
+              box=f'{w.get_width()}x{w.get_height()}+0+0'
+              img=subprocess.check_output(['import','-window','root','-crop',box,'-quality','80','jpg:-'])
+              print('FRAME'+name+base64.b64encode(img).decode(),flush=True)
+          def switch():
+              frame('A')
+              add(6)
+              Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_LIGHT)
+              w._active_device_fp=w._devices[1].fingerprint
+              w._transferring=True
+              w._pbar.set_visible(True)
+              w._on_progress_ui(TransferProgress("uploading",66,66,100,current_file='样本.pdf'),w._devices[1])
+          def finish():
+              frame('B')
+              w.close()
+              loop.quit()
+          GLib.timeout_add(1100,switch)
+          GLib.timeout_add(2200,finish)
+          loop.run()
+          PY
+          dbus-run-session -- xvfb-run -a /usr/bin/python3 /tmp/shot.py
