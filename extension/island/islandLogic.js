@@ -596,6 +596,17 @@ export function idlePillActivity(config = {}, weather = null) {
 // Presentation only: preserve real activity IDs, actions and selection.
 export const ISLAND_STACK_SIDE_PADDING = 22;
 
+// Budget in logical pixels, independent of the filename and last meter allocation.
+export function fileCardLayout(activity, cardWidth) {
+    const download = Boolean(activity?.folderPath);
+    const fileCard = download || activity?.actions?.some(a => a.id === 'open-shot-dir');
+    return {
+        download,
+        compact: Boolean(fileCard && cardWidth < 460),
+        hideTag: Boolean(fileCard && cardWidth < 400),
+    };
+}
+
 // The existing card-width setting denotes the standard surface including its
 // one-pixel rims. Use the same logical width for every popup card, whatever
 // its content or glass style, and only shrink it for the actual target area.

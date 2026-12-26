@@ -21,7 +21,7 @@ import {
     idleSignatureColor,
     selectPrimaryActivity,
     agentPillPresentation,
-    isSingleProgressCard, agentProgressValue, hasDuplicateAgentTrack, islandPopupGeometry,
+    isSingleProgressCard, agentProgressValue, hasDuplicateAgentTrack, islandPopupGeometry, fileCardLayout,
     islandBounds, islandAnchor, syncProgressVisuals,
     selectToastActivities,
     shouldRelocateClock,
@@ -390,6 +390,15 @@ for (const [setting,monitor,scale,card,outer] of [
     assert(bounds.cardW === card && bounds.overlayW === outer && outer * scale <= monitor - 16,
         'common popup width / actual monitor bound ' + monitor + '/' + scale + ':' + setting);
 }
+const downloadCard = {folderPath:'/downloads', title:'LensFlow-Full-0.5.4-ARM64.apk.' + '8'.repeat(100)};
+for (const [width, compact, hideTag] of [[640,false,false],[460,false,false],[459,true,false],
+    [400,true,false],[360,true,true],[308,true,true],[640,false,false]]) {
+    const layout = fileCardLayout(downloadCard, width);
+    assert(layout.download && layout.compact === compact && layout.hideTag === hideTag,
+        'download layout after resize ' + width);
+}
+assert(fileCardLayout({actions:[{id:'open-shot-dir'}]},360).compact, 'three screenshot buttons');
+assert(!fileCardLayout({kind:'notification'},360).hideTag, 'retain notification source');
 print('SHARED_POPUP_GEOMETRY_OK');
 
 assert(resolveAutomationOverrides({islandFocusApps:'Wps, Code'},{focusIds:['code']}).suppressNonCriticalToast,'focus case');
@@ -513,4 +522,6 @@ import {RenderQueue} from '../extension/island/renderQueue.js';
     assert(writes === 8, 'only fill knob and text changed');
     syncProgressVisuals(rec, 320, .51, '');
     assert(writes === 11 && !rec.timeLabel.visible, 'resize and hide time');
+    syncProgressVisuals(rec, 146, 1, '');
+    assert(rec.trackWidth === 146 && rec.filledWidth === 146, 'shrink meter when file actions appear');
 }

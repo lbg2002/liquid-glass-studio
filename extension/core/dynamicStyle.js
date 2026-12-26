@@ -405,7 +405,13 @@ export class DynamicStyle {
     opacity: 0.90;
 }
 
-.ls-island-mini-action { height: 36px; padding: 0 15px; }
+.ls-island-mini-action { height: 36px; padding: 0 10px; }
+.ls-island-inline-actions { spacing: 4px; }
+.ls-file-compact .ls-island-card-inner { padding: 10px 10px; spacing: 8px; }
+.ls-file-compact .ls-island-card-icon-btn, .ls-file-compact .ls-island-card-art {
+    width: 36px; height: 36px; min-width: 36px; min-height: 36px;
+}
+.ls-file-compact .ls-island-mini-action { padding: 0 7px; font-size: ${Math.min(15, Math.max(13, cardFontPx - 3))}px; }
 .ls-agent-option { min-height: 34px; padding: 5px 9px; }
 
 .ls-island-mini-action, .ls-agent-option {

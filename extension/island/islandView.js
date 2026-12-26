@@ -22,7 +22,7 @@ import {
     pushToastId,
     resolveIslandCardStyle,
     selectToastActivities,
-    isSingleProgressCard, agentProgressValue, hasDuplicateAgentTrack, islandPopupGeometry,
+    isSingleProgressCard, agentProgressValue, hasDuplicateAgentTrack, islandPopupGeometry, fileCardLayout,
     islandBounds, islandAnchor, syncProgressVisuals,
 } from './islandLogic.js';
 import {buildProgressCard, buildPillMeter, fitManagedText} from './agentProgressUi.js';
@@ -813,6 +813,9 @@ export class IslandView {
         const progressHit = new St.Widget({
             layout_manager: new Clutter.FixedLayout(),
             style_class: 'ls-island-mini-progress-hit',
+            // FixedLayout must not request the previous track width when actions appear.
+            min_width: 0,
+            natural_width: 0,
             reactive: true,
             track_hover: true,
             x_expand: true,
@@ -950,7 +953,7 @@ export class IslandView {
         mediaBox.add_child(nextBtn);
 
         const actionsBox = new St.BoxLayout({
-            style_class: 'ls-island-card-right',
+            style_class: 'ls-island-card-right ls-island-inline-actions',
             y_align: Clutter.ActorAlign.CENTER,
             visible: false,
         });
@@ -1452,6 +1455,12 @@ export class IslandView {
             if (rec.adaptive) {
                 btn.x_expand = true;
                 this._wrapManagedButton(btn);
+            } else if (/^[\p{Script=Han}]{1,4}$/u.test(item.label)) {
+                // Let the title yield first. Keep arbitrary long app labels shrinkable.
+                const child = btn.get_child();
+                const text = child?.clutter_text ?? child;
+                if (text instanceof Clutter.Text)
+                    text.ellipsize = Pango.EllipsizeMode.NONE;
             }
             btn.connect('clicked', () => {
                 const target = rec.activity;
@@ -2114,6 +2123,20 @@ export class IslandView {
                 // cannot introduce a 2px discrepancy between two card types.
                 rec.root.set_width(actorWidth);
                 rec.assignedWidth = actorWidth;
+            }
+            if (!rec.adaptive && !rec.progressRow) {
+                const layout = fileCardLayout(rec.activity, cardW);
+                if (layout.compact !== rec.last.compactFile) {
+                    rec.last.compactFile = layout.compact;
+                    if (layout.compact) rec.root.add_style_class_name('ls-file-compact');
+                    else rec.root.remove_style_class_name('ls-file-compact');
+                }
+                if (layout.download !== rec.last.fileTitle) {
+                    rec.last.fileTitle = layout.download;
+                    rec.titleLabel.clutter_text.ellipsize = layout.download
+                        ? Pango.EllipsizeMode.MIDDLE : Pango.EllipsizeMode.END;
+                }
+                rec.tagLabel.visible = Boolean(rec.last.tag) && !layout.hideTag;
             }
             if (rec.progressRow) {
                 if (cardW < 480) rec.root.add_style_class_name('ls-transfer-narrow');
