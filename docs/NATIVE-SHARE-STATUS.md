@@ -130,3 +130,13 @@ PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 tests/test_native_share_observer.py
 timeout --signal=TERM --kill-after=15s 110s env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -u scripts/native-share-gatt-observer.py --observe --full-shape --publish-status --allow-local-wifi-mac-disclosure --classify-request-shape --allow-request-shape-observation
 ```
 不变更配置，不组网，不接收。结束核对输出、进程、广告清理及原网络。若证实已知字段形状仍没有可验证独立身份/签名/证书绑定，不能把后续真实接收当作已解锁，必须正规认证证据；未知字段也不能视为认证支持。
+
+## 第五轮 G4 实机结果及阻塞定位
+2026-12-26 17:35 JST（08:35 UTC）首次尝试因 lbg WLAN 禁用而退出，未披露地址。17:37 JST 用户手动开启无线并保留有线，负责人重启获授权的 c4ef505 观察器并 READY；17:38:49 JST 用户报告发送失败。观察器自然退出0，STATUS/P2P 两项均 true，shape_result=FormatRejected，ciphertext_shape=false，public_key_present=false，public_key_valid=false，unknown_fields=false，explicit_cleanup=true。08:39:40 UTC 核查无探针进程、ActiveInstances=0、有线与Wi-Fi connected、P2P disconnected。此轮仅证明荣耀原生真实写入的首个交付给观察器的请求没有通过严格参考外层结构，未记录请求原文、字段内容、长度、选项或地址，不能回溯重判。尤其四个 false 可能是解析提前失败的默认值，不证明没有密文、公钥或扩展。
+
+### 编码与分段定位
+- 固定 cattysend 发送端 crates/cattysend-core/src/ble/client.rs：返回 STATUS 转 JSON，构造 P2pInfo，serde_json 序列化后一次 API WriteType::WithResponse；看不到显式应用层长度前缀或自行组装分段。接收端处理完整 JSON。底层 btleplug/驱动仍可执行 ATT 长写。
+- 固定 CatShare 发送端 services/P2pSenderService.kt:413–449：请求 MTU512 后读 STATUS，Kotlin 序列化 P2pInfo 为 UTF-8 JSON，再把 DataByteArray 交给 Nordic BLE client 1.3.1 write；未见应用层前缀。不能由 API 一次调用推断每个 ATT 包或荣耀实现相同。
+- BlueZ 5.85 官方 [gatt-server.c](https://github.com/bluez/bluez/blob/5.85/src/shared/gatt-server.c) 的 prep_write_cb/store_prep_data/exec_next_prep_write：Prepare 检查可以是空值，连续同属性 offset 在服务端聚合，Execute 将聚合后数据转交属性；[gatt-database.c](https://github.com/bluez/bluez/blob/5.85/src/gatt-database.c) 的 chrc_write_cb/append_options：仅特定条件下发送预授权 WriteValue，公开 offset、prepare-authorize、mtu 等选项。本探针未声明 authorize，标准连续长写理论上主要收到聚合后值；因此不能简单把 FormatRejected 一概归因于 ATT 分段。应用层分段、不同编码、转义字符串、JSON字段类型或版本差异均未排除。当前形状含 write-without-response 时 BlueZ 可能先给 ATT 层成功结果，D-Bus 回调仍拒绝且本探针绝不处理组网；不能宣称手机收到明确 ATT 拒绝。
+- 下一步若确要诊断，可仅增加固定的首帧分类（空/超限、非UTF8、无对象开头、JSON EOF、语法错误、完整对象）及匿名 prepare-authorization/非零 offset/MTU边界布尔，不记录具体数据、数值、地址或未知字段名。不累计片段、不模拟认证或主动回应任何写入。新增 classify_framing 仅 Rust 离线模型，16/16 合成核心与 CLI 测试通过；未接入活体探针，不要求用户再操作。即使完整JSON或外部认证字段存在，也不能证明可靠身份绑定。现有实验已经证实发现→STATUS→P2P调用，反复观察不能解决安全协议来源问题。
+- 此后真正进入收发需要一条正规、目标荣耀支持、可验证的一次性认证路径及安全无线参数/传输端点绑定规范；如果官方无公开路径、无法进行对照的授权测试，则 NS-01 保持 BLOCKED。优先同厂家支持确认原生离线互传协议的公开文档、合法授权 SDK 或可验证的互操作测试条件；不能用私有身份模拟、关闭证书校验、用户明文口令交换或额外手机软件改变目标。现有正式 LocalSend 保留，双协议实验不接运行时。

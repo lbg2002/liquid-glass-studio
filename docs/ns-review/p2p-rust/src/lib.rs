@@ -523,3 +523,55 @@ mod tests {
         }
     }
 }
+
+/// Offline diagnostic for first-frame errors. Never accepts, extracts or echoes
+/// a value. An incomplete object is not proof of ATT fragmentation; callers
+/// would need independently observed prepare/offset metadata to support it.
+#[derive(Debug, PartialEq, Eq)]
+pub enum FirstFrame {
+    EmptyOrOversize,
+    NotUtf8,
+    NotObjectPrefix,
+    JsonEof,
+    JsonInvalid,
+    CompleteJsonObject,
+}
+pub fn classify_framing(input: Zeroizing<Vec<u8>>) -> FirstFrame {
+    if input.is_empty() || input.len() > MAX_WIRE {
+        return FirstFrame::EmptyOrOversize;
+    }
+    if std::str::from_utf8(&input).is_err() {
+        return FirstFrame::NotUtf8;
+    }
+    if input.iter().copied().find(|b| !matches!(b,b' '|b'\r'|b'\n'|b'\t')) != Some(b'{') {
+        return FirstFrame::NotObjectPrefix;
+    }
+    match serde_json::from_slice::<IgnoredAny>(&input) {
+        Ok(_) => FirstFrame::CompleteJsonObject,
+        Err(e) if e.is_eof() => FirstFrame::JsonEof,
+        Err(_) => FirstFrame::JsonInvalid,
+    }
+}
+
+#[cfg(test)]
+mod framing_tests {
+    use super::*;
+    fn classify(b:&[u8])->FirstFrame { classify_framing(Zeroizing::new(b.to_vec())) }
+    #[test] fn framing_diagnostics_are_nonidentifying() {
+        assert_eq!(classify(b""),FirstFrame::EmptyOrOversize);
+        assert_eq!(classify(&[b'x';4097]),FirstFrame::EmptyOrOversize);
+        assert_eq!(classify(&[0xff,0x01]),FirstFrame::NotUtf8);
+        assert_eq!(classify(b"\x00\x01{}"),FirstFrame::NotObjectPrefix);
+        assert_eq!(classify(b"{\"fixture\":"),FirstFrame::JsonEof);
+        assert_eq!(classify(b"{\"fixture\":}"),FirstFrame::JsonInvalid);
+        assert_eq!(classify(b"{\"unknown\":\"do-not-echo\"}"),FirstFrame::CompleteJsonObject);
+        assert_eq!(classify(b"{\"nested\":{\"x\":[1,true]}}"),FirstFrame::CompleteJsonObject);
+    }
+    #[test] fn complete_json_is_not_known_schema() {
+        let input=b"{\"unknown\":\"fixture\"}";
+        assert_eq!(classify(input),FirstFrame::CompleteJsonObject);
+        // This classification cannot authorize anything, independently of framing.
+        assert_eq!(ShapeWindow::new(false,vec![]).classify(Zeroizing::new(input.to_vec())),
+            Candidate::Unarmed);
+    }
+}
