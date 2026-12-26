@@ -1,102 +1,186 @@
-"""Explicit update and rollback through a one-shot helper after GTK exits."""
+"""Single-confirmation software update surface for Liquid Shell."""
+import json
+from pathlib import Path
 import threading
-from gi.repository import Adw,Gtk,GLib
+
+from gi.repository import Adw, GLib, Gtk, Pango
 from liquid_island.maintenance import Maintenance
-from liquid_island.policy import PolicyError
+from liquid_island import software_update as updates
+
+
 class MaintenancePage(Gtk.Box):
-    def __init__(self,toast):
-        super().__init__(orientation=Gtk.Orientation.VERTICAL,spacing=18)
-        self.toast=toast;self.manager=Maintenance();self.busy=False;self.reviewed_tag=None
-        group=Adw.PreferencesGroup(title='关于 Liquid Shell',description='仅主动检查正式版本；候选版本不会自动安装')
-        self.row=Adw.ActionRow(title='当前版本')
-        try:self.row.set_subtitle(self.manager.current_version())
-        except (OSError,ValueError,PolicyError):self.row.set_subtitle('无法读取版本')
-        group.add(self.row)
-        row=Adw.ActionRow(title='检查正式更新',subtitle='通过 GitHub 查询，不进行后台轮询')
-        self.check=Gtk.Button(label='检查更新',valign=Gtk.Align.CENTER);self.check.connect('clicked',lambda *_:self.run('check'));row.add_suffix(self.check);group.add(row)
-        row=Adw.ActionRow(title='暂存正式更新',subtitle='获取明确版本，不修改当前运行代码')
-        self.stage=Gtk.Button(label='暂存更新',valign=Gtk.Align.CENTER);self.stage.set_sensitive(False);self.stage.connect('clicked',lambda *_:self.confirm());row.add_suffix(self.stage);group.add(row)
-        self.append(group)
-        actions=Adw.PreferencesGroup(title='安装与回滚',description='请先关闭中转站和智能体。确认后退出设置并禁用扩展；完成后注销重新登录。')
-        row=Adw.ActionRow(title='安装已暂存版本')
-        self.apply_button=Gtk.Button(label='安装更新',valign=Gtk.Align.CENTER)
-        self.apply_button.add_css_class('suggested-action')
-        self.apply_button.connect('clicked',lambda *_:self.confirm_switch('apply'))
-        row.add_suffix(self.apply_button);actions.add(row)
-        row=Adw.ActionRow(title='恢复上一个版本')
-        self.rollback_button=Gtk.Button(label='回滚',valign=Gtk.Align.CENTER)
-        self.rollback_button.connect('clicked',lambda *_:self.confirm_switch('rollback'))
-        row.add_suffix(self.rollback_button);actions.add(row)
-        self.result_row=Adw.ActionRow(title='上次维护结果',subtitle='暂无记录')
-        actions.add(self.result_row);self.append(actions)
-        self.refresh_state()
-        instructions=Adw.PreferencesGroup(title='应用更新 / 回滚',description='关闭设置、中转站和本地智能体后，在终端执行。保留当前工作区与用户配置；如有未提交修改则拒绝。')
-        for label,cmd in [('禁用扩展','gnome-extensions disable liquid-glass-studio@lbg2002.github.io'),('应用暂存版本','liquid-agent maintenance apply --confirm'),('恢复上一版本','liquid-agent maintenance rollback --confirm')]:
-            row=Adw.ActionRow(title=label,subtitle=cmd)
-            button=Gtk.Button(icon_name='edit-copy-symbolic',valign=Gtk.Align.CENTER);button.set_tooltip_text('复制命令')
-            button.connect('clicked',lambda *_,s=cmd:self.get_clipboard().set(s));row.add_suffix(button);instructions.add(row)
-        self.append(instructions)
-    def refresh_state(self):
-        self.apply_button.set_sensitive(False);self.rollback_button.set_sensitive(False)
+    def __init__(self, toast):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=24)
+        self.manager = Maintenance()
+        self.busy = False
+        self.offer = None
+        self.dialog = None
+        self.process = None
+
+        clamp = Adw.Clamp(maximum_size=580, tightening_threshold=420)
+        self.append(clamp)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
+        clamp.set_child(content)
+
+        hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=16)
+        icon = Path(__file__).resolve().parents[1]/'assets/io.github.lbg2002.LiquidGlassStudio.svg'
+        hero.append(Gtk.Image(file=str(icon), pixel_size=96, margin_bottom=6))
+        hero.append(Gtk.Label(label='Liquid Shell', css_classes=['title-1']))
         try:
-            state=self.manager.status()['state']
-            if state:
-                self.apply_button.set_sensitive(state['phase']=='staged')
-                self.rollback_button.set_sensitive(state['phase'] in ('applied','applying','rolling-back'))
-            last=self.manager.last_result()
-            if last:self.result_row.set_subtitle(('待完成：' if last.get('pending') else '成功：' if last['ok'] else '失败：')+last['message'])
-        except (OSError,ValueError,PolicyError,KeyError) as exc:self.result_row.set_subtitle(str(exc))
-    def confirm_switch(self,action):
-        if self.busy:return
+            current = '版本 ' + self.manager.current_version()
+        except Exception:
+            current = '无法读取版本'
+        hero.append(Gtk.Label(label=current, css_classes=['dim-label', 'numeric']))
+        content.append(hero)
+
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, css_classes=['lgs-update-card'])
+        content.append(card)
+        line = Gtk.Box(spacing=14)
+        card.append(line)
+        self.symbol = Gtk.Image(icon_name='software-update-available-symbolic', pixel_size=23,
+                                css_classes=['lgs-update-icon'])
+        self.symbol.set_valign(Gtk.Align.CENTER)
+        line.append(self.symbol)
+        self.spinner = Gtk.Spinner(visible=False, width_request=40)
+        line.append(self.spinner)
+        info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4,
+                       hexpand=True, valign=Gtk.Align.CENTER)
+        self.title = Gtk.Label(xalign=0, wrap=True, css_classes=['heading'])
+        self.detail = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
+                                css_classes=['dim-label', 'caption'])
+        info.append(self.title)
+        info.append(self.detail)
+        line.append(info)
+        self.progress = Gtk.ProgressBar(visible=False)
+        card.append(self.progress)
+        self.button = Gtk.Button(label='检查更新', halign=Gtk.Align.END,
+                                 css_classes=['pill', 'suggested-action', 'lgs-update-action'])
+        self.button.connect('clicked', self._clicked)
+        self.button.set_valign(Gtk.Align.CENTER)
+        line.append(self.button)
+        self._show('软件更新', '获取最新正式版和更新内容。')
         try:
-            state=self.manager.status()['state']
-            if not state:raise PolicyError('没有暂存版本')
-            target=state['target']
-        except (OSError,ValueError,PolicyError) as exc:self.toast(str(exc));return
-        dialog=Adw.MessageDialog(transient_for=self.get_root(),heading='安装更新' if action=='apply' else '恢复上个版本',
-            body='请确认已关闭中转站和智能体。将退出设置、禁用扩展并切换版本；不会自动重启 GNOME。完成后重新打开设置查看结果，再注销登录并启用扩展。')
-        dialog.add_response('cancel','取消');dialog.add_response('apply','确认并退出');dialog.set_close_response('cancel')
-        def response(_,choice):
-            if choice!='apply':return
-            if self.busy:return
-            self.busy=True
-            self.apply_button.set_sensitive(False);self.rollback_button.set_sensitive(False)
-            self.check.set_sensitive(False);self.stage.set_sensitive(False)
-            def finish(process,error):
-                self.busy=False
-                if error:
-                    self.check.set_sensitive(True);self.refresh_state();self.toast(error)
+            result = self.manager.last_result()
+            if result and not result.get('pending') and result.get('tag'):
+                if result.get('ok'):
+                    self._show('已完成更新', '已安装 ' + result['tag'], icon='emblem-ok-symbolic')
                 else:
-                    # Retain the child's stdin pipe until the application exits.
-                    self._update_process=process
-                    self.get_root().get_application().quit()
-                return GLib.SOURCE_REMOVE
-            def work():
-                try:process=self.manager.launch_ui(action,target);error=None
-                except (OSError,ValueError,PolicyError) as exc:process=None;error=str(exc)
-                GLib.idle_add(finish,process,error)
-            threading.Thread(target=work,daemon=True).start()
-        dialog.connect('response',response);dialog.present()
-    def confirm(self):
-        dialog=Adw.MessageDialog(transient_for=self.get_root(),heading='暂存正式版本',body='暂存 '+str(self.reviewed_tag)+'。仅获取该正式标签，不切换当前代码。')
-        dialog.add_response('cancel','取消');dialog.add_response('apply','暂存')
-        dialog.connect('response',lambda _,choice:self.run('stage') if choice=='apply' else None);dialog.present()
-    def run(self,action):
-        if self.busy:return
-        self.busy=True;self.check.set_sensitive(False);self.stage.set_sensitive(False)
-        self.apply_button.set_sensitive(False);self.rollback_button.set_sensitive(False)
-        def finish(result,error):
-            self.busy=False;self.check.set_sensitive(True)
-            if error:self.toast(error)
-            elif action=='check':
-                self.reviewed_tag=result['latest'] if result['available'] else None
-                self.stage.set_sensitive(result['available'])
-                self.toast('发现正式版本 '+result['latest'] if result['available'] else '暂无更新的正式版本')
-            else:self.toast('已暂存 '+result['tag']+'，可点击安装更新')
-            self.refresh_state()
-            return GLib.SOURCE_REMOVE
-        def work():
-            try:result=self.manager.stage(self.reviewed_tag) if action=='stage' else self.manager.check();error=None
-            except (OSError,ValueError,PolicyError) as exc:result=None;error=str(exc)
-            GLib.idle_add(finish,result,error)
-        threading.Thread(target=work,daemon=True).start()
+                    self._error(result['message'])
+        except (OSError, ValueError, RuntimeError, KeyError):
+            pass
+
+    def _show(self, title, detail, action='检查更新', icon='software-update-available-symbolic'):
+        self.busy = action is None
+        self.title.set_text(title)
+        self.detail.set_text(detail)
+        self.symbol.set_from_icon_name(icon)
+        self.symbol.set_visible(not self.busy)
+        self.spinner.set_visible(self.busy)
+        self.spinner.set_spinning(self.busy)
+        self.button.set_visible(not self.busy)
+        self.button.set_sensitive(not self.busy)
+        if action:
+            self.button.set_label(action)
+        self.progress.set_visible(False)
+
+    def _error(self, message):
+        self.offer = None
+        self._show('更新未完成', message, '重试', 'dialog-warning-symbolic')
+
+    def _clicked(self, *_):
+        if self.busy or self.dialog:
+            return
+        if self.offer:
+            self._confirm()
+            return
+        self._show('正在检查更新…', '正在获取正式版本信息', None)
+
+        def check():
+            try:
+                GLib.idle_add(self._checked, updates.check(self.manager), None)
+            except Exception as exc:
+                GLib.idle_add(self._checked, None, updates.message(exc))
+        threading.Thread(target=check, daemon=True).start()
+
+    def _checked(self, offer, error):
+        if error:
+            self._error(error)
+        elif not offer:
+            now = GLib.DateTime.new_now_local().format('%H:%M')
+            self._show('已是最新版本', '上次检查  ' + now, '重新检查', 'emblem-ok-symbolic')
+        else:
+            self.offer = offer
+            size = GLib.format_size(offer['size'])
+            self._show('发现新版本 ' + offer['tag'], '正式版  ·  ' + size, '查看更新')
+            if self.get_mapped():
+                self._confirm()
+        return False
+
+    def _confirm(self):
+        offer = self.offer
+        dialog = self.dialog = Adw.AlertDialog(
+            heading='更新至 ' + offer['tag'].removeprefix('v'),
+            body='Liquid Shell  ·  ' + GLib.format_size(offer['size']))
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                    propagate_natural_height=True, max_content_height=220)
+        notes = Gtk.Label(label=offer['notes'], xalign=0, selectable=False, wrap=True,
+                          max_width_chars=38, wrap_mode=Pango.WrapMode.WORD_CHAR,
+                          css_classes=['lgs-update-notes'])
+        scroll.set_child(notes)
+        content.append(scroll)
+        content.append(Gtk.Label(label='确认后将在后台下载。安装时设置窗口会关闭，完成后会通知你。',
+                                 xalign=0, wrap=True, max_width_chars=38,
+                                 css_classes=['dim-label', 'caption']))
+        dialog.set_extra_child(content)
+        dialog.add_response('cancel', '稍后')
+        dialog.add_response('install', '立即更新')
+        dialog.set_response_appearance('install', Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_close_response('cancel')
+
+        def respond(_, choice):
+            if self.dialog is not dialog:
+                return
+            self.dialog = None
+            if choice == 'install' and not self.busy:
+                self._start(offer)
+            elif choice != 'install':
+                # Always refresh on the next check, including after a newer release.
+                self.offer = None
+                self.button.set_label('检查更新')
+        dialog.connect('response', respond)
+        dialog.present(self.get_root())
+
+    def _start(self, offer):
+        self._show('正在下载 ' + offer['tag'], '可以继续使用其他应用。', None)
+
+        def watch():
+            try:
+                child = updates.launch(self.manager, offer)
+                self.process = child
+                for line in child.stdout:
+                    event, data = json.loads(line)
+                    GLib.idle_add(self._event, event, data)
+                    if event in ('ready', 'error', 'done'):
+                        return
+                GLib.idle_add(self._error, '后台更新已停止，请重试。')
+            except Exception as exc:
+                GLib.idle_add(self._error, updates.message(exc))
+        threading.Thread(target=watch, daemon=True).start()
+
+    def _event(self, event, data):
+        if event == 'download':
+            self.progress.set_fraction(data)
+            self.progress.set_visible(True)
+            self.detail.set_text(f'已下载 {int(data * 100)}%')
+        elif event == 'verify':
+            self._show('正在校验更新…', '正在核对安装包和版本。', None)
+        elif event == 'ready':
+            self._show('正在安装…', '安装完成后会通知你。', None)
+            # Retain the helper's stdin until the GTK process exits and releases its lease.
+            root = self.get_root()
+            if root and root.get_application():
+                root.get_application().quit()
+        elif event == 'error':
+            self._error(data)
+        return False

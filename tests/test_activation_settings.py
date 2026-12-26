@@ -69,6 +69,10 @@ with patch.object(main.LiquidGlassWindow, '_refresh_telemetry'), \
         win._refresh_all_ui()
         assert win._stack.get_transition_duration() == 0
         assert win._preview_revealer.get_transition_duration() == 0
+        win._search.set_text('一键更新')
+        win._first_result()
+        assert win._stack.get_visible_child_name() == 'about'
+        assert win._updates.button.get_label() == '检查更新'
         print('SETTINGS_NAVIGATION_OK')
     finally:
         win._on_close_request(win)
