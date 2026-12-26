@@ -140,3 +140,14 @@ timeout --signal=TERM --kill-after=15s 110s env PYTHONDONTWRITEBYTECODE=1 /usr/b
 - BlueZ 5.85 官方 [gatt-server.c](https://github.com/bluez/bluez/blob/5.85/src/shared/gatt-server.c) 的 prep_write_cb/store_prep_data/exec_next_prep_write：Prepare 检查可以是空值，连续同属性 offset 在服务端聚合，Execute 将聚合后数据转交属性；[gatt-database.c](https://github.com/bluez/bluez/blob/5.85/src/gatt-database.c) 的 chrc_write_cb/append_options：仅特定条件下发送预授权 WriteValue，公开 offset、prepare-authorize、mtu 等选项。本探针未声明 authorize，标准连续长写理论上主要收到聚合后值；因此不能简单把 FormatRejected 一概归因于 ATT 分段。应用层分段、不同编码、转义字符串、JSON字段类型或版本差异均未排除。当前形状含 write-without-response 时 BlueZ 可能先给 ATT 层成功结果，D-Bus 回调仍拒绝且本探针绝不处理组网；不能宣称手机收到明确 ATT 拒绝。
 - 下一步若确要诊断，可仅增加固定的首帧分类（空/超限、非UTF8、无对象开头、JSON EOF、语法错误、完整对象）及匿名 prepare-authorization/非零 offset/MTU边界布尔，不记录具体数据、数值、地址或未知字段名。不累计片段、不模拟认证或主动回应任何写入。新增 classify_framing 仅 Rust 离线模型，16/16 合成核心与 CLI 测试通过；未接入活体探针，不要求用户再操作。即使完整JSON或外部认证字段存在，也不能证明可靠身份绑定。现有实验已经证实发现→STATUS→P2P调用，反复观察不能解决安全协议来源问题。
 - 此后真正进入收发需要一条正规、目标荣耀支持、可验证的一次性认证路径及安全无线参数/传输端点绑定规范；如果官方无公开路径、无法进行对照的授权测试，则 NS-01 保持 BLOCKED。优先同厂家支持确认原生离线互传协议的公开文档、合法授权 SDK 或可验证的互操作测试条件；不能用私有身份模拟、关闭证书校验、用户明文口令交换或额外手机软件改变目标。现有正式 LocalSend 保留，双协议实验不接运行时。
+
+## 第三参考实现 mtapy 与 G5 诊断准备（未运行）
+[mtapy/官方资料独立审计](ns-review/NS01-MTAPY-AUDIT.md) 证实 GPL-3.0 的公开 macOS 参考实现存在未定义 JSON 前导字节的处理启发式，是 G4 分类失败的具体新假说，但未提供荣耀实证，而且固定IV无认证、TLS完全跳过校验、可能记录口令、反向发送未实现，不能复制或实际使用。
+
+G5 保持前三轮已经实证的完整 GATT shape (read STATUS + P2P write/write-without-response) 与 G4 许可、相同一次匿名管道、4KiB上限、不累积片段和全部拒绝。只添加首个回调明确匿名元数据类别 write_type=request/command/reliable/unknown、prepare_authorize=true/false、write_offset=absent/zero/nonzero；不记录真实 device、地址、MTU、偏移数值、字节长度或载荷。Rust 诊断区分 NotUtf8 / JsonIncomplete / JsonMalformed / JsonNonObject / JsonObjectSchemaMismatch / JsonObjectReferenceShape 等；可在≤16字节前导后出现完整JSON时仅注明 prefixed_json_candidate=true，尾部字段类型检查只返回布尔，原始请求始终拒绝。这些结果不能视为接受前缀、实际加密、身份认证或传输。key_member_present 表示键存在，即使值为null；各布尔仍受语法解析与类型限制，有些false代表无法确认。
+
+Rust核心及CLI/ATT等30/30、实际子进程合成Python12/12通过，已编译新二进制。只在负责人审阅且目标用户再次明确同意本机无线MAC短时披露及一次外层内存分类（可能包含临时口令/地址，不记录/解密/组网，底层副本不可保证全部即时清零）后可执行：
+```sh
+timeout --signal=TERM --kill-after=15s 110s env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -u scripts/native-share-gatt-observer.py --observe --full-shape --publish-status --allow-local-wifi-mac-disclosure --classify-request-shape --allow-request-shape-observation --diagnose-framing
+```
+新名称 lbg-NS01-G5，合成文件点击一次，预期失败。保持 GATT flags 不变；不以 write-only 或 authorize 同时引入额外变量，不更改系统网络。等待自然退出，核对三项元数据/诊断，以及清理与原网络。若用户不愿继续，G4及既有证据已足够确认部分发现/协商能力，不能宣称收件。没有正规跨协议身份认证证据，NS01与A07持续 BLOCKED，不发布。

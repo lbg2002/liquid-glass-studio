@@ -532,6 +532,7 @@ pub enum FirstFrame {
     EmptyOrOversize,
     NotUtf8,
     NotObjectPrefix,
+    PrefixedJsonCandidate,
     JsonEof,
     JsonInvalid,
     CompleteJsonObject,
@@ -539,6 +540,15 @@ pub enum FirstFrame {
 pub fn classify_framing(input: Zeroizing<Vec<u8>>) -> FirstFrame {
     if input.is_empty() || input.len() > MAX_WIRE {
         return FirstFrame::EmptyOrOversize;
+    }
+    // Distinguish possible short binary framing, without stripping any prefix
+    // for acceptance. Only a bounded 16-byte prefix and syntactically complete
+    // JSON tail are considered; the value/offset are never returned.
+    if let Some(i) = input.iter().take(17).position(|v| *v == b'{') {
+        if i > 0 && input[..i].iter().any(|v| !matches!(v,b' '|b'\r'|b'\n'|b'\t')) &&
+            serde_json::from_slice::<IgnoredAny>(&input[i..]).is_ok() {
+            return FirstFrame::PrefixedJsonCandidate;
+        }
     }
     if std::str::from_utf8(&input).is_err() {
         return FirstFrame::NotUtf8;
@@ -561,7 +571,9 @@ mod framing_tests {
         assert_eq!(classify(b""),FirstFrame::EmptyOrOversize);
         assert_eq!(classify(&[b'x';4097]),FirstFrame::EmptyOrOversize);
         assert_eq!(classify(&[0xff,0x01]),FirstFrame::NotUtf8);
-        assert_eq!(classify(b"\x00\x01{}"),FirstFrame::NotObjectPrefix);
+        assert_eq!(classify(b"\x00\x01{}"),FirstFrame::PrefixedJsonCandidate);
+        assert_eq!(classify(b"\xff\x00{\"fixture\":1}"),FirstFrame::PrefixedJsonCandidate);
+        assert_eq!(classify(b"prefix{"),FirstFrame::NotObjectPrefix);
         assert_eq!(classify(b"{\"fixture\":"),FirstFrame::JsonEof);
         assert_eq!(classify(b"{\"fixture\":}"),FirstFrame::JsonInvalid);
         assert_eq!(classify(b"{\"unknown\":\"do-not-echo\"}"),FirstFrame::CompleteJsonObject);
@@ -575,3 +587,5 @@ mod framing_tests {
             Candidate::Unarmed);
     }
 }
+
+pub mod diagnostic;

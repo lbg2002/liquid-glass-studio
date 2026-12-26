@@ -96,22 +96,39 @@ class ShapeProcess:
                        "PublicKeyRejected", "ShapeOnlyRejected"}
     flags = {"public_key_present", "public_key_valid", "ciphertext_shape", "unknown_fields"}
 
-    def __init__(self, binary, status):
+    diagnostic_stages = {"TooLargeOrEmpty", "InvalidLocalPublicKey", "NotUtf8", "JsonIncomplete",
+                         "JsonMalformed", "JsonNonObject", "JsonObjectSchemaMismatch",
+                         "JsonObjectReferenceShape", "FrameRejected"}
+    diagnostic_flags = {"key_member_present", "public_key_valid", "ciphertext_shape",
+                        "unknown_fields", "prefixed_json_candidate"}
+
+    def __init__(self, binary, status, diagnose=False):
         public = base64.b64decode(json.loads(status)["key"], validate=True)
         if not 1 <= len(public) <= 128:
             raise ValueError("invalid public status")
         self.public = public
+        self.diagnose = diagnose
         self.used = False
         self.forwarded = False
-        self.child = subprocess.Popen([binary, "--authorized-shape-window"], stdin=subprocess.PIPE,
+        self.child = subprocess.Popen([binary, "--authorized-framing-window" if diagnose else "--authorized-shape-window"], stdin=subprocess.PIPE,
                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env={},
                                       close_fds=True, bufsize=0)
         os.set_blocking(self.child.stdin.fileno(), False)
 
-    def classify_once(self, value):
+    def classify_once(self, value, options=None):
         if self.used:
             return
         self.used = True
+        if self.diagnose:
+            # Only fixed categories from documented BlueZ WriteValue options.
+            # Never inspect device path, address, MTU, exact offset or length.
+            options = options or {}
+            kind = options.get("type")
+            print("write_type=" + (str(kind) if kind in ("request","command","reliable") else "unknown"), flush=True)
+            print("prepare_authorize=" + ("true" if options.get("prepare-authorize") == True else "false"), flush=True)
+            offset = options.get("offset")
+            category = "absent" if offset is None else "zero" if offset == 0 else "nonzero"
+            print("write_offset=" + category, flush=True)
         try:
             if not isinstance(value, bytes) or not 1 <= len(value) <= 4096:
                 return
@@ -143,15 +160,18 @@ class ShapeProcess:
             return
         try:
             data = json.loads(output)
-            if not isinstance(data, dict) or set(data) != self.flags | {"result"}:
+            field = "stage" if self.diagnose else "result"
+            flags = self.diagnostic_flags if self.diagnose else self.flags
+            allowed = self.diagnostic_stages if self.diagnose else self.allowed_reasons
+            if not isinstance(data, dict) or set(data) != flags | {field}:
                 raise ValueError()
-            if data["result"] not in self.allowed_reasons or any(type(data[x]) is not bool for x in self.flags):
+            if data[field] not in allowed or any(type(data[x]) is not bool for x in flags):
                 raise ValueError()
         except (ValueError, TypeError):
             print("shape_result=ChildOutputRejected", flush=True)
             return
-        print("shape_result=" + data["result"], flush=True)
-        for flag in sorted(self.flags):
+        print(("diagnostic_stage=" if self.diagnose else "shape_result=") + data[field], flush=True)
+        for flag in sorted(flags):
             print(flag + "=" + str(data[flag]).lower(), flush=True)
 
 
@@ -174,13 +194,13 @@ class Observation:
             raise InvalidOffset("STATUS offset out of range")
         return dbus.ByteArray(self.public_status[offset:])
 
-    def write(self, value=None):
+    def write(self, value=None, options=None):
         self.write_count += 1
         if self.write_count == 1:
             print("p2p_write_seen=true", flush=True)
         try:
             if self.shape_process is not None:
-                self.shape_process.classify_once(value)
+                self.shape_process.classify_once(value, options)
         finally:
             raise Denied("Discovery observation only")
 
@@ -226,7 +246,7 @@ class P2PReject(Node):
     def WriteValue(self, _value, _options):
         # Default never examines value. Explicit G4 mode forwards one bounded frame.
         # Never inspect options or touch network. Unconditionally raises Denied.
-        self.observation.write(_value)
+        self.observation.write(_value, _options)
 
 
 def main():
@@ -236,9 +256,12 @@ def main():
     parser.add_argument("--publish-status", action="store_true", help="return public STATUS only, still reject all P2P")
     parser.add_argument("--allow-local-wifi-mac-disclosure", action="store_true", help="explicitly authorize local Wi-Fi MAC disclosure to nearby clients")
     parser.add_argument("--classify-request-shape", action="store_true")
+    parser.add_argument("--diagnose-framing", action="store_true")
     parser.add_argument("--allow-request-shape-observation", action="store_true")
     parser.add_argument("--classifier-binary", default="/tmp/lbg-ns01-g4-build/release/ns01-shape")
     args = parser.parse_args()
+    if args.diagnose_framing and not args.classify_request_shape:
+        parser.error("framing diagnosis requires authorized shape observation")
     if args.classify_request_shape and not (args.publish_status and args.allow_request_shape_observation):
         parser.error("shape observation requires STATUS mode and explicit request observation authorization")
     if args.publish_status and not (args.observe and args.full_shape and args.allow_local_wifi_mac_disclosure):
@@ -265,12 +288,13 @@ def main():
             resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
             if not Path(args.classifier_binary).is_absolute():
                 raise ValueError()
-            child = ShapeProcess(args.classifier_binary, status)
+            child = ShapeProcess(args.classifier_binary, status, args.diagnose_framing)
         except (OSError, ValueError):
             print("BLOCKED: bounded classifier unavailable.")
             return 2
     observation = Observation(status, child)
-    name = (b"lbg-NS01-G4" if args.classify_request_shape else
+    name = (b"lbg-NS01-G5" if args.diagnose_framing else
+            b"lbg-NS01-G4" if args.classify_request_shape else
             b"lbg-NS01-G3" if args.publish_status else
             b"lbg-NS01-G2" if args.full_shape else b"lbg-NS01")
     nodes = [App(bus, args.full_shape), Node(bus, SVC, args.full_shape),

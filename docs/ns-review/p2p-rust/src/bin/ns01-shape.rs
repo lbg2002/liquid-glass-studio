@@ -13,27 +13,27 @@ fn blocked(result: Candidate) -> Observation {
         unknown_fields: false,
     }
 }
-fn read_frame(mut r: impl Read) -> Observation {
+fn read_frame(mut r: impl Read) -> Option<(Vec<u8>, Zeroizing<Vec<u8>>)> {
     // [u16 BE local PUBLIC DER length][u16 BE request length][public DER][payload]
     let mut header = [0u8; 4];
     if r.read_exact(&mut header).is_err() {
-        return blocked(Candidate::FormatRejected);
+        return None;
     }
     let pub_len = u16::from_be_bytes([header[0], header[1]]) as usize;
     let wire_len = u16::from_be_bytes([header[2], header[3]]) as usize;
     if !(1..=128).contains(&pub_len) || !(1..=4096).contains(&wire_len) {
-        return blocked(Candidate::FormatRejected);
+        return None;
     }
     let mut public = vec![0u8; pub_len];
     let mut wire = Zeroizing::new(vec![0u8; wire_len]);
     if r.read_exact(&mut public).is_err() || r.read_exact(&mut wire).is_err() {
-        return blocked(Candidate::FormatRejected);
+        return None;
     }
     let mut extra = Zeroizing::new([0u8; 1]);
     if !matches!(r.read(&mut *extra), Ok(0)) {
-        return blocked(Candidate::FormatRejected);
+        return None;
     }
-    ShapeWindow::new(true, public).observe(wire)
+    Some((public,wire))
 }
 fn output(o: &Observation) -> io::Result<()> {
     // All fields are fixed enums or booleans; no diagnostic/error text.
@@ -50,13 +50,28 @@ fn output(o: &Observation) -> io::Result<()> {
 fn main() {
     std::panic::set_hook(Box::new(|_| {}));
     let mut args = std::env::args_os().skip(1);
-    let authorized = args
-        .next()
-        .is_some_and(|v| v == "--authorized-shape-window")
-        && args.next().is_none();
+    let mode = args.next();
+    let only_arg = args.next().is_none();
+    if only_arg && mode.as_deref()==Some(std::ffi::OsStr::new("--authorized-framing-window")) {
+        let report=std::panic::catch_unwind(|| {
+            let (public,wire)=read_frame(io::stdin().lock())?;
+            Some(ns01_offline_p2p::diagnostic::classify_callback(wire,&public))
+        }).ok().flatten();
+        if let Some(r)=report {
+            let _=writeln!(io::stdout().lock(),
+                "{{\"stage\":\"{:?}\",\"key_member_present\":{},\"public_key_valid\":{},\"ciphertext_shape\":{},\"unknown_fields\":{},\"prefixed_json_candidate\":{}}}",
+                r.stage,r.key_member_present,r.public_key_valid,r.ciphertext_shape,r.unknown_fields,r.prefixed_json_candidate);
+        } else {
+            let _=writeln!(io::stdout().lock(),"{{\"stage\":\"FrameRejected\",\"key_member_present\":false,\"public_key_valid\":false,\"ciphertext_shape\":false,\"unknown_fields\":false,\"prefixed_json_candidate\":false}}");
+        }
+        return;
+    }
+    let authorized=only_arg && mode.as_deref()==Some(std::ffi::OsStr::new("--authorized-shape-window"));
     let o = if authorized {
-        std::panic::catch_unwind(|| read_frame(io::stdin().lock()))
-            .unwrap_or_else(|_| blocked(Candidate::FormatRejected))
+        std::panic::catch_unwind(|| {
+            let Some((public,wire))=read_frame(io::stdin().lock()) else { return blocked(Candidate::FormatRejected); };
+            ShapeWindow::new(true,public).observe(wire)
+        }).unwrap_or_else(|_| blocked(Candidate::FormatRejected))
     } else {
         blocked(Candidate::Unarmed)
     };

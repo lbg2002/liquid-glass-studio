@@ -109,6 +109,36 @@ class TestObserver(unittest.TestCase):
             child.finish()
         self.assertEqual(out.getvalue(),"shape_result=NoCompleteFrame\n")
 
+    def test_g5_prefixed_json_and_metadata_are_only_categories(self):
+        binary = Path("/tmp/lbg-ns01-g4-build/release/ns01-shape")
+        if not binary.is_file():
+            self.skipTest("build Rust classifier first")
+        status = observer.build_public_status("02:11:22:33:44:55")
+        peer = json.loads(observer.build_public_status("02:11:22:33:44:66"))
+        request = b"\xff\x00" + json.dumps({"ssid":"AQID","psk":"BAUG","mac":"BwgJ",
+                              "port":"bad-type","key":peer["key"],"unknown-fixture":"DO_NOT_ECHO"}).encode()
+        child = observer.ShapeProcess(str(binary),status,diagnose=True)
+        obs = observer.Observation(status,child)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            with self.assertRaises(observer.Denied):
+                obs.write(request,{"type":"request","prepare-authorize":True,"offset":123,
+                                   "device":"DO_NOT_ECHO","mtu":999})
+            child.finish()
+        text=out.getvalue()
+        for line in ("write_type=request","prepare_authorize=true","write_offset=nonzero",
+                     "diagnostic_stage=JsonObjectSchemaMismatch","prefixed_json_candidate=true",
+                     "public_key_valid=true","ciphertext_shape=true","unknown_fields=true"):
+            self.assertIn(line,text)
+        for secret in ("DO_NOT_ECHO","123","999","AQID","bad-type"):
+            self.assertNotIn(secret,text)
+
+    def test_g5_requires_shape_flag(self):
+        result=subprocess.run(["/usr/bin/python3",str(Path(observer.__file__)),"--diagnose-framing"],
+                              capture_output=True,env={"PYTHONDONTWRITEBYTECODE":"1"})
+        self.assertEqual(result.returncode,2)
+        self.assertIn(b"requires authorized shape observation",result.stderr)
+
     def test_shape_extra_authorization_required(self):
         result = subprocess.run(["/usr/bin/python3", str(Path(observer.__file__)),
                                  "--observe","--full-shape","--publish-status",
