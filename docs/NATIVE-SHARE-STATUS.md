@@ -38,3 +38,5 @@ timeout --signal=TERM --kill-after=15s 110s env PYTHONDONTWRITEBYTECODE=1 /usr/b
 出现 Observer ready 后在荣耀原生分享中点击 lbg-NS01 一次，预期失败；无需改变手机网络、账号、系统配置。观察器仅注册公开 STATUS 读取特征，任何读取均返回 NotPermitted；没有 P2P 写入特征，不提供公钥、设备地址或组网数据，不采集对端参数。仅报告布尔 status_read_seen / explicit_cleanup，不得把 status_read_seen=true 解释为认证、协商或传输完成。90秒超时、Ctrl+C 或连接释放注销自身对象，事后核对蓝牙广告和原网络是否恢复。若无 STATUS 访问不能排除手机需要完整服务发现；不得为了得到正向结果而解除拒绝门控。
 
 正向 GATT 证据只允许继续调查公开认证路径。接收与九项验收仍 BLOCKED，不发布。
+
+首次广播清理补证：退出码 0；08:03:30 UTC 负责人核查进程已退出、BlueZ ActiveInstances=0。未启动 GATT/组网或进行接收。
