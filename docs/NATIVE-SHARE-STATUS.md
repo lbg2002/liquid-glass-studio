@@ -100,3 +100,14 @@ lbg 只读核验（未启动扫描或切换连接）：NM 1.54.3 的 managed Wi-
 新增独立 docs/ns-review/network_lifecycle.py 与测试：纯合成状态机模拟安全门槛、独占搜索、异步激活、取消后迟到的创建结果、仅自有对象注销、重复事件、已有连接保护、超时和 D-Bus owner 失效，以及复核网络恢复后才认定完成。云端 PYTHONDONTWRITEBYTECODE=1 python3 docs/ns-review/test_network_lifecycle.py 10/10 通过；没有实际 D-Bus、接口或网络修改。实际无线生命周期仍 BLOCKED。
 
 身份区分：每次手工确认只授权具体已认证的临时请求；在未验证设备的持久身份时不得跨会话自动接收。公开 MTA 参考实现当前没有可核实的独立可信 BLE→TLS 身份绑定，故不能用手工同意替代链路认证，也不能通过 A07。正式接收和集成仍待证实。
+
+## 原生协议与 LocalSend 并列：独立路由契约
+用户补充需要中转站内两协议并列兼容、可向其他手机发文件；不把其他手机品牌的结果替代荣耀实测。本阶段不改已安装产品或 main，不加入运行时。NS-01 三拓扑真实传输未获证，正式 NS-02～NS-06 集成仍需等待。
+
+QA 核读 main d73694d 的入口：
+- transfer/src/main.rs 的 State::event、Snapshot、Respond、Send、reserve（4并发）、destination、open_receipt、TakeReceived；send_worker 目前调用 app/transfer_worker.py 的 LocalSendClient，未来拆成明确适配器。receive.rs 的 daily_directory/save_daily/filename/parse_files、安全暂存/清理复用为中立层，LocalSend listen/discover/健康状态保留独立。
+- app/drop_hub_flow.py 的 _start_transfer/_dispatch/_job_update 当前要求 device.protocol 的 HTTPS 值；不能把原有 protocol 字段改作适配器 ID。旧 send_direct 只用于 LocalSend，原生失败不自动回落或模糊重发。app/transfer_service.py discover/remember/preferences 需要独立适配器健康和协议作用域的已认证身份，不以 alias、MAC 或 IP 建立信任。
+- extension/island/providers/transfer.js transferCard/update/respond 复用确认、拒绝、取消、锁屏、完成双按钮；阶段区分发现、建链、等待确认、传输、校验、网络恢复，未知字节不伪造百分比。保持同一服务进程、添加协议标签和状态，手输 IP 只用于 LocalSend。
+- 后续手机发送矩阵按真实机型/OS/入口逐项记录：荣耀 Magic6 发送/接收优先，其他安卓品牌需各自验证双向、同/不同/无路由器三拓扑 SHA、用户确认及恢复。不可基于同名设备或公共联盟标签宣称互通。
+
+独立 Rust transport.rs 已编译测试，采用 TransportId::LocalSendV2 / NativeNearField、ScopedPeer (transport, peer)、发现 generation、分别的 Mode/Availability、发送接收能力和身份等级。同名甚至同 scoped_id 的跨协议记录不合并，旧 generation 不重定向，显式解析只路由到对应 worker（未调用任何 worker）。原生实际验收常量 false，设置声称 Ready 也只能 Disabled；LocalSend 测试仍可解析 LocalSend worker。设备投影保留 LocalSend 的 protocol=https，native 只给 transport_id，不伪造 HTTPS；未可用原生投影不提供可发送/接收能力。自动接收必须 explicit trust 且 PersistentVerified、Smart、Ready；SessionVerified 不允许自动接收。这里的身份枚举只是接口合同，尚无真实验证器，不是信任授权。模型 5 个新增测试，Rust 总体14/14 通过。正式运行路径、安装更新、双协议真实并行和九项验收仍未达到。
