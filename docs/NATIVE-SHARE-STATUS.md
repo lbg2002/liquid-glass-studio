@@ -55,3 +55,13 @@ timeout --signal=TERM --kill-after=15s 110s env PYTHONDONTWRITEBYTECODE=1 /usr/b
 timeout --signal=TERM --kill-after=15s 110s env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -u scripts/native-share-gatt-observer.py --observe --full-shape
 ```
 仅观察 status_read_seen、p2p_write_seen、explicit_cleanup；结束确认无残留及网络未切换。若仍失败则记录，不擅自开启更宽权限或提供秘密字段。
+
+## 第三轮真实 GATT STATUS 访问突破
+2026-12-26 08:09 UTC，负责人运行 commit 4b3ee32 的完整形状拒绝观察器，用户点击新标签 lbg-NS01-G2 后观察器报告 `status_read_seen=true`；08:09:19 UTC 用户反馈发送失败，符合主动拒绝设计。证明目标荣耀 Magic6 的原生分享客户端实际访问公开 MTA STATUS 9954 特征，支持继续研究协议。未返回状态内容，不涉及公钥协商、P2P 或数据传输；不推断完整兼容。
+
+负责人尝试提前中断，工具返回 exit137（异常终止），未捕获 P2P 终值及显式 GATT 注销结果；08:09:44 UTC 核查无探针进程、BlueZ ActiveInstances=0。广告和进程已清，不能声称显式 GATT 清理验证通过。D-Bus 所有者退出通常清理对象，但本轮未独立证实。后续等待90秒正常退出记录完整结果。
+
+### STATUS 公共状态结构模型（离线）
+上游 Rust DeviceInfo 和 CatShare Kotlin DeviceInfo 均需要 state、mac；key 使用 P-256 SPKI DER Base64，CatShare 的 key 缺失/空可能触发明文回退，不允许。mac 预期真实本机 Wi-Fi 接口地址（cattysend receiver.rs 从指定接口读取；回退占位不可作为真实身份），catShare 可选且本次不冒用其版本。即使真实本机地址也不等于可验证身份，不能据此通过 A07。未获得用户明确允许向手机披露本机真实无线接口 MAC 前，禁止返回 DeviceInfo；不替换为伪造地址或空字符串。
+
+新增 docs/ns-review/status-model 独立 Rust crate（不加入产品、无 CLI/网络/设备读取）。复用已有 OpenSSL、serde_json 版本，使用真实随机 P-256 生成 SPKI 公钥，立即丢弃临时私钥以确保此观察用途无法派生会话或解密后续数据；仅返回公开 JSON，地址必须由独立可信来源验证且确认披露，模型本身不访问真实地址。合成测试 3/3：缺披露/地址拒绝、非法/占位拒绝、新鲜合法 EC 公钥和字段结构。命令：`CARGO_TARGET_DIR=/tmp/lbg-ns01-status-build cargo test --offline --locked --manifest-path docs/ns-review/status-model/Cargo.toml`。下一步若用户明确同意真实本机地址披露及手机可能发起 P2P 写入，只考虑短时固定状态 JSON 分段只读，拒绝全部 P2P 写入；不读取其参数、不派生共享密钥、不认证、不组网。需另行核对该接口地址实际所属与披露范围，之后仍需正规安全身份绑定方案才能开启接收。未授权时保持拒绝式探针。

@@ -1,0 +1,9 @@
+[package]
+name = "ns01-status-model"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+openssl = "=0.10.82"
+serde_json = "=1.0.154"
