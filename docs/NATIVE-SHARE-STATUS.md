@@ -89,3 +89,14 @@ status-model 新增 `request.rs`：只接受最多4KiB 的合成 JSON，严格�
 `binding.rs` 为独立合成安全合同，**不是已知 MTA 兼容协议**：在测试中生成两份 P-256 临时密钥验证 ECDH 共享秘密一致；使用独立信任的签名身份验证固定域分隔 transcript（一次性随机挑战、双方临时公钥摘要、独立验证的 TLS 证书 SHA-256、已认证文件清单 SHA-256）。缺可信公钥、用户对准确请求许可、证书/签名/摘要不匹配、过期或重放全部失败；一次性挑战无论通过还是失败均消费。测试只注入合成可信输入，不获取手机身份、不协商真实密钥、不提供传输入口、不放松 TLS 校验。该模型不证明手机存在可用签名/可信证书绑定，不实现实际记录 AEAD/KDF、文件校验或连接恢复；未来必须基于被验证的真实协议规范实现，不能把合成合同强加给手机。无可验证持久身份时每次确认也不能代替传输端点认证完整性；A07 继续 BLOCKED。
 
 编译及测试：`CARGO_TARGET_DIR=/tmp/lbg-ns01-status-build cargo test --offline --locked --manifest-path docs/ns-review/status-model/Cargo.toml`，9/9 通过（状态3、结构分类3、合成身份合同3）。仅离线开发，不启动广播、不接收文件、未进入 NS-02 正式集成。
+
+## 无线生命周期独立复核
+lbg 只读核验（未启动扫描或切换连接）：NM 1.54.3 的 managed Wi-Fi P2P DeviceType=30，State=30（Disconnected），导出 StartFind/StopFind、Peers、PeerAdded/Removed、StateChanged；STA 类型2。BlueZ 已启用，管理器提供正式注册/注销接口。无线驱动声明的并发能力不能替代实际并行测试。NM 权限有 network-control / 修改连接权限不等于用户授权。本轮后 lbg 执行环境断开，纯离线模型转到云端独立检出开发分支，不使用云端当作真实无线验收。
+
+后续实际执行前必须建立可验证的跨 BLE / Wi-Fi / TLS 会话身份和完整性证据，区分真正 Wi-Fi Direct 与普通临时 AP，绝不默认主 STA 切换。当前单 STA 情形，若手机仅提供临时普通 AP，可能影响现网；需独立第二个物理无线适配器或明确本地用户授权。即便独立 P2P 设备也可能因射频并发影响现网，必须先保证独立控制链或本地恢复。
+
+候选 API（均未实测激活）：[NM Wi-Fi P2P](https://networkmanager.dev/docs/api/latest/gdbus-org.freedesktop.NetworkManager.Device.WifiP2P.html)、[AddAndActivateConnection2](https://networkmanager.pages.freedesktop.org/NetworkManager/NetworkManager/gdbus-org.freedesktop.NetworkManager.html)、[wifi-p2p 配置](https://networkmanager.dev/docs/api/latest/settings-wifi-p2p.html)。优先分配唯一临时连接 persist=volatile、bind-activation=dbus-client，持有自己的总线 owner。默认不抢占路由/DNS、autoconnect=false、never-default=true、ignore-auto-dns=true；必须验证真实 peer 与目标路由、绑定自有 P2P 接口/地址，不使用现网或 VPN 作数据路由，不提升权限。StartFind 是设备级操作，只有能证明独占搜索生命周期时可发起并停止；既有扫描或所有权不明确则 BLOCKED，不能停止别人的扫描。仅按自己成功创建的对象/本次 bus owner 去回收，监听原 STA/VPN 活跃对象及路由/DNS 状态摘要，原网络变化则中止。失败、取消、超时、崩溃和 NM D-Bus owner 变化均要独立证明回收；不能对旧路径盲目操作，不执行整机 Disconnect、全局网络/防火墙开关或重启。实际连接能力、GO/PSK 与认证方式仍未证实。
+
+新增独立 docs/ns-review/network_lifecycle.py 与测试：纯合成状态机模拟安全门槛、独占搜索、异步激活、取消后迟到的创建结果、仅自有对象注销、重复事件、已有连接保护、超时和 D-Bus owner 失效，以及复核网络恢复后才认定完成。云端 PYTHONDONTWRITEBYTECODE=1 python3 docs/ns-review/test_network_lifecycle.py 10/10 通过；没有实际 D-Bus、接口或网络修改。实际无线生命周期仍 BLOCKED。
+
+身份区分：每次手工确认只授权具体已认证的临时请求；在未验证设备的持久身份时不得跨会话自动接收。公开 MTA 参考实现当前没有可核实的独立可信 BLE→TLS 身份绑定，故不能用手工同意替代链路认证，也不能通过 A07。正式接收和集成仍待证实。
