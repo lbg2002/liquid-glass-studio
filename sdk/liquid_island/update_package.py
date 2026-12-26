@@ -147,3 +147,23 @@ def install_service(root, new, scratch):
             else:
                 target.unlink(missing_ok=True)
         raise
+
+
+def repair_git_service(root, release, read_head):
+    """Supply the binary omitted by older Git-only upgrades, never change source."""
+    import tempfile
+    tag = 'v' + json.loads((root / 'extension/metadata.json').read_text())['version-name']
+    head = read_head()
+    if not release or release.get('tag_name') != tag or release.get('target_commitish') != head:
+        raise PolicyError('没有匹配当前提交的正式包')
+    with tempfile.TemporaryDirectory(dir=root, prefix='.transfer-repair-') as folder:
+        scratch = Path(folder)
+        archive = scratch / 'package.tar.gz'
+        new = scratch / 'verified'
+        download(release, archive, lambda fraction: None)
+        if extract(archive, new, tag) != head:
+            raise PolicyError('传输组件与源码提交不匹配')
+        verify_inventory(new)
+        if read_head() != head:
+            raise PolicyError('源码版本已变化，请重试')
+        install_service(root, new, scratch)

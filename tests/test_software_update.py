@@ -77,6 +77,21 @@ class Updates(unittest.TestCase):
             return flow.upgrade(self.manager, 'v3.5.0', self.token, src,
                                 lambda event, data: self.events.append(event))
 
+    def test_legacy_git_receiver_repair(self):
+        (self.root/'extension/metadata.json').write_bytes((self.new/'extension/metadata.json').read_bytes())
+        (self.root/pkg.SERVICE).unlink()
+        head = 'a'*40
+        self.release['target_commitish'] = head
+        with patch('urllib.request.urlopen', return_value=Response(self.data)):
+            pkg.repair_git_service(self.root, self.release, lambda: head)
+        self.assertEqual((self.root/pkg.SERVICE).read_text(), 'service 3.5.0')
+        self.assertEqual((self.root/'app/main.py').read_text(), '# 3.4.1')
+        for initial, final in ((head, 'b'*40), ('b'*40, 'b'*40)):
+            self.release['target_commitish'] = initial
+            with patch('urllib.request.urlopen', return_value=Response(self.data)), self.assertRaises(PolicyError):
+                pkg.repair_git_service(self.root, self.release, iter([initial, final]).__next__)
+            self.assertEqual((self.root/pkg.MARKER).read_text(), head)
+
     def test_archive(self):
         self.assertIn('3.5.0', self.run_update())
         self.assertEqual(self.manager.current_version(), '3.5.0')

@@ -343,7 +343,7 @@ class DropHubFlowWindow(Gtk.Window):
                                2500, None, announced)
             return
         dialog = Gtk.MessageDialog(transient_for=self, modal=True, text='允许手机发现这台电脑？',
-            secondary_text='将在局域网开启智能待机，收到文件前仍需确认。若缺少组件，将尝试从本机源码构建。')
+            secondary_text='将在局域网开启智能待机，收到文件前仍需确认。缺少组件时优先下载并校验同版本正式包，必要时从本机源码构建。')
         dialog.add_button('取消', Gtk.ResponseType.CANCEL)
         dialog.add_button('开启并修复', Gtk.ResponseType.OK)
 

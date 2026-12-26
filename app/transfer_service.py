@@ -14,6 +14,7 @@ from gi.repository import Gio, GLib
 
 ROOT = Path(__file__).resolve().parents[1]
 # The GNOME login helper uses python -I; resolve only this trusted checkout.
+sys.path.insert(0, str(ROOT / 'sdk'))
 sys.path.insert(0, str(ROOT / 'app'))
 BUS = 'io.github.lbg2002.LiquidTransfer'
 PATH = '/' + BUS.replace('.', '/')
@@ -87,6 +88,18 @@ def repair_component():
             pass
         if not (ROOT / 'transfer/Cargo.toml').is_file() or (ROOT / '.liquid-files.json').exists():
             raise RuntimeError('完整包组件缺失，请重新安装完整包')
+        if (ROOT / '.git').exists():
+            import tarfile
+            from liquid_island.maintenance import latest_release
+            from liquid_island.update_package import repair_git_service
+            def read_head():
+                return subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'],
+                                               timeout=3, text=True).strip()
+            try:
+                repair_git_service(ROOT, latest_release(), read_head)
+                return build_revision()
+            except (RuntimeError, OSError, ValueError, KeyError, tarfile.TarError, subprocess.SubprocessError):
+                pass  # Offline or development checkout: retain the local source build.
         try:
             subprocess.run(['/bin/bash', str(ROOT / 'scripts/build-transfer.sh')],
                            cwd=ROOT, timeout=900, check=True)
@@ -346,14 +359,14 @@ def preferences(group):
     for child in (mode, alias, directory, row):
         group.add(child)
 
-    build_row = Adw.ActionRow(title='构建传输服务', visible=False, subtitle='源码安装需要 Rust、libssl-dev 和网络连接')
-    build_button = Gtk.Button(label='构建', valign=Gtk.Align.CENTER)
+    build_row = Adw.ActionRow(title='修复传输服务', visible=False, subtitle='优先校验并安装同版本组件，开发版可从源码构建')
+    build_button = Gtk.Button(label='修复', valign=Gtk.Align.CENTER)
     build_row.add_suffix(build_button)
     def build(_):
         build_button.set_sensitive(False)
-        build_row.set_subtitle('正在构建…')
+        build_row.set_subtitle('正在修复…')
         def completed(ok):
-            build_row.set_subtitle('构建完成，可以应用设置' if ok else '构建失败，请检查 Rust、网络及系统依赖')
+            build_row.set_subtitle('修复完成，可以应用设置' if ok else '修复失败，请检查网络或安装完整包')
             build_button.set_sensitive(not ok)
             return False
         def work():
