@@ -154,3 +154,8 @@ timeout --signal=TERM --kill-after=15s 110s env PYTHONDONTWRITEBYTECODE=1 /usr/b
 
 ## 第六轮 G5 实机尝试：无手机握手（2026-12-26 21:54–21:57 JST）
 用户明确同意 G5。lbg 系统已清理旧临时工作树，重新在独立 /tmp 目录从远端固定 d0753d5 恢复并使用既有 Rust 缓存 `cargo build --release --offline --locked` 成功构建，dry run 无无线活动。Wi-Fi connected、P2P disconnected。授权探针注册成功并显示 READY，通知用户在原生分享列表点击 lbg-NS01-G5。90秒自然退出0，shape_result=NoCompleteFrame、status_read_seen=false、p2p_write_seen=false、explicit_cleanup=true；12:57:21 UTC 核验无探针或子进程且 ActiveInstances=0。尚未确认手机是否看到/点击；没有实际写回调，因此不能据此判定前导帧、协议不兼容或认证问题。不得将本轮作为格式实证；若用户确认再次测试，须使用新的明确协调窗口。未部署、未发送/接收文件、未组网。
+
+## G5 第二窗口：Magic6 原生客户端交付完整 JSON 对象
+2026-12-26 21:58:39 JST 用户要求重试，21:59:39 报告手机发送失败。d568df2 观察器收到 STATUS 读与 P2P 写（各标志 true）；write_type=unknown、prepare_authorize=false、write_offset=absent。自然退出0，diagnostic_stage=JsonObjectSchemaMismatch、key_member_present=true、unknown_fields=true、public_key_valid=false、ciphertext_shape=false、prefixed_json_candidate=false、explicit_cleanup=true。13:00:44 UTC 核实观察器与子进程均已退出、BlueZ ActiveInstances=0、Wi-Fi connected、P2P disconnected。
+
+本次交付的回调无需剥除短前缀即可读作完整 JSON 对象，与当前固定参考 schema 不同。已知 key 成员存在不等于公钥编码/曲线无效；false 仅表示未通过当前严格字符串/规范编码/异于本轮公钥等组合检查。未知成员不等于签名或认证。没有原始字段留存，不解密、不组网、不收件；无法事后重判具体字段。当前证据不支持重复前导帧检查，仍不启用原生收发。
