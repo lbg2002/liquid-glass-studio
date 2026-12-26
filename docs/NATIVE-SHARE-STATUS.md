@@ -151,3 +151,6 @@ Rust核心及CLI/ATT等30/30、实际子进程合成Python12/12通过，已编�
 timeout --signal=TERM --kill-after=15s 110s env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -u scripts/native-share-gatt-observer.py --observe --full-shape --publish-status --allow-local-wifi-mac-disclosure --classify-request-shape --allow-request-shape-observation --diagnose-framing
 ```
 新名称 lbg-NS01-G5，合成文件点击一次，预期失败。保持 GATT flags 不变；不以 write-only 或 authorize 同时引入额外变量，不更改系统网络。等待自然退出，核对三项元数据/诊断，以及清理与原网络。若用户不愿继续，G4及既有证据已足够确认部分发现/协商能力，不能宣称收件。没有正规跨协议身份认证证据，NS01与A07持续 BLOCKED，不发布。
+
+## 第六轮 G5 实机尝试：无手机握手（2026-12-26 21:54–21:57 JST）
+用户明确同意 G5。lbg 系统已清理旧临时工作树，重新在独立 /tmp 目录从远端固定 d0753d5 恢复并使用既有 Rust 缓存 `cargo build --release --offline --locked` 成功构建，dry run 无无线活动。Wi-Fi connected、P2P disconnected。授权探针注册成功并显示 READY，通知用户在原生分享列表点击 lbg-NS01-G5。90秒自然退出0，shape_result=NoCompleteFrame、status_read_seen=false、p2p_write_seen=false、explicit_cleanup=true；12:57:21 UTC 核验无探针或子进程且 ActiveInstances=0。尚未确认手机是否看到/点击；没有实际写回调，因此不能据此判定前导帧、协议不兼容或认证问题。不得将本轮作为格式实证；若用户确认再次测试，须使用新的明确协调窗口。未部署、未发送/接收文件、未组网。
