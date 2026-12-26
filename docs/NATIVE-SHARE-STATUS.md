@@ -162,3 +162,10 @@ timeout --signal=TERM --kill-after=15s 110s env PYTHONDONTWRITEBYTECODE=1 /usr/b
 
 ### G5 后离线修正：区分 JSON 表示、临时公钥格式与认证
 G5 的借用字符串路径 `serde_json::from_str::<&str>` 遇到合法 JSON 转义也可返回错误，不能据 false 判断实际曲线或认证。新增离线 `key_format`（未接 CLI/GATT）：对单一允许的 key 字段做输入/解码双上限、JSON 字符串语义解码，区分缺失/null/非字符串/不识别、严格规范 Base64 或 URL-safe（允许标准有/无填充），验证 P-256 SPKI 或标准压缩/非压缩 SEC1 公钥点，并用验证后的公钥等价性拒绝本地公钥回显。只返回枚举，不解密、不理解未知字段、不放行任何传输。替代编码均为合成兼容假说；不表示已从实际手机观测。4 项新增合成回归通过，固定 Rust 包累计 34/34。
+
+### G5 误判复现与隔离修正（仅合成输入）
+AOSP Android 14 固定版本 [org.json.JSONStringer.string](https://android.googlesource.com/platform/libcore/+/android-14.0.0_r1/json/src/main/java/org/json/JSONStringer.java) 对斜杠采用 JSON 转义。独立合成实验将有效 P-256 SPKI 及标准 Base64 形态的三个随机夹具成员从普通斜杠改为等价的转义斜杠，旧 G5 精确复现手机报告的两个 false、已知 key 与未知成员存在、无前缀和 schema mismatch。这仅是诊断器假阴性的具体反例，不代表 Magic6 实际采用该序列化。原请求从未保存，故无法重判。
+- 原 G5 参数与历史分类逻辑保留，不改变已记录语义。新版仅可通过隔离的 `--offline-schema-v2` 读取合成框架，未加入 GATT 观察器、没有无线/网络入口。校验语义 JSON（含转义键）、有界临时 String 包装零化，已知公钥区分 P-256 SPKI/SEC1/无法识别/回显/null/其他类型/缺失；标准 Base64 凭据只验证编码字符、填充、尾位及上限，不解码凭据字节；JSON 库内部临时副本并非全程强制零化。
+- 三份公开参考的 P2pInfo 模型均没有可信可核验的证书/签名/nonce 异名规范，因此不凭空猜测候选名称；未知字段一律不解析内容，仅输出匿名 scalar/container/null 存在布尔，未知成员仍然排除标准参考形状。同样拒绝重复已知键（包括 JSON 转义同名键）。输出固定枚举与布尔，无字段名、值、长度、错误原文、未知键名。ReferenceShape 仅表示参考语义形态匹配；不证明精确线格式、密文真实性、持钥或认证。
+- 合成回归 44/44（34单元，含7项历史分类器对照；10集成）；包括同语义成对旧/新结果、264项 Base64 界限对照、规范尾位、匿名类别、重复字段。Python实际子进程合成管道13/13，旧 G5 仍得到旧结果，新参数修正该成对夹具，两者都拒绝 schema，不产生任何组网/传输。未安装，未启动无线观察，未读取实际数据。
+- **不建议重复手机操作。** 即使新诊断返回 SPKI、Base64、未知字段类型或者恰好已知外层 schema，也不能证明可信身份或完整性。下一步所需正规协议资料及可独立实现的接收数据面见 [NS01-SECURITY-INTERFACE.md](ns-review/NS01-SECURITY-INTERFACE.md)。未获权威规范/可信验证路径，A07/NS-01 保持 BLOCKED。

@@ -55,7 +55,7 @@ fn main() {
     if only_arg && mode.as_deref()==Some(std::ffi::OsStr::new("--authorized-framing-window")) {
         let report=std::panic::catch_unwind(|| {
             let (public,wire)=read_frame(io::stdin().lock())?;
-            Some(ns01_offline_p2p::diagnostic::classify_callback(wire,&public))
+            Some(ns01_offline_p2p::diagnostic_g5::classify_callback(wire,&public))
         }).ok().flatten();
         if let Some(r)=report {
             let _=writeln!(io::stdout().lock(),
@@ -63,6 +63,20 @@ fn main() {
                 r.stage,r.key_member_present,r.public_key_valid,r.ciphertext_shape,r.unknown_fields,r.prefixed_json_candidate);
         } else {
             let _=writeln!(io::stdout().lock(),"{{\"stage\":\"FrameRejected\",\"key_member_present\":false,\"public_key_valid\":false,\"ciphertext_shape\":false,\"unknown_fields\":false,\"prefixed_json_candidate\":false}}");
+        }
+        return;
+    }
+    if only_arg && mode.as_deref()==Some(std::ffi::OsStr::new("--offline-schema-v2")) {
+        let r=std::panic::catch_unwind(|| {
+            let (public,wire)=read_frame(io::stdin().lock())?;
+            Some(ns01_offline_p2p::diagnostic::classify_callback(wire,&public))
+        }).ok().flatten();
+        if let Some(r)=r {
+            let _=writeln!(io::stdout().lock(),
+                "{{\"stage\":\"{:?}\",\"key_format\":\"{:?}\",\"key_member_present\":{},\"public_key_valid\":{},\"ciphertext_shape\":{},\"unknown_fields\":{},\"prefixed_json_candidate\":{},\"duplicate_known_field\":{},\"unknown_scalar\":{},\"unknown_container\":{},\"unknown_null\":{}}}",
+                r.stage,r.key_format,r.key_member_present,r.public_key_valid,r.ciphertext_shape,r.unknown_fields,r.prefixed_json_candidate,r.duplicate_known_field,r.unknown_scalar,r.unknown_container,r.unknown_null);
+        } else {
+            let _=writeln!(io::stdout().lock(),"{{\"stage\":\"FrameRejected\"}}");
         }
         return;
     }

@@ -133,6 +133,40 @@ class TestObserver(unittest.TestCase):
         for secret in ("DO_NOT_ECHO","123","999","AQID","bad-type"):
             self.assertNotIn(secret,text)
 
+    def test_offline_schema_v2_paired_legacy_and_revised_batches(self):
+        import struct
+        binary = Path("/tmp/lbg-ns01-g4-build/release/ns01-shape")
+        if not binary.is_file():
+            self.skipTest("build Rust classifier first")
+        local = json.loads(observer.build_public_status("02:11:22:33:44:55"))
+        for _ in range(64):
+            peer = json.loads(observer.build_public_status("02:11:22:33:44:66"))
+            if "/" in peer["key"]:
+                break
+        self.assertIn("/", peer["key"])
+        fixture = {"key":peer["key"], "ssid":"/w==", "psk":"/w==", "mac":"/w==",
+                   "port":1, "DO_NOT_ECHO":{"private":"DO_NOT_ECHO"}}
+        wire = json.dumps(fixture).replace("/", r"\/").encode()
+        local_der=base64.b64decode(local["key"])
+        frame=struct.pack(">HH",len(local_der),len(wire))+local_der+wire
+        def run(mode):
+            r=subprocess.run([str(binary),mode], input=frame, capture_output=True,check=True)
+            self.assertEqual(r.stderr,b"")
+            self.assertNotIn(b"DO_NOT_ECHO", r.stdout)
+            self.assertNotIn(b"/w==", r.stdout)
+            return json.loads(r.stdout)
+        g5=run("--authorized-framing-window")
+        v2=run("--offline-schema-v2")
+        self.assertEqual(g5["stage"],"JsonObjectSchemaMismatch")
+        self.assertFalse(g5["public_key_valid"])
+        self.assertFalse(g5["ciphertext_shape"])
+        self.assertEqual(v2["stage"],"JsonObjectSchemaMismatch")
+        self.assertTrue(v2["public_key_valid"])
+        self.assertTrue(v2["ciphertext_shape"])
+        self.assertTrue(v2["unknown_container"])
+        self.assertEqual(v2["key_format"],"Spki")
+        self.assertTrue(v2["unknown_fields"])
+
     def test_g5_requires_shape_flag(self):
         result=subprocess.run(["/usr/bin/python3",str(Path(observer.__file__)),"--diagnose-framing"],
                               capture_output=True,env={"PYTHONDONTWRITEBYTECODE":"1"})
