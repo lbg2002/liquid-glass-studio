@@ -1,0 +1,80 @@
+name: Publish owner-authorized Liquid Glass Studio 3.4.2
+on:
+  push:
+    branches: [delivery/release-342-verify]
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: liquid-glass-studio-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'lbg2002/liquid-glass-studio' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      TARGET: "d73694d49bf2dba0e1de75c469adf635aa9d7a1d"
+      MAIN_RUN: "51911403666"
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: "d73694d49bf2dba0e1de75c469adf635aa9d7a1d"
+          persist-credentials: false
+      - name: Verify stable baseline and successful main CI
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          test "$(git rev-parse HEAD)" = "$TARGET"
+          test "$(gh api "$api/commits/main" --jq .sha)" = "$TARGET"
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = v3.4.1
+          gh api "$api/actions/runs/$MAIN_RUN" | jq -e --arg target "$TARGET" '
+            .conclusion == "success" and .head_sha == $target and .head_branch == "main"
+            and .event == "push" and .path == ".github/workflows/ci.yml"'
+          gh run download "$MAIN_RUN" -n liquid-shell-3.4.2 -D dist
+      - name: Check updater compatibility, package contents and live transfer
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y python3-gi dbus-x11 gjs
+          export VERIFY="$RUNNER_TEMP/installed"
+          PYTHONPATH=sdk /usr/bin/python3 -B - <<'PY'
+          from pathlib import Path
+          import os
+          from liquid_island.update_package import extract, verify_inventory
+          root = Path(os.environ['VERIFY'])
+          assert extract(Path('dist/liquid-shell-3.4.2.tar.gz'),root,'v3.4.2') == os.environ['TARGET']
+          verify_inventory(root)
+          PY
+          mkdir "$RUNNER_TEMP/source"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/source"
+          diff -qr --exclude=libexec --exclude=.liquid-files.json "$RUNNER_TEMP/source" "$VERIFY"
+          file "$VERIFY/libexec/liquid-transfer" | grep 'ELF 64-bit.*x86-64'
+          (cd "$VERIFY" && dbus-run-session -- /usr/bin/python3 -B tests/test_transfer_live.py)
+          (cd dist && sha256sum liquid-shell-3.4.2.tar.gz > SHA256SUMS)
+      - name: Publish the reviewed artifact once and verify update feed
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$api/commits/main" --jq .sha)" = "$TARGET"
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = v3.4.1
+          test "$(gh api "$api/git/matching-refs/tags/v3.4.2" --jq 'map(select(.ref=="refs/tags/v3.4.2"))|length')" = 0
+          cp docs/RELEASE-3.4.2.md "$RUNNER_TEMP/notes.md"
+          echo >> "$RUNNER_TEMP/notes.md"
+          echo "[主分支 CI](https://github.com/$GITHUB_REPOSITORY/actions/runs/$MAIN_RUN) · [安装包复核](https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)" >> "$RUNNER_TEMP/notes.md"
+          gh release create v3.4.2 dist/liquid-shell-3.4.2.tar.gz dist/SHA256SUMS --target "$TARGET" --title "Liquid Glass Studio 3.4.2 · 中转站互传与应用内更新" --notes-file "$RUNNER_TEMP/notes.md" --latest
+          gh release download v3.4.2 -D "$RUNNER_TEMP/final"
+          (cd "$RUNNER_TEMP/final" && sha256sum -c SHA256SUMS)
+          cmp "$RUNNER_TEMP/final/liquid-shell-3.4.2.tar.gz" dist/liquid-shell-3.4.2.tar.gz
+          test "$(gh api "$api/commits/v3.4.2" --jq .sha)" = "$TARGET"
+          gh api "$api/releases/latest" > "$RUNNER_TEMP/latest.json"
+          PYTHONPATH=sdk /usr/bin/python3 -B - <<'PY'
+          import os,json,hashlib,pathlib
+          from liquid_island.update_package import package
+          release=json.loads((pathlib.Path(os.environ['RUNNER_TEMP'])/'latest.json').read_text())
+          assert release['tag_name']=='v3.4.2' and release['target_commitish']==os.environ['TARGET']
+          url,digest,size=package(release)
+          data=pathlib.Path('dist/liquid-shell-3.4.2.tar.gz').read_bytes()
+          assert len(data)==size and hashlib.sha256(data).hexdigest()==digest
+          PY
