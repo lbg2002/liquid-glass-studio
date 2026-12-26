@@ -22,6 +22,8 @@ def payload(token):
     name = b"lbg-NS01"
     return {
         "Type": dbus.String("peripheral"),
+        "Timeout": dbus.UInt16(90),
+        "Discoverable": dbus.Boolean(True),
         "ServiceUUIDs": dbus.Array(["00003331-0000-1000-8000-008123456789"], signature="s"),
         "ServiceData": dbus.Dictionary({"000000c8" + BASE: dbus.ByteArray(token + bytes(4))}, signature="sv"),
         "ScanResponseServiceData": dbus.Dictionary({"0000ffff" + BASE: dbus.ByteArray(bytes(8) + token + name + bytes(17-len(name)))}, signature="sv"),
