@@ -56,7 +56,8 @@ class MaintenancePage(Gtk.Box):
         self.button = Gtk.Button(label='检查更新', halign=Gtk.Align.END,
                                  css_classes=['pill', 'suggested-action', 'lgs-update-action'])
         self.button.connect('clicked', self._clicked)
-        card.append(self.button)
+        self.button.set_valign(Gtk.Align.CENTER)
+        line.append(self.button)
         self._show('软件更新', '获取最新正式版和更新内容。')
         try:
             result = self.manager.last_result()
@@ -117,13 +118,13 @@ class MaintenancePage(Gtk.Box):
 
     def _confirm(self):
         offer = self.offer
-        dialog = self.dialog = Adw.MessageDialog(
-            transient_for=self.get_root(), heading='更新至 ' + offer['tag'].removeprefix('v'),
+        dialog = self.dialog = Adw.AlertDialog(
+            heading='更新至 ' + offer['tag'].removeprefix('v'),
             body='Liquid Shell  ·  ' + GLib.format_size(offer['size']))
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
                                     propagate_natural_height=True, max_content_height=220)
-        notes = Gtk.Label(label=offer['notes'], xalign=0, selectable=True, wrap=True,
+        notes = Gtk.Label(label=offer['notes'], xalign=0, selectable=False, wrap=True,
                           max_width_chars=38, wrap_mode=Pango.WrapMode.WORD_CHAR,
                           css_classes=['lgs-update-notes'])
         scroll.set_child(notes)
@@ -148,7 +149,7 @@ class MaintenancePage(Gtk.Box):
                 self.offer = None
                 self.button.set_label('检查更新')
         dialog.connect('response', respond)
-        dialog.present()
+        dialog.present(self.get_root())
 
     def _start(self, offer):
         self._show('正在下载 ' + offer['tag'], '可以继续使用其他应用。', None)

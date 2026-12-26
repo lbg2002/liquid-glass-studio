@@ -63,12 +63,12 @@ class CenterTest(unittest.TestCase):
                     page._checked(offer, None)
                     if page.dialog is None:
                         page._confirm()
-                    page.dialog.response('cancel')
+                    page.dialog.emit('response', 'cancel')
                     start.assert_not_called()
                     page._checked(offer, None)
                     if page.dialog is None:
                         page._confirm()
-                    page.dialog.response('install')
+                    page.dialog.emit('response', 'install')
                     start.assert_called_once_with(offer)
                 page._event('download', .63)
                 self.assertEqual(page.progress.get_fraction(), .63)

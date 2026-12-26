@@ -31,7 +31,7 @@ class CenterTests(unittest.TestCase):
         self.assertEqual(groups["文件与跨设备"], (
             ("hub","中转站与流转"), ("integrations","应用联动"), ("agents","智能体")))
         self.assertEqual(groups["性能与系统"], (
-            ("power","性能与维护"), ("about","关于")))
+            ("power","性能与维护"), ("about","软件更新")))
         self.assertEqual(tuple(zip(PAGE_NAMES,PAGE_LABELS)),
                          tuple(item for group in groups.values() for item in group))
         self.assertEqual(len(PAGE_NAMES),len(set(PAGE_NAMES)))
