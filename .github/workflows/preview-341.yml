@@ -1,0 +1,92 @@
+name: Package and publish 3.4.1 public preview
+on:
+  push:
+    branches: [delivery/preview-341]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: liquid-glass-studio-release
+  cancel-in-progress: false
+env:
+  TARGET: "378bc0eeb79972ff697c36aaa7b8de6f14112e69"
+  TAG: "preview-20261226-378bc0e"
+  RUN_ID: "51871559981"
+jobs:
+  build:
+    if: github.repository == 'lbg2002/liquid-glass-studio' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: "378bc0eeb79972ff697c36aaa7b8de6f14112e69"
+          persist-credentials: false
+      - name: Build exact PR head and verify package
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TARGET"
+          test "$(git rev-parse HEAD^{tree})" = "493157342a95bed3751c4e423e3b40544021682b"
+          jq -e '.version == 33 and .["version-name"] == "3.4.1"' extension/metadata.json
+          sudo apt-get update
+          sudo apt-get install -y gjs python3-gi dbus-x11
+          bash scripts/build-transfer.sh
+          mkdir -p dist
+          bash scripts/package-transfer.sh "$TAG"
+          mkdir "$RUNNER_TEMP/source" "$RUNNER_TEMP/package"
+          git archive HEAD | tar xf - -C "$RUNNER_TEMP/source"
+          tar xzf "dist/liquid-shell-$TAG.tar.gz" -C "$RUNNER_TEMP/package"
+          root="$RUNNER_TEMP/package/liquid-glass-studio"
+          test -x "$root/libexec/liquid-transfer"
+          test -x "$root/install.sh"
+          test "$(cat "$root/libexec/liquid-transfer.rev")" = "$TARGET"
+          file "$root/libexec/liquid-transfer" | grep -E 'ELF 64-bit.*x86-64'
+          diff -qr --exclude=libexec "$RUNNER_TEMP/source" "$root"
+          (cd "$root" && dbus-run-session -- /usr/bin/python3 tests/test_transfer_live.py)
+          (cd dist && sha256sum "liquid-shell-$TAG.tar.gz" >SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: checked-preview
+          path: dist/
+  preview:
+    runs-on: ubuntu-24.04
+    needs: build
+    timeout-minutes: 8
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: checked-preview
+          path: dist
+      - name: Require successful PR regression and publish only a prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum -c SHA256SUMS
+          api="repos/$GITHUB_REPOSITORY"
+          for i in {1..35}; do
+            test "$(gh api "$api/actions/runs/$RUN_ID" --jq .status)" != completed || break
+            sleep 10
+          done
+          gh api "$api/actions/runs/$RUN_ID" | jq -e --arg sha "$TARGET" '.head_sha == $sha and .event == "pull_request" and .path == ".github/workflows/ci.yml" and .status == "completed" and .conclusion == "success"'
+          gh api "$api/pulls/9" | jq -e --arg sha "$TARGET" '.head.sha == $sha and .base.sha == "a44e3ea875d974c1ee98affea4f749608118c816" and .state == "open"'
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = "v3.4.0"
+          test "$(gh api "$api/git/matching-refs/tags/$TAG" --jq 'length')" = "0"
+          cat >"$RUNNER_TEMP/preview.md" <<'END'
+          **公开预览版 · GNOME Shell 50 / Linux x86_64**。需要手动下载。应用内稳定更新仍为 [v3.4.0](https://github.com/lbg2002/liquid-glass-studio/releases/tag/v3.4.0)。
+
+          - 跨端流转删除临时 HTTP 公告。仅在智能待机真实就绪后公告 HTTPS 53317，区分端口占用、仅 IP 可接收和服务离线。网络变化后清理过期设备，唤醒后重新加入组播。
+          - 中转站支持环形视图和可搜索的设备列表，超过六台自动切换。中文名、设备图标和进度显示重新排版，尊重减弱动效。
+          - 灵动岛按实际像素与时间变化更新进度，修正副屏顶栏留白和贴边展开位置。
+          
+          下载下方 liquid-shell 开头的完整包和 SHA256SUMS，执行 `sha256sum -c SHA256SUMS`。完整包附带接收服务，GitHub 自动生成的源码包不含二进制。解压后保留固定目录，首次安装运行 `./install.sh`。已有安装请先检查入口归属，避免覆盖其他工作树。默认仅发送，接收需在可信局域网显式选择「智能待机」并应用。
+          
+          [PR #9](https://github.com/lbg2002/liquid-glass-studio/pull/9) · [候选回归](https://github.com/lbg2002/liquid-glass-studio/actions/runs/51871559981) · [GTK 隔离窗口](https://github.com/lbg2002/liquid-glass-studio/actions/runs/51871569840) · [复核记录](https://github.com/lbg2002/liquid-glass-studio/blob/378bc0eeb79972ff697c36aaa7b8de6f14112e69/docs/REVIEW-3.4.1.md)
+          
+          预览提交 `378bc0eeb79972ff697c36aaa7b8de6f14112e69`。已核对包内服务版本并执行隔离 HTTPS 环回和 D-Bus 回归。真实手机十轮双向、休眠及跨网、多屏混合缩放、整机功耗、长测及升级中断恢复尚未验收。正式版检查与授权范围保持不变。
+          END
+          gh release create "$TAG" "liquid-shell-$TAG.tar.gz" SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$TARGET" --prerelease --latest=false --title "Liquid Glass Studio 3.4.1 预览 · 跨端接收与多屏动效" --notes-file "$RUNNER_TEMP/preview.md"
