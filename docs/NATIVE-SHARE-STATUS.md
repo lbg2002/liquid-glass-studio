@@ -79,3 +79,13 @@ timeout --signal=TERM --kill-after=15s 110s env PYTHONDONTWRITEBYTECODE=1 /usr/b
 
 ### 正规身份绑定资料复核
 [荣耀官方用户指南](https://www.honor.com/global/support/content/en-us15885817/) 说明通过 Bluetooth 发现和 Wi-Fi Direct 传文件，但不提供第三方身份绑定或证书规范。[HONOR DV SDK](https://developer.honor.com/cn/doc/guides/100844) 的公开定位是外设 Camera 硬件能力共享；[鉴权开发流程](https://developer.honor.com/doc/guides/100847) 依赖 IOT SDK 等体系，Camera 场景还注册设备云。不能把这个 SDK 当成无账户的荣耀原生分享协议或身份凭据。查到的官方公开资料未给出原生分享跨 BLE/直连/TLS 的可信绑定方式。继续寻找正规无账户认证规范，例如经过手机原生界面确认的短码/指纹绑定或官方可验证签名；未实测手机真正支持之前不得假设存在，不能替换自签名证书校验或降低 A07 门槛。
+
+## 第四轮真实 STATUS 响应及 P2P 特征调用
+2026-12-26 08:14 UTC，负责人在用户明确同意真实本机 Wi-Fi MAC 短时披露后运行 commit 96f7462 的 G3 观察器。Observer ready 后记录 `status_read_seen=true` 和 `p2p_write_seen=true`。自然退出0，两项终值仍为true、`explicit_cleanup=true`；08:15:07 UTC 核查无探针进程、BlueZ ActiveInstances=0。此次 STATUS 成功提供本机公开状态结构；荣耀 Magic6 原生客户端继续调用公开 P2P 写入特征，证明了协议阶段进一步吻合。P2P 写入被全部拒绝，参数未读取/解析/保存，不能由此证明其提供的是哪种加密、任何身份认证、网络组建或文件完整性。无真实地址/请求内容/密钥入仓。原生接收仍0轮。
+
+### 独立 Rust 安全基础模型（不运行产品）
+status-model 新增 `request.rs`：只接受最多4KiB 的合成 JSON，严格检查公开已知字段、重复/未知/错误类型、长度/端口、P-256 SPKI 公钥、三个数据字段的规范 Base64 形状；检查密文字段时不解码数据、不解密、不输出值。唯一可能的正向分类 `UnauthenticatedEncoding`（仅外形符合，不能视为加密或真实性）。未连接 GATT 或真实输入；未知字段保守拒绝，不解释具体名称。若以后确需验证真实 P2P 外形，应独立评估是否值得：需获得用户对近场短时真实外层请求内存解析的明确许可（可能携带加密或未加密临时网络信息，不输出值、不解密、不连接），仅匿名枚举结果，不保存；即便符合预期也不能证明加密或身份，当前先不重复打扰用户。
+
+`binding.rs` 为独立合成安全合同，**不是已知 MTA 兼容协议**：在测试中生成两份 P-256 临时密钥验证 ECDH 共享秘密一致；使用独立信任的签名身份验证固定域分隔 transcript（一次性随机挑战、双方临时公钥摘要、独立验证的 TLS 证书 SHA-256、已认证文件清单 SHA-256）。缺可信公钥、用户对准确请求许可、证书/签名/摘要不匹配、过期或重放全部失败；一次性挑战无论通过还是失败均消费。测试只注入合成可信输入，不获取手机身份、不协商真实密钥、不提供传输入口、不放松 TLS 校验。该模型不证明手机存在可用签名/可信证书绑定，不实现实际记录 AEAD/KDF、文件校验或连接恢复；未来必须基于被验证的真实协议规范实现，不能把合成合同强加给手机。无可验证持久身份时每次确认也不能代替传输端点认证完整性；A07 继续 BLOCKED。
+
+编译及测试：`CARGO_TARGET_DIR=/tmp/lbg-ns01-status-build cargo test --offline --locked --manifest-path docs/ns-review/status-model/Cargo.toml`，9/9 通过（状态3、结构分类3、合成身份合同3）。仅离线开发，不启动广播、不接收文件、未进入 NS-02 正式集成。
