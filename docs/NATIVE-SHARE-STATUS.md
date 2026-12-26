@@ -24,3 +24,17 @@ BlueZ 官方 5.85 [API 文档](https://github.com/bluez/bluez/blob/5.85/doc/org.
 - 17:02:01 用户报告暂未发现；17:02:06、17:02:09 用户先后回复“看到了”“现在有了”。直接证据为用户从真实手机原生分享列表观察到设备，并非 CatShare / LocalSend。待补充截图中的设备名、机型、MagicOS、分享入口及当时网络条件。发现耗时不能由聊天时间精确算出。
 - 这是原生发现阶段的重要正向结果；A01 仍为 BLOCKED（相册与文件管理器两入口、正确设备名、10轮及无面板状态未完整归档）。A02～A09 无通过证据。该探针不提供 GATT、组网或文件接收，不能点选发送。
 - 后续实验需要独立可验证的对端身份来源、认证文件清单及绑定下载端点，先确认资源隔离及用户同意再决定实际接收。未证明可验证认证前不开放文件入口。
+
+### 发现证据补充
+用户确认目标机型 **荣耀 Magic6**。负责人在私聊原始截图中目视核验系统“分享 1 项”页面附近设备区域明确显示 `lbg-NS01`；界面另见系统“一碰传”“发现安卓及苹果设备”说明。2026-12-26 08:02 UTC（17:02 JST）聊天记录与广播窗口吻合。截图包含隐私内容，不随仓库提交。MagicOS 版本及具体文件入口仍待补，尚不代表双入口、身份验证或实际传输通过。
+
+### 下一阶段 GATT 拒绝观察（未启动）
+先执行 `PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 tests/test_native_share_observer.py`（2/2 已通过）。离线确认状态机：`rustc --test docs/ns-review/session.rs -o /tmp/lbg-ns01-session-tests && /tmp/lbg-ns01-session-tests`（7/7 已通过；合成状态，不调用实际网络）。状态机和 gate.rs 均无产品入口。
+
+只有用户明确同意一次测试并准备合成无隐私文件后，由负责人在 lbg 隔离工作树执行：
+```sh
+timeout --signal=TERM --kill-after=15s 110s env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -u scripts/native-share-gatt-observer.py --observe
+```
+出现 Observer ready 后在荣耀原生分享中点击 lbg-NS01 一次，预期失败；无需改变手机网络、账号、系统配置。观察器仅注册公开 STATUS 读取特征，任何读取均返回 NotPermitted；没有 P2P 写入特征，不提供公钥、设备地址或组网数据，不采集对端参数。仅报告布尔 status_read_seen / explicit_cleanup，不得把 status_read_seen=true 解释为认证、协商或传输完成。90秒超时、Ctrl+C 或连接释放注销自身对象，事后核对蓝牙广告和原网络是否恢复。若无 STATUS 访问不能排除手机需要完整服务发现；不得为了得到正向结果而解除拒绝门控。
+
+正向 GATT 证据只允许继续调查公开认证路径。接收与九项验收仍 BLOCKED，不发布。
