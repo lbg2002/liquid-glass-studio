@@ -589,3 +589,4 @@ mod framing_tests {
 }
 
 pub mod diagnostic;
+pub mod key_format;

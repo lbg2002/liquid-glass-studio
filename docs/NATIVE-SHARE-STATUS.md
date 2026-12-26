@@ -159,3 +159,6 @@ timeout --signal=TERM --kill-after=15s 110s env PYTHONDONTWRITEBYTECODE=1 /usr/b
 2026-12-26 21:58:39 JST 用户要求重试，21:59:39 报告手机发送失败。d568df2 观察器收到 STATUS 读与 P2P 写（各标志 true）；write_type=unknown、prepare_authorize=false、write_offset=absent。自然退出0，diagnostic_stage=JsonObjectSchemaMismatch、key_member_present=true、unknown_fields=true、public_key_valid=false、ciphertext_shape=false、prefixed_json_candidate=false、explicit_cleanup=true。13:00:44 UTC 核实观察器与子进程均已退出、BlueZ ActiveInstances=0、Wi-Fi connected、P2P disconnected。
 
 本次交付的回调无需剥除短前缀即可读作完整 JSON 对象，与当前固定参考 schema 不同。已知 key 成员存在不等于公钥编码/曲线无效；false 仅表示未通过当前严格字符串/规范编码/异于本轮公钥等组合检查。未知成员不等于签名或认证。没有原始字段留存，不解密、不组网、不收件；无法事后重判具体字段。当前证据不支持重复前导帧检查，仍不启用原生收发。
+
+### G5 后离线修正：区分 JSON 表示、临时公钥格式与认证
+G5 的借用字符串路径 `serde_json::from_str::<&str>` 遇到合法 JSON 转义也可返回错误，不能据 false 判断实际曲线或认证。新增离线 `key_format`（未接 CLI/GATT）：对单一允许的 key 字段做输入/解码双上限、JSON 字符串语义解码，区分缺失/null/非字符串/不识别、严格规范 Base64 或 URL-safe（允许标准有/无填充），验证 P-256 SPKI 或标准压缩/非压缩 SEC1 公钥点，并用验证后的公钥等价性拒绝本地公钥回显。只返回枚举，不解密、不理解未知字段、不放行任何传输。替代编码均为合成兼容假说；不表示已从实际手机观测。4 项新增合成回归通过，固定 Rust 包累计 34/34。
