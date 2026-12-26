@@ -8,3 +8,5 @@ extension/schemas/gschemas.compiled
 .DS_Store
 /transfer/target/
 /libexec/liquid-transfer
+/libexec/liquid-transfer.rev
+/libexec/.liquid-transfer.*

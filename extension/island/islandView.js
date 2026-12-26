@@ -23,6 +23,7 @@ import {
     resolveIslandCardStyle,
     selectToastActivities,
     isSingleProgressCard, agentProgressValue, hasDuplicateAgentTrack, islandPopupGeometry,
+    islandBounds, islandAnchor, syncProgressVisuals,
 } from './islandLogic.js';
 import {buildProgressCard, buildPillMeter, fitManagedText} from './agentProgressUi.js';
 import {directActionId} from './activationLogic.js';
@@ -1519,20 +1520,11 @@ export class IslandView {
         rec.progressKnob.visible = canSeek && (draggingThis || Boolean(rec.progressHit?.hover));
     }
 
-    _applyCardProgressVisuals(rec, frac, posMs, showTime) {
-        const totalW = Math.max(40, Math.round(rec.progressHit?.get_width() || 176));
-        rec.progressTrack?.set_size(totalW, 4);
-        rec.progressTrack?.set_position(0, 4);
-        const fillW = Math.round(totalW * Math.max(0, Math.min(1, frac)));
-        rec.progressFill?.set_width(fillW);
-        const knobX = Math.max(0, Math.min(totalW - 9, fillW - 4));
-        rec.progressKnob?.set_position(knobX, 2);
-
-        rec.timeLabel.visible = Boolean(showTime);
-        if (showTime) {
-            const dur = rec.activity?.durationMs || 0;
-            rec.timeLabel.clutter_text.set_text(`${formatMs(posMs)} / ${formatMs(dur)}`);
-        }
+    _applyCardProgressVisuals(rec, frac, posMs, showTime, countdown = false) {
+        const width = Math.max(40, Math.round(rec.progressHit?.get_width() || 176));
+        const label = countdown ? `剩余 ${formatMs(posMs)}` : showTime
+            ? `${formatMs(posMs)} / ${formatMs(rec.activity?.durationMs || 0)}` : '';
+        syncProgressVisuals(rec, width, frac, label);
     }
 
     _updateCardProgress(rec) {
@@ -1550,8 +1542,7 @@ export class IslandView {
             const total = act.durationMs > 0 ? act.durationMs : Math.max(1000, rem);
             const frac = Math.max(0, Math.min(1, 1 - rem / total));
             rec.progressHit.visible = true;
-            this._applyCardProgressVisuals(rec, frac, rem, true);
-            rec.timeLabel.clutter_text.set_text(`剩余 ${formatMs(rem)}`);
+            this._applyCardProgressVisuals(rec, frac, rem, true, true);
             return;
         }
         const dur = act.durationMs || 0;
@@ -2092,9 +2083,8 @@ export class IslandView {
         const workArea = layout.getWorkAreaForMonitor?.(monitor.index) || monitor;
         const records = [...this._cardMap.values()];
         const hasManaged = records.some(rec => rec.adaptive);
-        const width = Math.min(workArea.width, monitor.width);
-        const top = Math.max(workArea.y, monitor.y + panelH);
-        const bottom = Math.min(workArea.y + workArea.height, monitor.y + monitor.height);
+        const primary = monitor.index === layout.primaryMonitor?.index;
+        const {left, width, top, bottom} = islandBounds(monitor, workArea, primary ? panelH : 0);
         // On a short monitor, reserve the visible surface for the selected
         // weather tool. Notification records stay intact and reappear on close.
         const focusWeather=(bottom-top)/scale<460 && this._mode==='expanded' && this._tools?.activeTool==='weather';
@@ -2181,20 +2171,11 @@ export class IslandView {
         const [bw] = this._button.get_transformed_size();
         const monCenterX = monitor.x + monitor.width / 2;
         const pos = this._config?.islandPosition || 'center';
-        let anchorX = monCenterX;
-        if (pos === 'center') {
-            if (bw > 20 && Math.abs((bx + bw / 2) - monCenterX) <= 80)
-                anchorX = bx + bw / 2;
-            else
-                anchorX = monCenterX;
-        } else if (bw > 20 && monitor===layout.primaryMonitor) {
-            anchorX = bx + bw / 2;
-        }
-
-        const left = Math.max(workArea.x, monitor.x);
-        const localX = Math.round(Math.max(8, Math.min(width - overlayW - 8, anchorX - left - overlayW / 2)));
-        this._overlay.set_pivot_point(Math.max(0, Math.min(1, (anchorX - left - localX) / overlayW)), 0);
-        this._overlay.set_position(left + localX, top);
+        const buttonX = bx + bw / 2;
+        const useButton = primary && bw > 20 && (pos !== 'center' || Math.abs(buttonX - monCenterX) <= 80);
+        const {x, pivot} = islandAnchor(left, width, overlayW, useButton ? buttonX : monCenterX);
+        this._overlay.set_pivot_point(pivot, 0);
+        this._overlay.set_position(x, top);
     }
 
     _acquireModal() {

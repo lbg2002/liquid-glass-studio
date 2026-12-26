@@ -1,4 +1,4 @@
-"""Huawei SuperHub-style spherical LocalSend file-flow overlay for Drop Hub."""
+"""Native LocalSend file-flow overlay for Drop Hub."""
 
 from __future__ import annotations
 
@@ -16,7 +16,8 @@ import gi
 
 gi.require_version('Gtk', '4.0')
 gi.require_version('Gdk', '4.0')
-from gi.repository import Gdk, GLib, Gtk, Gio
+gi.require_version('PangoCairo', '1.0')
+from gi.repository import Gdk, GLib, Gtk, Gio, Pango, PangoCairo
 
 from drop_hub_logic import format_size, safe_display_text, short_hub_title
 from localsend_client import (
@@ -29,15 +30,15 @@ from localsend_client import (
 
 FLOW_CSS = """
 .flow-card {
-    background-color: alpha(@theme_bg_color, 0.90);
+    background-color: alpha(@theme_bg_color, 0.97);
     color: @theme_fg_color;
-    border-radius: 26px;
-    border: 1px solid alpha(@theme_fg_color, 0.18);
+    border-radius: 24px;
+    border: 1px solid alpha(@theme_fg_color, 0.12);
     box-shadow: 0 14px 36px rgba(0, 0, 0, 0.34);
     padding: 14px 16px;
 }
 .flow-title {
-    font-size: 14px;
+    font-size: 16px;
     font-weight: 700;
 }
 .flow-sub {
@@ -63,17 +64,27 @@ def _rounded_rect(cr: cairo.Context, x: float, y: float, w: float, h: float, r: 
     cr.close_path()
 
 
-def _device_type_tag(dev: LocalSendDevice) -> tuple[str, str]:
-    t = (dev.device_type or '').lower()
-    if 'mobile' in t or 'phone' in t:
-        return '手机', '📱'
-    if 'tablet' in t or 'pad' in t:
-        return '平板', '📲'
-    if 'laptop' in t:
-        return '笔记本', '💻'
-    if 'desktop' in t:
-        return '电脑', '🖥'
-    return '设备', '📡'
+def _device_icon(cr, dev, x, y):
+    kind = (dev.device_type or '').lower()
+    mobile = any(t in kind for t in ('phone', 'mobile', 'tablet', 'pad'))
+    w, h = (15, 24) if mobile else (26, 17)
+    cr.save()
+    cr.translate(x, y if mobile else y - 2)
+    cr.set_line_width(1.8)
+    cr.set_line_cap(cairo.LINE_CAP_ROUND)
+    _rounded_rect(cr, -w / 2, -h / 2, w, h, 3.5)
+    cr.stroke()
+    if mobile:
+        cr.move_to(-2, 8.5)
+        cr.line_to(2, 8.5)
+    else:
+        cr.move_to(0, 9)
+        cr.line_to(0, 13)
+        cr.move_to(-6, 13)
+        cr.line_to(6, 13)
+    cr.stroke()
+    cr.restore()
+    return '平板' if 'tablet' in kind or 'pad' in kind else '手机' if mobile else '电脑' if kind in ('desktop', 'laptop') else '设备'
 
 
 class DropHubFlowWindow(Gtk.Window):
@@ -88,7 +99,7 @@ class DropHubFlowWindow(Gtk.Window):
         on_closed: Optional[Callable[[], None]] = None,
         on_status: Optional[Callable[[str], None]] = None,
     ):
-        super().__init__(title='文件流转 · 超级终端')
+        super().__init__(title='跨端流转')
         if parent is not None:
             self.set_transient_for(parent)
         self.set_modal(False)
@@ -126,9 +137,21 @@ class DropHubFlowWindow(Gtk.Window):
         self._last_tick = time.monotonic()
         self._tick_id = 0
 
+        self._layouts = {}
+        self._motion_settings = getattr(parent, '_settings', None)
+        self._reset_id = 0
+        self._island_online = False
         self._build_ui()
+        self._bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        self._island_watch = Gio.bus_watch_name_on_connection(
+            self._bus, service.BUS + '.Island', Gio.BusNameWatcherFlags.NONE,
+            lambda *_: setattr(self, '_island_online', True),
+            lambda *_: setattr(self, '_island_online', False))
+        self._net = Gio.NetworkMonitor.get_default()
+        self._net_id = self._net.connect('network-changed', self._network_changed)
+        self._reset_watch = self._bus.signal_subscribe(service.BUS, service.BUS, 'NetworkReset',
+            service.PATH, None, Gio.DBusSignalFlags.NONE, self._network_changed)
         self.connect('close-request', self._on_close_request)
-        self._start_tick()
         self._start_scan()
 
     @classmethod
@@ -164,11 +187,11 @@ class DropHubFlowWindow(Gtk.Window):
             head_txt = f'已选 {count} 个文件准备流转'
         else:
             head_txt = '文件流转'
-        title_lbl = Gtk.Label(label=f'超级终端流转 · {head_txt}', xalign=0)
+        title_lbl = Gtk.Label(label=head_txt, ellipsize=Pango.EllipsizeMode.MIDDLE, max_width_chars=27, xalign=0)
         title_lbl.add_css_class('flow-title')
         summary = f'{count} 项' if any(os.path.isdir(p) for p in self._paths) else format_size(self._total_size, False, 'file')
         sub_lbl = Gtk.Label(
-            label=f'{summary} · 拖曳中心球到目标设备或直接点击设备球',
+            label=f'{summary} · 点击设备发送，或将文件拖到设备上',
             xalign=0,
         )
         sub_lbl.add_css_class('flow-sub')
@@ -223,7 +246,7 @@ class DropHubFlowWindow(Gtk.Window):
         root.append(self._ip_box)
 
         # Status + Progress Bar
-        self._status_lbl = Gtk.Label(label='正在搜索附近开启了 LocalSend 的设备…', xalign=0, wrap=True)
+        self._status_lbl = Gtk.Label(label='正在查找附近设备…', xalign=0, wrap=True)
         self._status_lbl.add_css_class('flow-sub')
         root.append(self._status_lbl)
 
@@ -236,7 +259,7 @@ class DropHubFlowWindow(Gtk.Window):
         self._rescan_btn.connect('clicked', lambda *_: self._start_scan())
         actions.append(self._rescan_btn)
 
-        ip_toggle = Gtk.ToggleButton(label='输入 IP', css_classes=['flow-pill'])
+        self._ip_toggle = ip_toggle = Gtk.ToggleButton(label='输入 IP', css_classes=['flow-pill'])
         ip_toggle.connect('toggled', lambda b: self._ip_box.set_visible(b.get_active()))
         actions.append(ip_toggle)
 
@@ -253,33 +276,64 @@ class DropHubFlowWindow(Gtk.Window):
         root.append(actions)
 
     def _start_tick(self):
-        if self._tick_id:
+        if self._tick_id or not self.get_settings().props.gtk_enable_animations:
+            return
+        if self._motion_settings and self._motion_settings.get_boolean('reduce-motion'):
             return
         self._last_tick = time.monotonic()
         self._tick_id = self.add_tick_callback(self._on_tick)
 
     def _on_tick(self, _w, _clock):
-        if self._closed or not (self._scanning or self._transferring or self._drag_active):
+        if self._closed or not ((self._scanning and not self._devices) or (self._transferring and self._devices)):
             self._tick_id = 0
             return False
         now = time.monotonic()
-        dt = max(0.005, min(0.08, now - self._last_tick))
+        if now - self._last_tick < 1 / 24:
+            return True
+        dt = min(0.08, now - self._last_tick)
         self._last_tick = now
         self._pulse_phase = (self._pulse_phase + dt * 1.4) % (2.0 * math.pi)
         if self._scanning or self._transferring or self._drag_active:
             self._canvas.queue_draw()
         return True
 
-    def _start_scan(self):
+    def _invalidate_devices(self):
         if self._scan_stop is not None:
             self._scan_stop.set()
+        self._scan_stop = None
+        self._client = None
+        self._scanning = self._drag_active = False
+        self._devices.clear()
+        self._orb_rects.clear()
+        self._snap_fp = self._hover_fp = ''
+        self._canvas.set_cursor_from_name(None)
+        self._pin_box.set_visible(False)
+        self._pin_entry.set_text('')
+        if not self._transferring:
+            self._last_device = self._progress = None
+            self._pbar.set_visible(False)
+        self._canvas.queue_draw()
+
+    def _network_changed(self, *_):
+        if self._closed:
+            return
+        self._invalidate_devices()
+        if not self._transferring and not self._reset_id:
+            self._rescan_btn.set_sensitive(False)
+            self._status_lbl.set_text('网络已变化，正在重新查找…')
+            self._reset_id = GLib.timeout_add(650, self._start_scan)
+
+    def _start_scan(self):
+        self._reset_id = 0
+        if self._closed or self._transferring:
+            return False
+        self._invalidate_devices()
         stop_ev = threading.Event()
         self._scan_stop = stop_ev
         self._scanning = True
         self._start_tick()
-        self._devices.clear()
         self._rescan_btn.set_sensitive(False)
-        self._status_lbl.set_text('正在搜索附近开启了 LocalSend 的设备…')
+        self._status_lbl.set_text('正在查找附近设备…')
         self._canvas.queue_draw()
 
         def on_dev(dev: LocalSendDevice):
@@ -287,16 +341,32 @@ class DropHubFlowWindow(Gtk.Window):
 
         def worker():
             try:
-                if self._client is None:
-                    self._client = LocalSendClient(alias=service.settings()['alias'], cache_dir=service.BASE)
-                self._client.discover(on_dev, stop_event=stop_ev, timeout_sec=5.5)
-            finally:
+                cfg = service.settings()
+                if cfg['mode'] == 'off':
+                    raise RuntimeError('跨端流转已关闭，请先在设置中启用')
+                client = LocalSendClient(alias=cfg['alias'], cache_dir=service.BASE)
+                def publish():
+                    if self._scan_stop is stop_ev and not self._closed:
+                        self._client = client
+                    return False
+                GLib.idle_add(publish)
+                if cfg['mode'] == 'smart':
+                    def from_service(item):
+                        dev = client._parse_device(item, item.get('ip', ''))
+                        if dev is not None:
+                            on_dev(dev)
+                    service.discover(from_service, stop_ev, 5.5)
+                else:
+                    client.discover(on_dev, stop_event=stop_ev, timeout_sec=5.5)
+            except Exception as exc:
+                GLib.idle_add(self._on_scan_finished, stop_ev, str(exc))
+            else:
                 GLib.idle_add(self._on_scan_finished, stop_ev)
 
         threading.Thread(target=worker, daemon=True).start()
 
     def _add_device(self, dev: LocalSendDevice, stop_ev: threading.Event):
-        if self._closed or stop_ev.is_set():
+        if self._closed or self._scan_stop is not stop_ev or stop_ev.is_set():
             return GLib.SOURCE_REMOVE
         existing = next((i for i, d in enumerate(self._devices) if d.fingerprint == dev.fingerprint), None)
         if existing is not None:
@@ -305,19 +375,21 @@ class DropHubFlowWindow(Gtk.Window):
             self._devices.append(dev)
         if not self._transferring:
             self._status_lbl.set_text(
-                f'发现 {len(self._devices)} 台设备 · 拖动文件球到设备球，或直接点击目标设备开始流转'
+                f'附近有 {len(self._devices)} 台设备'
             )
         self._canvas.queue_draw()
         return GLib.SOURCE_REMOVE
 
-    def _on_scan_finished(self, stop_ev: threading.Event):
+    def _on_scan_finished(self, stop_ev: threading.Event, error=None):
         if self._closed or self._scan_stop is not stop_ev:
             return GLib.SOURCE_REMOVE
         self._scanning = False
         self._rescan_btn.set_sensitive(True)
-        if not self._devices and not self._transferring:
+        if error and not self._transferring:
+            self._status_lbl.set_text(error)
+        elif not self._devices and not self._transferring:
             self._status_lbl.set_text(
-                '暂未发现附近设备 · 请确认对方已打开 LocalSend，或点击「输入 IP」手动连接'
+                '未发现设备。请在同一网络打开 LocalSend，或输入 IP 连接。'
             )
         self._canvas.queue_draw()
         return GLib.SOURCE_REMOVE
@@ -335,16 +407,20 @@ class DropHubFlowWindow(Gtk.Window):
             if p.isdigit():
                 host = h.strip()
                 port = int(p)
+        if not host or not 1 <= port <= 65535:
+            self._status_lbl.set_text('请检查地址和端口')
+            return
+        client, token = self._client, self._scan_stop
         self._status_lbl.set_text(f'正在探测 {host}:{port}…')
 
         def work():
-            dev = self._client.probe_device(host, port)
-            GLib.idle_add(self._on_probe_done, dev, host, port)
+            dev = None if service.settings()['mode'] == 'off' else client.probe_device(host, port)
+            GLib.idle_add(self._on_probe_done, dev, host, port, token)
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _on_probe_done(self, dev: Optional[LocalSendDevice], host: str, port: int):
-        if self._closed:
+    def _on_probe_done(self, dev: Optional[LocalSendDevice], host: str, port: int, token):
+        if self._closed or token is not self._scan_stop or self._transferring:
             return GLib.SOURCE_REMOVE
         if dev is None:
             self._status_lbl.set_text(f'未能连接到 {host}:{port}（请检查设备是否打开 LocalSend 与同一局域网）')
@@ -354,15 +430,15 @@ class DropHubFlowWindow(Gtk.Window):
                 self._devices[existing] = dev
             else:
                 self._devices.append(dev)
-            self._ip_box.set_visible(False)
+            self._ip_toggle.set_active(False)
             self._status_lbl.set_text(f'已添加设备：{dev.alias}（{dev.ip}）· 点击或拖向它即可发送')
             self._canvas.queue_draw()
         return GLib.SOURCE_REMOVE
 
     def _compute_layout(self, w: float, h: float):
-        cx, cy = w * 0.5, h * 0.52
+        cx, cy = w * 0.5, h * 0.46
         self._center_xy = (cx, cy)
-        orbit_r = min(w, h) * 0.34
+        orbit_r = min(w, h) * 0.325
         self._orb_rects = []
         n = len(self._devices)
         if n > 0:
@@ -399,7 +475,6 @@ class DropHubFlowWindow(Gtk.Window):
         cx, cy = self._center_xy
         if math.hypot(start_x - cx, start_y - cy) <= 46.0 and self._devices:
             self._drag_active = True
-            self._start_tick()
             self._drag_xy = (start_x, start_y)
             self._snap_fp = ''
             self._canvas.queue_draw()
@@ -450,7 +525,7 @@ class DropHubFlowWindow(Gtk.Window):
                            Gio.DBusCallFlags.NO_AUTO_START, 2000, None, None)
 
     def _start_transfer(self, device: LocalSendDevice, pin: Optional[str] = None):
-        if self._transferring or not self._paths:
+        if self._transferring or not self._paths or device not in self._devices:
             return
         if device.protocol != 'https':
             self._status_lbl.set_text('请在对方设备启用加密后重新搜索')
@@ -467,9 +542,11 @@ class DropHubFlowWindow(Gtk.Window):
             else:
                 dialog.set_property('secondary-text', f'{device.alias} 的身份与已保存记录不符。请核实后在设置里忘记旧设备。')
 
+            token = self._scan_stop
+
             def confirm(widget, response):
                 widget.destroy()
-                if self._closed or changed:
+                if self._closed or changed or token is not self._scan_stop or device not in self._devices:
                     return
                 if response == Gtk.ResponseType.ACCEPT:
                     service.remember(device.alias, device.fingerprint)
@@ -499,6 +576,8 @@ class DropHubFlowWindow(Gtk.Window):
 
         def worker():
             try:
+                if service.settings()['mode'] == 'off':
+                    raise RuntimeError('跨端流转已关闭')
                 service.ensure()
                 request = json.dumps(dict(device=dataclasses.asdict(device), paths=self._paths, pin=pin))
                 self._job = service.call('Send', (request,))
@@ -521,7 +600,7 @@ class DropHubFlowWindow(Gtk.Window):
         self._on_progress_ui(TransferProgress(**fields), self._last_device)
         if data['phase'] in ('done', 'error', 'cancelled', 'rejected'):
             self._job = None
-        if data['phase'] == 'uploading' and service.island_online():
+        if data['phase'] == 'uploading' and self._island_online:
             self.close()
         return False
 
@@ -553,11 +632,29 @@ class DropHubFlowWindow(Gtk.Window):
             else:
                 self._pbar.set_text(prog.message)
                 self._status_lbl.set_text(prog.message)
-                if prog.pin_required:
+                if prog.pin_required and device in self._devices:
                     self._pin_box.set_visible(True)
                     self._pin_entry.grab_focus()
         self._canvas.queue_draw()
         return GLib.SOURCE_REMOVE
+
+    def _label(self, cr, text, x, y, size, width, bold=False):
+        key = (text, size, width, bold)
+        layout = self._layouts.get(key)
+        if layout is None:
+            if len(self._layouts) >= 64:
+                self._layouts.clear()
+            layout = self._canvas.create_pango_layout(safe_display_text(text))
+            font = Pango.FontDescription.from_string('Sans Bold' if bold else 'Sans')
+            font.set_absolute_size(size * Pango.SCALE)
+            layout.set_font_description(font)
+            layout.set_width(width * Pango.SCALE)
+            layout.set_alignment(Pango.Alignment.CENTER)
+            layout.set_single_paragraph_mode(True)
+            layout.set_ellipsize(Pango.EllipsizeMode.END)
+            self._layouts[key] = layout
+        cr.move_to(round(x - width / 2), round(y - layout.get_pixel_size()[1] / 2))
+        PangoCairo.show_layout(cr, layout)
 
     def _on_draw(self, _area, cr: cairo.Context, w: int, h: int):
         dark = self._is_dark()
@@ -671,36 +768,15 @@ class DropHubFlowWindow(Gtk.Window):
                     cr.stroke()
 
             # Device badge / percentage inside orb
-            type_label, emoji = _device_type_tag(dev)
             cr.set_source_rgba(*fg)
             if is_active and phase in ('uploading', 'done'):
-                txt = '100%' if phase == 'done' else f'{pct:.0f}%'
-                cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
-                cr.set_font_size(12.5)
+                self._label(cr, '100%' if phase == 'done' else f'{pct:.0f}%', ox, oy, 14, 62, True)
+                type_label = '设备'
             else:
-                txt = emoji
-                cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
-                cr.set_font_size(17.0)
-            ext = cr.text_extents(txt)
-            cr.move_to(ox - ext.width * 0.5 - ext.x_bearing, oy - ext.height * 0.5 - ext.y_bearing)
-            cr.show_text(txt)
-
-            # Device name below orb
-            cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
-            cr.set_font_size(11.0)
-            cr.set_source_rgba(*fg)
-            alias_txt = short_hub_title(dev.alias, 12)
-            aext = cr.text_extents(alias_txt)
-            cr.move_to(ox - aext.width * 0.5, oy + r_draw + 16.0)
-            cr.show_text(alias_txt)
-
-            cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
-            cr.set_font_size(9.5)
+                type_label = _device_icon(cr, dev, ox, oy)
+            self._label(cr, dev.alias, ox, oy + r_draw + 11, 12, 100, True)
             cr.set_source_rgba(*sub_fg)
-            sub_txt = dev.device_model[:12] if dev.device_model else type_label
-            sext = cr.text_extents(sub_txt)
-            cr.move_to(ox - sext.width * 0.5, oy + r_draw + 29.0)
-            cr.show_text(sub_txt)
+            self._label(cr, dev.device_model or type_label, ox, oy + r_draw + 26, 11, 100)
 
         # Center File Orb (follows cursor while dragging)
         fcx, fcy = self._drag_xy if self._drag_active else (cx, cy)
@@ -736,37 +812,26 @@ class DropHubFlowWindow(Gtk.Window):
                 cr.stroke()
 
         cr.set_source_rgba(1.0, 1.0, 1.0, 0.98)
-        cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
         if self._transferring and phase == 'uploading':
-            main_lbl = f'{pct:.0f}%'
-            sub_lbl = '传输中'
-            cr.set_font_size(16.0)
+            main_lbl, sub_lbl = f'{pct:.0f}%', '传输中'
         elif phase == 'done':
-            main_lbl = '100%'
-            sub_lbl = '已流转'
-            cr.set_font_size(15.0)
+            main_lbl, sub_lbl = '100%', '已发送'
         elif self._transferring and phase == 'waiting_accept':
-            main_lbl = '等待'
-            sub_lbl = '对方确认'
-            cr.set_font_size(13.0)
+            main_lbl, sub_lbl = '等待', '对方确认'
         else:
-            main_lbl = f'{len(self._paths)} 项'
-            sub_lbl = format_size(self._total_size, False, 'file')
-            cr.set_font_size(14.0)
-
-        mext = cr.text_extents(main_lbl)
-        cr.move_to(fcx - mext.width * 0.5, fcy + 2.0)
-        cr.show_text(main_lbl)
-
-        cr.select_font_face('Sans', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
-        cr.set_font_size(10.0)
-        cr.set_source_rgba(0.92, 0.96, 1.0, 0.86)
-        sext = cr.text_extents(sub_lbl)
-        cr.move_to(fcx - sext.width * 0.5, fcy + 18.0)
-        cr.show_text(sub_lbl)
+            main_lbl, sub_lbl = f'{len(self._paths)} 项', format_size(self._total_size, False, 'file')
+        self._label(cr, main_lbl, fcx, fcy - 7, 16, 76, True)
+        cr.set_source_rgba(0.94, 0.97, 1.0, 0.94)
+        self._label(cr, sub_lbl, fcx, fcy + 12, 11, 74)
 
     def _on_close_request(self, *_args):
         self._closed = True
+        self._net.disconnect(self._net_id)
+        self._bus.signal_unsubscribe(self._reset_watch)
+        Gio.bus_unwatch_name(self._island_watch)
+        if self._reset_id:
+            GLib.source_remove(self._reset_id)
+            self._reset_id = 0
         if self._tick_id:
             self.remove_tick_callback(self._tick_id)
             self._tick_id = 0

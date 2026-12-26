@@ -65,6 +65,15 @@ export class TransferProvider {
             Gio.BusNameOwnerFlags.NONE, null, null);
         this.watch = Gio.bus_watch_name_on_connection(Gio.DBus.session, NAME, Gio.BusNameWatcherFlags.NONE,
             (_bus, _name, owner) => this.connect(owner), () => this.clear());
+        try {
+            this.sleepSignal = Gio.DBus.system.signal_subscribe('org.freedesktop.login1',
+                'org.freedesktop.login1.Manager', 'PrepareForSleep', '/org/freedesktop/login1',
+                null, Gio.DBusSignalFlags.NONE, (_bus, _sender, _path, _iface, _name, params) => {
+                    if (this.service && !params.deepUnpack()[0])
+                        Gio.DBus.session.call(this.service, PATH, NAME, 'Resume', null, null,
+                            Gio.DBusCallFlags.NO_AUTO_START, 2000, null, null);
+                });
+        } catch (_) { /* Session-only systems still receive netlink changes. */ }
         const config = GLib.build_filenamev([GLib.get_user_config_dir(), 'liquid-glass-studio', 'transfer', 'settings.json']);
         if (!GLib.file_test(config, GLib.FileTest.IS_REGULAR))
             return;
@@ -152,6 +161,9 @@ export class TransferProvider {
     destroy() {
         if (!this.watch)
             return;
+        if (this.sleepSignal)
+            Gio.DBus.system.signal_unsubscribe(this.sleepSignal);
+        this.sleepSignal = 0;
         Gio.bus_unwatch_name(this.watch);
         Gio.bus_unown_name(this.owner);
         this.watch = this.owner = 0;

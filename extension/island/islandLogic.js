@@ -608,6 +608,48 @@ export function islandPopupGeometry(configuredWidth, workAreaWidth, scale = 1) {
     return {cardW, overlayW: Math.min(available, cardW + chrome)};
 }
 
+// All coordinates here are stage pixels. A secondary screen has no Shell panel.
+export function islandBounds(monitor, work, panelHeight) {
+    const left = Math.max(monitor.x, work.x);
+    const right = Math.min(monitor.x + monitor.width, work.x + work.width);
+    const top = Math.max(monitor.y + panelHeight, work.y);
+    const bottom = Math.min(monitor.y + monitor.height, work.y + work.height);
+    return {left, width: Math.max(1, right - left), top, bottom};
+}
+
+export function islandAnchor(left, width, overlayWidth, anchor) {
+    const margin = Math.min(8, Math.max(0, (width - overlayWidth) / 2));
+    const x = Math.round(Math.max(left + margin,
+        Math.min(left + width - overlayWidth - margin, anchor - overlayWidth / 2)));
+    return {x, pivot: Math.max(0, Math.min(1, (anchor - x) / overlayWidth))};
+}
+
+// Write only visible changes. Each record owns its actors for its lifetime.
+export function syncProgressVisuals(rec, width, fraction, label) {
+    const fill = Math.round(width * Math.max(0, Math.min(1, fraction)));
+    const knob = Math.max(0, Math.min(width - 9, fill - 4));
+    if (rec.trackWidth !== width) {
+        if (rec.trackWidth === undefined)
+            rec.progressTrack?.set_position(0, 4);
+        rec.progressTrack?.set_size(width, 4);
+        rec.trackWidth = width;
+    }
+    if (rec.filledWidth !== fill) {
+        rec.progressFill?.set_width(fill);
+        rec.filledWidth = fill;
+    }
+    if (rec.knobPosition !== knob) {
+        rec.progressKnob?.set_position(knob, 2);
+        rec.knobPosition = knob;
+    }
+    if (rec.timeLabel.visible !== Boolean(label))
+        rec.timeLabel.visible = Boolean(label);
+    if (label && rec.progressText !== label) {
+        rec.timeLabel.clutter_text.set_text(label);
+        rec.progressText = label;
+    }
+}
+
 // Components carry their own progress; a plain finish is reported by the API
 // as status/1 even if a previous component remains present. Never coerce null to 0.
 export function isSingleProgressCard(a) {

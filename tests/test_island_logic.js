@@ -22,6 +22,7 @@ import {
     selectPrimaryActivity,
     agentPillPresentation,
     isSingleProgressCard, agentProgressValue, hasDuplicateAgentTrack, islandPopupGeometry,
+    islandBounds, islandAnchor, syncProgressVisuals,
     selectToastActivities,
     shouldRelocateClock,
     shouldToastDbusActivity,
@@ -486,4 +487,30 @@ import {RenderQueue} from '../extension/island/renderQueue.js';
         }
     }
     print('MOTION_POLICY_OK');
+}
+
+{
+    const portrait = {x: -1080, y: -480, width: 1080, height: 1920};
+    const work = {x: -1120, y: -480, width: 1120, height: 1900};
+    const bounds = islandBounds(portrait, work, 0);
+    assert(bounds.top === -480 && bounds.width === 1080 && bounds.left === -1080, 'secondary monitor');
+    assert(islandBounds(portrait, work, 36).top === -444, 'reserve primary panel');
+    const center = islandAnchor(-1080, 1080, 684, -540);
+    assert(center.x === -882 && center.pivot === .5, 'portrait origin');
+    const clamped = islandAnchor(72, 1200, 680, 100);
+    assert(clamped.x === 80 && clamped.pivot === 20 / 680, 'edge pivot');
+    let writes = 0;
+    const count = () => writes++;
+    const rec = {progressTrack: {set_position: count, set_size: count},
+        progressFill: {set_width: count}, progressKnob: {set_position: count},
+        timeLabel: {visible: false, clutter_text: {set_text: count}}};
+    syncProgressVisuals(rec, 200, .5, '剩余 00:45');
+    assert(writes === 5 && rec.timeLabel.visible, 'first render');
+    for (let i = 0; i < 1000; i++)
+        syncProgressVisuals(rec, 200, .501, '剩余 00:45');
+    assert(writes === 5, 'unchanged pixel and second');
+    syncProgressVisuals(rec, 200, .51, '剩余 00:44');
+    assert(writes === 8, 'only fill knob and text changed');
+    syncProgressVisuals(rec, 320, .51, '');
+    assert(writes === 11 && !rec.timeLabel.visible, 'resize and hide time');
 }

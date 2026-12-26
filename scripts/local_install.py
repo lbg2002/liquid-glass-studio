@@ -168,6 +168,14 @@ def main():
                     source=Path(entry[1])
                     if not stat.S_ISREG(source.lstat().st_mode) or not os.access(source,os.X_OK):
                         raise Conflict("Expected executable source; check checkout or archive: "+str(source))
+            # A current source checkout must deploy its matching receiver before links change.
+            # An archive already contains the verified executable; never compile on first receive.
+            if (root/"transfer/Cargo.toml").is_file():
+                binary=root/"libexec/liquid-transfer"
+                if (root/".git").exists():
+                    subprocess.run(["/bin/bash",str(root/"scripts/build-transfer.sh")],cwd=root,check=True)
+                if not binary.is_file() or not os.access(binary,os.X_OK):
+                    raise Conflict("Missing executable transfer service; use the complete package or build first")
             subprocess.run(["glib-compile-schemas","--strict",str(root/"extension/schemas")],check=True)
         elif shutil.which("gnome-extensions"):
             listed=subprocess.run(["gnome-extensions","list","--enabled"],check=True,text=True,capture_output=True)
