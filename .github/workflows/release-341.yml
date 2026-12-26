@@ -1,0 +1,96 @@
+name: Publish owner-tested Liquid Glass Studio 3.4.1
+on:
+  push:
+    branches: [delivery/release-341]
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: liquid-glass-studio-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'lbg2002/liquid-glass-studio' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      TARGET: "378bc0eeb79972ff697c36aaa7b8de6f14112e69"
+      MAIN_RUN: "51873093022"
+      PREVIEW: preview-20261226-378bc0e
+      DIGEST: 59599e2754dffd940438cd69ed660c5aab000d57351bc07c875ac62dfb5cd0e7
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: "378bc0eeb79972ff697c36aaa7b8de6f14112e69"
+          persist-credentials: false
+      - name: Verify merged preview and main regression
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          test "$(git rev-parse HEAD)" = "$TARGET"
+          test "$(git rev-parse HEAD^{tree})" = "493157342a95bed3751c4e423e3b40544021682b"
+          test "$(gh api "$api/commits/main" --jq .sha)" = "$TARGET"
+          test "$(gh api "$api/commits/$PREVIEW" --jq .sha)" = "$TARGET"
+          gh api "$api/pulls/9" | jq -e --arg sha "$TARGET" '.merged and .head.sha == $sha and .merge_commit_sha == $sha'
+          gh api "$api/actions/runs/51871559981" | jq -e --arg sha "$TARGET" '.head_sha == $sha and .event == "pull_request" and .conclusion == "success"'
+          gh api "$api/actions/runs/51871774906" | jq -e '.head_sha == "79fb8a3f68aa03389d26094e9d652d9b96ab7ca7" and .conclusion == "success"'
+          jq -e '.version == 33 and .["version-name"] == "3.4.1"' extension/metadata.json
+          for i in {1..50}; do
+            test "$(gh api "$api/actions/runs/$MAIN_RUN" --jq .status)" != completed || break
+            sleep 10
+          done
+          gh api "$api/actions/runs/$MAIN_RUN" | jq -e --arg sha "$TARGET" '.head_sha == $sha and .head_branch == "main" and .event == "push" and .path == ".github/workflows/ci.yml" and .status == "completed" and .conclusion == "success"'
+      - name: Compare tested release to exact source and newly built package
+        run: |
+          set -euo pipefail
+          mkdir -p dist "$RUNNER_TEMP"/{source,main,preview,ci}
+          gh run download "$MAIN_RUN" -n liquid-shell-3.4.1 -D "$RUNNER_TEMP/ci"
+          gh release download "$PREVIEW" -p "liquid-shell-$PREVIEW.tar.gz" -D "$RUNNER_TEMP"
+          cp "$RUNNER_TEMP/liquid-shell-$PREVIEW.tar.gz" dist/liquid-shell-3.4.1.tar.gz
+          (cd dist && echo "$DIGEST  liquid-shell-3.4.1.tar.gz" > SHA256SUMS && sha256sum -c SHA256SUMS)
+          git archive HEAD | tar xf - -C "$RUNNER_TEMP/source"
+          tar xzf dist/liquid-shell-3.4.1.tar.gz -C "$RUNNER_TEMP/preview"
+          tar xzf "$RUNNER_TEMP/ci/liquid-shell-3.4.1.tar.gz" -C "$RUNNER_TEMP/main"
+          for dir in main preview; do
+            root="$RUNNER_TEMP/$dir/liquid-glass-studio"
+            test -x "$root/libexec/liquid-transfer"
+            test -x "$root/install.sh"
+            test "$(cat "$root/libexec/liquid-transfer.rev")" = "$TARGET"
+            file "$root/libexec/liquid-transfer" | grep -E 'ELF 64-bit.*x86-64'
+            diff -qr --exclude=libexec "$RUNNER_TEMP/source" "$root"
+          done
+      - name: Publish only v3.4.1 as latest and verify uploaded assets
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$api/commits/main" --jq .sha)" = "$TARGET"
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = "v3.4.0"
+          test "$(gh api "$api/git/matching-refs/tags/v3.4.1" --jq '[.[] | select(.ref == "refs/tags/v3.4.1")] | length')" = "0"
+          cat >"$RUNNER_TEMP/notes.md" <<'END'
+          适用于 **GNOME Shell 50 · Linux x86_64**。本次正式版与 [3.4.1 公开预览](https://github.com/lbg2002/liquid-glass-studio/releases/tag/preview-20261226-378bc0e) 使用相同提交和相同安装包内容。已安装该预览包的用户无需重装。
+          
+          ## 本次更新
+          
+          - **跨端接收**　移除临时 HTTP 地址。智能待机只在接收和发现服务都就绪时公告 HTTPS 53317。端口被占用时自动重试，网络切换或唤醒后重新加入组播，清除旧设备地址与过期 PIN。
+          - **中转站**　支持环形视图和可搜索列表，超过六台设备自动切换到列表。按设备名称或 IP 筛选，回车聚焦首个匹配项，再次回车进入发送流程。统一图标、中文排版和进度显示，支持减弱动效。
+          - **设置**　接收状态随服务变化更新，可区分端口占用、仅 IP 可接收、服务未启动和版本不一致。
+          - **灵动岛**　进度按实际像素和显示时间更新，修正副屏顶部留白与贴边展开位置。
+          
+          ## 安装与更新
+          
+          - 首次安装请下载 **liquid-shell-3.4.1.tar.gz** 和 **SHA256SUMS**，在同一目录执行 `sha256sum -c SHA256SUMS`。解压到固定位置后运行 `./install.sh`。下方自动生成的 Source code 不含编译好的接收服务。
+          - Git 安装可通过「关于 → 检查更新」获取新版。先结束传输并关闭中转站与本地智能体，更新后注销并重新登录。使用跨端流转时，请在「中转站与流转」中重新构建并应用传输服务，或在源码目录执行 `bash scripts/build-transfer.sh`。不要混用多个工作树管理同一安装。
+          - 默认仅发送。接收文件时请在可信局域网选择「智能待机」并应用。接收前仍由灵动岛确认。详见[跨端流转说明](https://github.com/lbg2002/liquid-glass-studio/blob/v3.4.1/docs/CROSS-DEVICE.md)。
+          
+          ## 验证记录
+          
+          维护者已完成预览版测试并确认发布 v3.4.1，后续按反馈修复。本次发布决定仅适用于此版本。未逐项归档的手机十轮双向传输、真实休眠与跨网、多屏混合缩放、整机功耗、长测及升级中断恢复仍保留在验收清单中。常规发布检查保持不变。
+          
+          [改动与复核记录](https://github.com/lbg2002/liquid-glass-studio/blob/v3.4.1/docs/REVIEW-3.4.1.md) · [候选回归](https://github.com/lbg2002/liquid-glass-studio/actions/runs/51871559981) · [主分支回归](https://github.com/lbg2002/liquid-glass-studio/actions/runs/51873093022) · [安装包环回测试](https://github.com/lbg2002/liquid-glass-studio/actions/runs/51871774906) · [反馈问题](https://github.com/lbg2002/liquid-glass-studio/issues/new)
+          END
+          gh release create v3.4.1 dist/liquid-shell-3.4.1.tar.gz dist/SHA256SUMS --target "$TARGET" --title "Liquid Glass Studio 3.4.1 · 跨端接收、中转站与多屏动效" --notes-file "$RUNNER_TEMP/notes.md" --latest
+          gh release download v3.4.1 -D "$RUNNER_TEMP/final"
+          (cd "$RUNNER_TEMP/final" && sha256sum -c SHA256SUMS)
+          cmp "$RUNNER_TEMP/final/liquid-shell-3.4.1.tar.gz" dist/liquid-shell-3.4.1.tar.gz
+          test "$(gh api "$api/commits/v3.4.1" --jq .sha)" = "$TARGET"
