@@ -526,6 +526,13 @@ fn health(state: &Shared, tcp: bool, ready: bool, error: &str) {
     }
 }
 fn announce(state: &Shared, is_announcement: bool) -> bool {
+    advertise(state, is_announcement, None)
+}
+fn reply_peer(ip: Ipv4Addr) -> Option<Ipv4Addr> {
+    // Never use an address or port supplied in the JSON payload.
+    (ip.is_private() || ip.is_link_local()).then_some(ip)
+}
+fn advertise(state: &Shared, is_announcement: bool, peer: Option<Ipv4Addr>) -> bool {
     // Hold health through the send: a failed listener may not advertise itself.
     let h = state.health.lock().unwrap();
     if !h.tcp || !h.udp {
@@ -535,7 +542,9 @@ fn announce(state: &Shared, is_announcement: bool) -> bool {
     let Some(sock) = d.socket.as_ref() else { return false };
     let socket = SockRef::from(sock.as_ref());
     let body = info(state, is_announcement).to_string();
-    let mut sent = false;
+    // Some Wi-Fi access points suppress multicast on the return path. Keep
+    // the normal multicast response and also reply directly to the LAN sender.
+    let mut sent = peer.is_some_and(|ip| sock.send_to(body.as_bytes(), (ip, PORT)).is_ok());
     for ip in &d.interfaces {
         if socket.set_multicast_if_v4(ip).is_ok() {
             sent |= sock.send_to(body.as_bytes(), (GROUP, PORT)).is_ok();
@@ -839,7 +848,9 @@ fn udp_events(state: &Shared, udp: &UdpSocket, route: &OwnedFd) -> std::io::Resu
             if v["fingerprint"].is_string() && v["fingerprint"] != state.config["fingerprint"] {
                 let reply = v["announce"] == true;
                 record_peer(state, v, &ip.to_string());
-                if reply && limiter.allow(ip) { announce(state, false); }
+                if reply && limiter.allow(ip) {
+                    advertise(state, false, reply_peer(ip));
+                }
             }
         }
     }
@@ -935,6 +946,21 @@ mod tests {
     fn post(s: &Shared, v: &V, peer: &str, body: &str) -> Result<(u16, V)> {
         let mut request=Cursor::new(format!("POST /api/localsend/v2/upload?sessionId={}&fileId=f&token={} HTTP/1.1\r\nContent-Length: 3\r\n\r\n{body}",v["sessionId"].as_str().unwrap(),v["files"]["f"].as_str().unwrap()).into_bytes());
         handle(s, peer, &mut request, &V::Null)
+    }
+    #[test]
+    fn discovery_replies_are_local_rate_limited_and_require_both_listeners() {
+        let ip = Ipv4Addr::new(192, 168, 1, 28);
+        assert_eq!(reply_peer(ip), Some(ip));
+        assert!(reply_peer(Ipv4Addr::LOCALHOST).is_none());
+        assert!(reply_peer(GROUP).is_none());
+        assert!(reply_peer(Ipv4Addr::new(203, 0, 113, 4)).is_none());
+        let mut limiter = ReplyLimiter::default();
+        assert!(limiter.allow(ip));
+        assert!(!limiter.allow(ip));
+        let (_tmp, state) = setup();
+        assert!(!advertise(&state, false, Some(ip)));
+        state.health.lock().unwrap().tcp = true;
+        assert!(!advertise(&state, false, Some(ip)));
     }
     #[test]
     fn paths_and_sizes() {

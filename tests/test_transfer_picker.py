@@ -33,7 +33,7 @@ import threading
 from drop_hub_flow import DropHubFlowWindow, LocalSendDevice
 
 with patch.object(DropHubFlowWindow, '_start_scan'):
-    window = DropHubFlowWindow(None, [])
+    window = DropHubFlowWindow(None, [__file__])
     token = window._scan_stop = threading.Event()
     phone = LocalSendDevice('a'*64, '测试手机 · 家庭', '192.168.1.23', device_type='mobile')
     window._add_device(phone, token)
@@ -62,3 +62,39 @@ with patch.object(DropHubFlowWindow, '_start_scan'):
     assert not window._reset_id
     window.destroy()
 print('TRANSFER_FLOW_OK')
+
+
+from gi.repository import GLib
+from unittest.mock import Mock
+import time
+import transfer_service as service
+from localsend_client import TransferProgress
+
+with patch.object(DropHubFlowWindow, '_start_scan'), patch.object(service, 'watch_status'):
+    window = DropHubFlowWindow(None, [])
+    assert not window._stack.get_visible()
+    window._receive_status('可接收 · 53317', False)
+    assert window._receive.get_label() == '重新广播'
+    window._on_close_request()
+    window.destroy()
+
+    window = DropHubFlowWindow(None, [__file__])
+    window._client = client = Mock()
+    def direct(device, paths, report, cancel, pin):
+        assert device == phone and paths == [__file__] and pin == '1234'
+        report(TransferProgress('done', 100, 4, 4))
+    client.send_files.side_effect = direct
+    with patch.object(service, 'settings', return_value={'mode':'eco'}), \
+         patch.object(service, 'ensure', side_effect=service.ComponentUnavailable('missing')), \
+         patch.object(service, 'call') as call:
+        window._dispatch(phone, '1234')
+        deadline = time.monotonic() + 4
+        while window._transferring and time.monotonic() < deadline:
+            GLib.MainContext.default().iteration(False)
+            time.sleep(.01)
+        assert window._progress.phase == 'done'
+        client.send_files.assert_called_once()
+        call.assert_not_called()
+    window._on_close_request()
+    window.destroy()
+print('TRANSFER_DIRECT_FALLBACK_OK')

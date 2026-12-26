@@ -50,23 +50,78 @@ def running():
         return None
 
 
+class ComponentUnavailable(RuntimeError):
+    """The local receiver cannot be used, before any Send request."""
+
+
 def build_revision():
     """Validate the installed component off the GTK thread."""
     binary = ROOT / 'libexec/liquid-transfer'
     if not binary.is_file() or not os.access(binary, os.X_OK):
-        raise RuntimeError('缺少接收服务，请安装完整包或构建传输服务')
+        raise ComponentUnavailable('缺少接收服务，请安装完整包或构建传输服务')
     try:
         revision = binary.with_suffix('.rev').read_text().strip()
         if (ROOT / '.git').exists():
             head = subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'],
                                            timeout=3, text=True).strip()
             if head != revision:
-                raise RuntimeError('传输服务与源码版本不一致，请重新构建')
+                raise ComponentUnavailable('传输服务与源码版本不一致，请重新构建')
         if not revision or revision == 'unknown':
-            raise RuntimeError('传输服务版本未知，请重新构建')
+            raise ComponentUnavailable('传输服务版本未知，请重新构建')
         return revision
     except (OSError, subprocess.SubprocessError) as exc:
-        raise RuntimeError('无法核对传输服务版本，请重新构建') from exc
+        raise ComponentUnavailable('无法核对传输服务版本，请重新构建') from exc
+
+
+def repair_component():
+    """Explicit user operation only. Never start a build from discovery/login."""
+    BASE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (BASE / 'repair.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError('正在修复接收服务，请稍候') from None
+        try:
+            return build_revision()
+        except ComponentUnavailable:
+            pass
+        if not (ROOT / 'transfer/Cargo.toml').is_file() or (ROOT / '.liquid-files.json').exists():
+            raise RuntimeError('完整包组件缺失，请重新安装完整包')
+        try:
+            subprocess.run(['/bin/bash', str(ROOT / 'scripts/build-transfer.sh')],
+                           cwd=ROOT, timeout=900, check=True)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError('修复失败，请安装完整包，或检查 Cargo、libssl-dev 和网络') from exc
+        return build_revision()
+
+
+def enable_receiving():
+    data = settings()
+    revision = repair_component()
+    if data != settings():
+        raise RuntimeError('设置已变化，请重新确认')
+    snapshot = running()
+    if not (data['mode'] == 'smart' and snapshot and snapshot.get('mode') == 'smart'
+            and snapshot.get('build_revision') == revision
+            and snapshot.get('tcp_ready') and snapshot.get('udp_ready')):
+        ensure(dict(data, mode='smart'))
+        snapshot = running()
+    if snapshot and snapshot.get('tcp_ready') and snapshot.get('udp_ready'):
+        call('Discover')
+    return status_text(settings(), snapshot)
+
+
+def send_direct(client, device, paths, progress, stop, pin):
+    # Only used before handing a job to D-Bus. Never replay an ambiguous Send.
+    if settings()['mode'] not in ('eco', 'smart') or device.protocol != 'https':
+        raise RuntimeError('仅支持已开启的 HTTPS 流转')
+    if not client._cert_pair:
+        raise RuntimeError('无法创建 TLS 证书，请检查 openssl')
+    if stop.is_set():
+        from localsend_client import TransferProgress
+        progress(TransferProgress('cancelled', 0, 0, 0, message='已取消'))
+        return
+    client.send_files(device, paths, progress, stop, pin)
 
 
 def ensure(replacement=None):
@@ -83,7 +138,7 @@ def ensure(replacement=None):
             revision = build_revision()
         if active and replacement is None:
             if active.get('mode') != data['mode'] or active.get('build_revision') != revision:
-                raise RuntimeError('运行中的服务版本或模式不一致，请重新应用设置')
+                raise ComponentUnavailable('运行中的服务版本或模式不一致，请重新应用设置')
             return active['status']
         binary = ROOT / 'libexec' / 'liquid-transfer'
         # Validate before stopping a healthy receiver.
@@ -303,9 +358,9 @@ def preferences(group):
             return False
         def work():
             try:
-                ok = subprocess.run(['/bin/bash', str(ROOT / 'scripts/build-transfer.sh')], cwd=ROOT,
-                                    timeout=900, check=False).returncode == 0
-            except (OSError, subprocess.SubprocessError):
+                repair_component()
+                ok = True
+            except RuntimeError:
                 ok = False
             GLib.idle_add(completed, ok)
         threading.Thread(target=work, daemon=True).start()
@@ -400,5 +455,7 @@ def watch_received(callback):
 
 
 if __name__ == '__main__':
-    if settings()['mode'] == 'smart':
+    if sys.argv[1:] == ['--enable-receive']:
+        print(enable_receiving())
+    elif settings()['mode'] == 'smart':
         ensure()

@@ -125,6 +125,22 @@ def run(base):
     assert not service.call('Respond', (offer['id'], 'open-path'))
     assert not service.call('Respond', (job, 'open-folder'))
     cleanup()
+    # A source-only sender with no receiver binary can transfer over real TLS.
+    import threading
+    from localsend_client import LocalSendClient
+    direct = base / '报告.pptx'
+    direct.write_bytes(b'direct' * 30000)
+    events = []
+    sender = LocalSendClient(alias='direct', cache_dir=base / 'sender')
+    thread = threading.Thread(target=service.send_direct, args=(
+        sender, peer, [str(direct)], events.append, threading.Event(), None))
+    thread.start()
+    offer = wait_for(lambda rows: next((r for r in rows if r['phase'] == 'ask'), None))
+    assert service.call('Respond', (offer['id'], 'accept'))
+    thread.join(timeout=15)
+    assert not thread.is_alive() and events[-1].phase == 'done', events
+    assert (day / direct.name).read_bytes() == direct.read_bytes()
+    assert service.enable_receiving().startswith('可接收')
     assert service.ensure(dict(settings, mode='off')) == '已关闭'
     assert not service.running()
     assert service.ensure(dict(settings, mode='eco')) == '按需发送'

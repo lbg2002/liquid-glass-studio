@@ -369,6 +369,7 @@ class DropHubWindow(Gtk.ApplicationWindow):
         transfer_service.watch_status(receive, lambda message, _: receive.set_text('跨端流转 · ' + message))
         self._status_lbl = Gtk.Label(wrap=True, max_width_chars=28, selectable=True, visible=False)
         box.append(self._status_lbl)
+        self._action(pop, box, '手机接收', lambda: self._open_flow_window([], receive_only=True))
         self._action(pop, box, '添加文件', self._on_pick_files)
         self._pin_btn = self._action(pop, box, '保持展开 · 连续收集', self._on_toggle_pin)
         self._select_all_btn = self._action(pop, box, '全选当前列表', self._on_toggle_select_all)
@@ -1346,12 +1347,12 @@ class DropHubWindow(Gtk.ApplicationWindow):
             return [anchor_item]
         return []
 
-    def _open_flow_window(self, items: list[HubItem]) -> None:
+    def _open_flow_window(self, items: list[HubItem], *, receive_only=False) -> None:
         paths = [i.path for i in items if i.path and os.path.exists(i.path)]
-        if not paths:
+        if not paths and not receive_only:
             self._set_status('所选条目暂无可流转的本地文件')
             return
-        if transfer_service.settings()['mode'] == 'off':
+        if not receive_only and transfer_service.settings()['mode'] == 'off':
             self._set_status('请在中转站设置里启用跨端流转')
             return
         self._dialog_open = True
@@ -1369,6 +1370,8 @@ class DropHubWindow(Gtk.ApplicationWindow):
             on_status=lambda msg: None if self._closed else self._set_status(msg, 4500),
         )
         win.present()
+        if receive_only:
+            win._enable_receive()
 
     def _reveal_path(self, path: str) -> None:
         reveal_file(path, lambda message: None if self._closed else self._set_status(message))

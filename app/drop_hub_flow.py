@@ -119,6 +119,8 @@ class DropHubFlowWindow(Gtk.Window):
         self._on_closed = on_closed
         self._on_status = on_status
 
+        self._direct_stop = None
+        self._repairing = False
         self._client = None
         self._job = None
         self._watch = None
@@ -158,7 +160,13 @@ class DropHubFlowWindow(Gtk.Window):
         self._reset_watch = self._bus.signal_subscribe(service.BUS, service.BUS, 'NetworkReset',
             service.PATH, None, Gio.DBusSignalFlags.NONE, self._network_changed)
         self.connect('close-request', self._on_close_request)
-        self._start_scan()
+        if self._paths:
+            self._start_scan()
+        else:
+            self.set_default_size(380, -1)
+            for control in (self._stack, self._ip_toggle, self._rescan_btn, self._view_btn):
+                control.set_visible(False)
+            self._status_lbl.set_text('正在检查接收服务…')
 
     @classmethod
     def _install_css(cls):
@@ -192,13 +200,13 @@ class DropHubFlowWindow(Gtk.Window):
         elif count > 1:
             head_txt = f'发送 {count} 项'
         else:
-            head_txt = '文件流转'
+            head_txt = '手机接收'
         title_lbl = Gtk.Label(label=head_txt, ellipsize=Pango.EllipsizeMode.MIDDLE, max_width_chars=27, xalign=0)
         title_lbl.add_css_class('flow-title')
         summary = f'{count} 项' if any(os.path.isdir(p) for p in self._paths) else format_size(self._total_size, False, 'file')
         self._summary = summary
         self._subtitle = sub_lbl = Gtk.Label(
-            label=f'{summary} · 点击设备或拖动文件发送',
+            label=f'{summary} · 点击设备或拖动文件发送' if count else '在手机的 LocalSend 中选择这台电脑',
             xalign=0,
         )
         sub_lbl.add_css_class('flow-sub')
@@ -296,7 +304,81 @@ class DropHubFlowWindow(Gtk.Window):
         spacer = Gtk.Box(hexpand=True)
         actions.append(spacer)
 
+        self._receive = Gtk.Button(label='开启接收', css_classes=['flow-pill'])
+        self._receive.connect('clicked', self._enable_receive)
+        actions.append(self._receive)
+        service.watch_status(self._receive, self._receive_status)
         root.append(actions)
+
+    def _receive_status(self, message, rebuild):
+        if self._closed or self._repairing:
+            return
+        ready = message.startswith('可接收') and not rebuild
+        label = ('可接收' if ready else '修复接收' if rebuild or message.startswith(('接收不可用', '发现受限'))
+                 else '开启接收')
+        if not self._paths:
+            self._status_lbl.set_text(message)
+            if ready:
+                label = '重新广播'
+        self._receive.set_label(label)
+        self._receive.set_tooltip_text(message)
+        self._receive.set_sensitive(not self._transferring)
+
+    def _enable_receive(self, *_):
+        if self._transferring or self._repairing:
+            return
+        if self._receive.get_label() in ('可接收', '重新广播'):
+            if self._paths:
+                self._start_scan()
+            else:
+                def announced(bus, result):
+                    try:
+                        ok = bus.call_finish(result).unpack()[0]
+                    except GLib.Error:
+                        ok = False
+                    if not self._closed:
+                        self._status_lbl.set_text('已广播 · 请在手机上搜索' if ok else '广播未完成，请检查网络后重试')
+                self._bus.call(service.BUS, service.PATH, service.BUS, 'Discover', None,
+                               GLib.VariantType.new('(b)'), Gio.DBusCallFlags.NO_AUTO_START,
+                               2500, None, announced)
+            return
+        dialog = Gtk.MessageDialog(transient_for=self, modal=True, text='允许手机发现这台电脑？',
+            secondary_text='将在局域网开启智能待机，收到文件前仍需确认。若缺少组件，将尝试从本机源码构建。')
+        dialog.add_button('取消', Gtk.ResponseType.CANCEL)
+        dialog.add_button('开启并修复', Gtk.ResponseType.OK)
+
+        def confirmed(widget, response):
+            widget.destroy()
+            if response != Gtk.ResponseType.OK or self._closed or self._transferring or self._repairing:
+                return
+            self._repairing = True
+            self._receive.set_sensitive(False)
+            self._receive.set_label('正在准备…')
+            self._invalidate_devices()
+            self._rescan_btn.set_sensitive(False)
+            self._status_lbl.set_text('正在准备接收服务，首次构建可能需要几分钟…')
+            threading.Thread(target=work, daemon=True).start()
+
+        def work():
+            try:
+                message = service.enable_receiving()
+            except Exception as exc:
+                message = str(exc)
+            GLib.idle_add(finish, message)
+
+        def finish(message):
+            self._repairing = False
+            if self._closed:
+                return False
+            self._receive_status(message, not message.startswith(('可接收', '发现受限')))
+            self._rescan_btn.set_sensitive(True)
+            self._status_lbl.set_text(message)
+            if self._paths and message.startswith('可接收'):
+                self._start_scan()
+            return False
+
+        dialog.connect('response', confirmed)
+        dialog.present()
 
     def _matches(self, row):
         query = self._search.get_text().strip().casefold()
@@ -389,7 +471,7 @@ class DropHubFlowWindow(Gtk.Window):
         for row in self._rows.values():
             self._list.remove(row)
         self._rows.clear()
-        self._view_btn.set_visible(True)
+        self._view_btn.set_visible(bool(self._paths))
         self._search.set_text('')
         self._orb_rects.clear()
         self._snap_fp = self._hover_fp = ''
@@ -405,15 +487,16 @@ class DropHubFlowWindow(Gtk.Window):
         if self._closed:
             return
         self._invalidate_devices()
-        if not self._transferring and not self._reset_id:
+        if self._stack.get_visible() and not self._transferring and not self._repairing and not self._reset_id:
             self._rescan_btn.set_sensitive(False)
             self._status_lbl.set_text('网络已变化，正在重新查找…')
             self._reset_id = GLib.timeout_add(650, self._start_scan)
 
     def _start_scan(self):
         self._reset_id = 0
-        if self._closed or self._transferring:
+        if self._closed or self._transferring or self._repairing:
             return False
+        self._pbar.set_visible(False)
         self._invalidate_devices()
         stop_ev = threading.Event()
         self._scan_stop = stop_ev
@@ -442,7 +525,12 @@ class DropHubFlowWindow(Gtk.Window):
                         dev = client._parse_device(item, item.get('ip', ''))
                         if dev is not None:
                             on_dev(dev)
-                    service.discover(from_service, stop_ev, 5.5)
+                    try:
+                        service.discover(from_service, stop_ev, 5.5)
+                    except service.ComponentUnavailable:
+                        client.discover(on_dev, stop_event=stop_ev, timeout_sec=5.5)
+                        GLib.idle_add(self._on_scan_finished, stop_ev, '仅发送 · 点击「修复接收」让手机发现本机')
+                        return
                 else:
                     client.discover(on_dev, stop_event=stop_ev, timeout_sec=5.5)
             except Exception as exc:
@@ -599,13 +687,15 @@ class DropHubFlowWindow(Gtk.Window):
             self._start_transfer(self._last_device, pin=pin)
 
     def _on_cancel_transfer(self, *_args):
+        if self._direct_stop:
+            self._direct_stop.set()
         if self._job:
             self._bus.call(service.BUS, service.PATH, service.BUS, 'Respond',
                            GLib.Variant('(ss)', (self._job, 'cancel')), None,
                            Gio.DBusCallFlags.NO_AUTO_START, 2000, None, None)
 
     def _start_transfer(self, device: LocalSendDevice, pin: Optional[str] = None):
-        if self._transferring or not self._paths or device not in self._devices:
+        if self._transferring or self._repairing or not self._paths or device not in self._devices:
             return
         if device.protocol != 'https':
             self._status_lbl.set_text('请在对方设备启用加密后重新搜索')
@@ -639,6 +729,9 @@ class DropHubFlowWindow(Gtk.Window):
 
     def _dispatch(self, device, pin):
         self._transferring = True
+        self._receive.set_sensitive(False)
+        stop = self._direct_stop = threading.Event()
+        client = self._client
         self._list.set_sensitive(False)
         self._ip_toggle.set_active(False)
         self._ip_toggle.set_sensitive(False)
@@ -661,7 +754,19 @@ class DropHubFlowWindow(Gtk.Window):
             try:
                 if service.settings()['mode'] == 'off':
                     raise RuntimeError('跨端流转已关闭')
-                service.ensure()
+                try:
+                    service.ensure()
+                except service.ComponentUnavailable:
+                    def report(progress):
+                        GLib.idle_add(self._on_progress_ui, progress, device)
+                    if stop.is_set():
+                        report(TransferProgress('cancelled', 0, 0, 0, message='已取消'))
+                        return
+                    service.send_direct(client, device, self._paths, report, stop, pin)
+                    return
+                if stop.is_set():
+                    GLib.idle_add(self._on_progress_ui, TransferProgress('cancelled', 0, 0, 0, message='已取消'), device)
+                    return
                 request = json.dumps(dict(device=dataclasses.asdict(device), paths=self._paths, pin=pin))
                 self._job = service.call('Send', (request,))
                 # Cover an immediate PIN challenge before Send returned its id.
@@ -705,6 +810,8 @@ class DropHubFlowWindow(Gtk.Window):
             self._status_lbl.set_text(f'发送至 {device.alias} · {idx_txt}{short_hub_title(prog.current_file, 26)}')
         elif prog.phase in ('done', 'rejected', 'cancelled', 'error'):
             self._transferring = False
+            self._direct_stop = None
+            self._receive.set_sensitive(True)
             self._list.set_sensitive(True)
             self._ip_toggle.set_sensitive(True)
             self._cancel_btn.set_visible(False)
@@ -716,7 +823,7 @@ class DropHubFlowWindow(Gtk.Window):
                 if self._on_status:
                     self._on_status(f'已通过 LocalSend 流转至 {device.alias}（100%）')
             else:
-                self._pbar.set_text(prog.message)
+                self._pbar.set_visible(False)
                 self._status_lbl.set_text(prog.message)
                 if prog.pin_required and device in self._devices:
                     self._pin_box.set_visible(True)
@@ -910,6 +1017,8 @@ class DropHubFlowWindow(Gtk.Window):
 
     def _on_close_request(self, *_args):
         self._closed = True
+        if self._direct_stop and not self._job:
+            self._direct_stop.set()
         self._net.disconnect(self._net_id)
         self._bus.signal_unsubscribe(self._reset_watch)
         Gio.bus_unwatch_name(self._island_watch)
