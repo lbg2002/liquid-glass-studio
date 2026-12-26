@@ -16,10 +16,11 @@ PATH = "/org/liquidsend/NativeDiscoveryProbe"
 BASE = "-0000-1000-8000-00805f9b34fb"
 
 
-def payload(token):
+def payload(token, name=b"lbg-NS01"):
     if len(token) != 2:
         raise ValueError("two-byte test identifier required")
-    name = b"lbg-NS01"
+    if not 1 <= len(name) <= 16:
+        raise ValueError("name must fit protocol scan response")
     return {
         "Type": dbus.String("peripheral"),
         "Timeout": dbus.UInt16(90),

@@ -17,6 +17,7 @@ spec.loader.exec_module(discovery)
 ROOT = "/org/liquidsend/NativeObserver"
 SVC = ROOT + "/service0"
 CHAR = SVC + "/char0"
+P2P = SVC + "/char1"
 SERVICE = "org.bluez.GattService1"
 CHARACTERISTIC = "org.bluez.GattCharacteristic1"
 OBJECTS = "org.freedesktop.DBus.ObjectManager"
@@ -28,44 +29,63 @@ class Denied(dbus.DBusException):
     _dbus_error_name = "org.bluez.Error.NotPermitted"
 
 
-def structures():
-    return {
+def structures(full_shape=False):
+    result = {
         SVC: {SERVICE: {"UUID": "00009955" + discovery.BASE, "Primary": dbus.Boolean(True)}},
         CHAR: {CHARACTERISTIC: {"UUID": "00009954" + discovery.BASE,
                                "Service": dbus.ObjectPath(SVC),
                                "Flags": dbus.Array(["read"], signature="s")}},
     }
+    if full_shape:
+        result[P2P] = {CHARACTERISTIC: {
+            "UUID": "00009953" + discovery.BASE,
+            "Service": dbus.ObjectPath(SVC),
+            "Flags": dbus.Array(["write", "write-without-response"], signature="s"),
+        }}
+    return result
 
 
 class Observation:
     def __init__(self):
         self.count = 0
+        self.write_count = 0
 
     def read(self):
         self.count += 1
         print("status_read_seen=true", flush=True) if self.count == 1 else None
         raise Denied("Discovery observation only")
 
+    def write(self):
+        self.write_count += 1
+        if self.write_count == 1:
+            print("p2p_write_seen=true", flush=True)
+        raise Denied("Discovery observation only")
+
 
 class App(dbus.service.Object):
+    def __init__(self, bus, full_shape):
+        super().__init__(bus, ROOT)
+        self.full_shape = full_shape
+
     @dbus.service.method(OBJECTS, in_signature="", out_signature="a{oa{sa{sv}}}")
     def GetManagedObjects(self):
-        return structures()
+        return structures(self.full_shape)
 
 
 class Node(dbus.service.Object):
-    def __init__(self, bus, path):
+    def __init__(self, bus, path, full_shape=False):
         super().__init__(bus, path)
         self.path = path
+        self.full_shape = full_shape
 
     @dbus.service.method(PROPS, in_signature="s", out_signature="a{sv}")
     def GetAll(self, iface):
-        return structures()[self.path].get(iface, {})
+        return structures(self.full_shape)[self.path].get(iface, {})
 
 
 class Status(Node):
-    def __init__(self, bus, observation):
-        super().__init__(bus, CHAR)
+    def __init__(self, bus, observation, full_shape=False):
+        super().__init__(bus, CHAR, full_shape)
         self.observation = observation
 
     @dbus.service.method(CHARACTERISTIC, in_signature="a{sv}", out_signature="ay")
@@ -74,9 +94,21 @@ class Status(Node):
         return self.observation.read()
 
 
+class P2PReject(Node):
+    def __init__(self, bus, observation):
+        super().__init__(bus, P2P, True)
+        self.observation = observation
+
+    @dbus.service.method(CHARACTERISTIC, in_signature="aya{sv}", out_signature="")
+    def WriteValue(self, _value, _options):
+        # D-Bus delivers arguments, but never inspect, parse, copy, log or retain them.
+        self.observation.write()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--observe", action="store_true")
+    parser.add_argument("--full-shape", action="store_true", help="include reject-only public P2P characteristic")
     args = parser.parse_args()
     if not args.observe:
         print("Dry run: no radio access")
@@ -89,8 +121,12 @@ def main():
         return 2
     loop = GLib.MainLoop()
     observation = Observation()
-    nodes = [App(bus, ROOT), Node(bus, SVC), Status(bus, observation),
-             discovery.Advertisement(bus, discovery.payload(os.urandom(2)), loop)]
+    name = b"lbg-NS01-G2" if args.full_shape else b"lbg-NS01"
+    nodes = [App(bus, args.full_shape), Node(bus, SVC, args.full_shape),
+             Status(bus, observation, args.full_shape)]
+    if args.full_shape:
+        nodes.append(P2PReject(bus, observation))
+    nodes.append(discovery.Advertisement(bus, discovery.payload(os.urandom(2), name), loop))
     gatt = dbus.Interface(adapter, GATT)
     adv = dbus.Interface(adapter, discovery.MANAGER)
     ready = {"gatt": False, "adv": False}
@@ -106,7 +142,7 @@ def main():
 
     def on_adv():
         ready["adv"] = True
-        print("Observer ready: lbg-NS01; selection is expected to fail; no receive.", flush=True)
+        print("Observer ready:", name.decode("ascii"), "; selection is expected to fail; no receive.", flush=True)
 
     def on_gatt():
         ready["gatt"] = True
@@ -130,6 +166,7 @@ def main():
         for node in reversed(nodes):
             node.remove_from_connection()
         print("status_read_seen=" + str(observation.count > 0).lower(), flush=True)
+        print("p2p_write_seen=" + str(observation.write_count > 0).lower(), flush=True)
         print("explicit_cleanup=" + str(cleanup_ok).lower(), flush=True)
     return 0 if all(ready.values()) and cleanup_ok else 2
 

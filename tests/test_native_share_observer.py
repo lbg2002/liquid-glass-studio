@@ -17,6 +17,27 @@ class TestObserver(unittest.TestCase):
         self.assertEqual(objects[observer.CHAR][observer.CHARACTERISTIC]["Flags"], ["read"])
         self.assertFalse(hasattr(observer.Status, "WriteValue"))
 
+    def test_full_shape_is_reject_only(self):
+        objects = observer.structures(True)
+        self.assertEqual(set(objects), {observer.SVC, observer.CHAR, observer.P2P})
+        self.assertEqual(objects[observer.P2P][observer.CHARACTERISTIC]["Flags"], ["write", "write-without-response"])
+        class Untouchable:
+            def __getattribute__(self, name):
+                raise AssertionError("payload/options must not be accessed")
+        observation = observer.Observation()
+        # Call the D-Bus method body unbound with synthetic dummy self.
+        dummy = type("Dummy", (), {"observation": observation})()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            with self.assertRaises(observer.Denied):
+                observer.P2PReject.WriteValue(dummy, Untouchable(), Untouchable())
+        self.assertEqual(out.getvalue(), "p2p_write_seen=true\n")
+
+    def test_fresh_label(self):
+        props = observer.discovery.payload(b"12", b"lbg-NS01-G2")
+        value = props["ScanResponseServiceData"]["0000ffff" + observer.discovery.BASE]
+        self.assertEqual(bytes(value)[10:21], b"lbg-NS01-G2")
+
     def test_denied_without_payload(self):
         observation = observer.Observation()
         out = io.StringIO()

@@ -40,3 +40,18 @@ timeout --signal=TERM --kill-after=15s 110s env PYTHONDONTWRITEBYTECODE=1 /usr/b
 正向 GATT 证据只允许继续调查公开认证路径。接收与九项验收仍 BLOCKED，不发布。
 
 首次广播清理补证：退出码 0；08:03:30 UTC 负责人核查进程已退出、BlueZ ActiveInstances=0。未启动 GATT/组网或进行接收。
+
+## 第二轮真实 GATT 拒绝观察
+2026-12-26 08:05 UTC 观察器报告 Observer ready。08:06:16 UTC 用户点击原生分享设备后报告发送失败；负责人目视核验私聊截图显示灵动岛“荣耀Magic6 已断开 蓝牙设备”。进程退出码0，`status_read_seen=false`、`explicit_cleanup=true`；08:07:07 UTC 核查探针进程退出且 BlueZ ActiveInstances=0。证据表明用户操作后有蓝牙连接/断开迹象，但不能归因于 STATUS 读取；未取得任何握手、认证或文件传输证据。不公开截图。
+
+### 第三轮设计（未启动）
+固定参考 cattysend 的 `ble/server.rs` 公开服务 9955、STATUS 9954（read）、P2P 9953（write / write-without-response）。它的客户端先发现服务再查找和读 STATUS；CatShare 公开 `P2pSenderService.kt:413–424` 先检查两个特征都存在才读取 STATUS，因此第二轮缺 P2P 可能导致提前退出，不能断定荣耀行为相同。第三轮仅补齐 cattysend GATT 服务形状，名称改为 `lbg-NS01-G2` 且发送方随机标识更新，以降低旧广告缓存混淆（不能证明系统 GATT 缓存已刷新）。不更改系统配置、不清手机配对或缓存、不抓包。
+
+脚本 --full-shape 是独立模式。STATUS 读取仍拒绝；P2P WriteValue 的 D-Bus 形参直接丢弃，不检查、解析、存储、复制或打印值或选项，只记录是否被调用并拒绝。无响应写入在 BLE 层未必向手机报告拒绝，但脚本不产生任何组网、握手或收件。没有公钥、密码交换、下载端口或第三方流量采集。
+
+离线测试更新为4/4，验证服务结构、P2P 拒绝处理不触碰合成载荷、名字字段、原 STATUS 拒绝；仍不是实机验收。
+下一轮经用户明确同意才运行（同一合成无隐私文件、只点击新名字一次、预期发送失败）：
+```sh
+timeout --signal=TERM --kill-after=15s 110s env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -u scripts/native-share-gatt-observer.py --observe --full-shape
+```
+仅观察 status_read_seen、p2p_write_seen、explicit_cleanup；结束确认无残留及网络未切换。若仍失败则记录，不擅自开启更宽权限或提供秘密字段。
