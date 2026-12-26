@@ -74,6 +74,49 @@ class TestObserver(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn(b"explicit address disclosure authorization", result.stderr)
 
+    def test_shape_child_with_synthetic_request(self):
+        binary = Path("/tmp/lbg-ns01-g4-build/release/ns01-shape")
+        if not binary.is_file():
+            self.skipTest("build Rust classifier first")
+        status = observer.build_public_status("02:11:22:33:44:55")
+        peer = json.loads(observer.build_public_status("02:11:22:33:44:66"))
+        request = json.dumps({"id":"test", "ssid":"AQID","psk":"BAUG","mac":"BwgJ",
+                              "port":1234,"key":peer["key"],"unknown-fixture":"DO_NOT_ECHO"}).encode()
+        child = observer.ShapeProcess(str(binary),status)
+        obs = observer.Observation(status,child)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            with self.assertRaises(observer.Denied):
+                obs.write(request)
+            with self.assertRaises(observer.Denied):
+                obs.write(b"second-request")
+            child.finish()
+        self.assertIn("shape_result=FormatRejected",out.getvalue())
+        self.assertIn("public_key_valid=true",out.getvalue())
+        self.assertIn("ciphertext_shape=true",out.getvalue())
+        self.assertIn("unknown_fields=true",out.getvalue())
+        self.assertNotIn("DO_NOT_ECHO",out.getvalue())
+        self.assertNotIn("second-request",out.getvalue())
+
+    def test_shape_child_oversize_denies(self):
+        binary = Path("/tmp/lbg-ns01-g4-build/release/ns01-shape")
+        if not binary.is_file():
+            self.skipTest("build Rust classifier first")
+        child = observer.ShapeProcess(str(binary), observer.build_public_status("02:11:22:33:44:55"))
+        out=io.StringIO()
+        with contextlib.redirect_stdout(out):
+            child.classify_once(b"X"*4097)
+            child.finish()
+        self.assertEqual(out.getvalue(),"shape_result=NoCompleteFrame\n")
+
+    def test_shape_extra_authorization_required(self):
+        result = subprocess.run(["/usr/bin/python3", str(Path(observer.__file__)),
+                                 "--observe","--full-shape","--publish-status",
+                                 "--allow-local-wifi-mac-disclosure","--classify-request-shape"],
+                                capture_output=True, env={"PYTHONDONTWRITEBYTECODE":"1"})
+        self.assertEqual(result.returncode,2)
+        self.assertIn(b"explicit request observation authorization",result.stderr)
+
     def test_denied_without_payload(self):
         observation = observer.Observation()
         out = io.StringIO()

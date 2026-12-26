@@ -4,6 +4,8 @@ import argparse
 import base64
 import json
 import re
+import resource
+import struct
 import subprocess
 import importlib.util
 import os
@@ -88,9 +90,75 @@ def authorized_wifi_status():
     return build_public_status(path.joinpath("address").read_text().strip())
 
 
+class ShapeProcess:
+    """One pre-started child, one bounded frame; never logs or retains P2P values."""
+    allowed_reasons = {"Unarmed", "Consumed", "FormatRejected", "NoEncryptedShape",
+                       "PublicKeyRejected", "ShapeOnlyRejected"}
+    flags = {"public_key_present", "public_key_valid", "ciphertext_shape", "unknown_fields"}
+
+    def __init__(self, binary, status):
+        public = base64.b64decode(json.loads(status)["key"], validate=True)
+        if not 1 <= len(public) <= 128:
+            raise ValueError("invalid public status")
+        self.public = public
+        self.used = False
+        self.forwarded = False
+        self.child = subprocess.Popen([binary, "--authorized-shape-window"], stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env={},
+                                      close_fds=True, bufsize=0)
+        os.set_blocking(self.child.stdin.fileno(), False)
+
+    def classify_once(self, value):
+        if self.used:
+            return
+        self.used = True
+        try:
+            if not isinstance(value, bytes) or not 1 <= len(value) <= 4096:
+                return
+            header = struct.pack(">HH", len(self.public), len(value))
+            n = os.writev(self.child.stdin.fileno(), (header, self.public, value))
+            self.forwarded = n == len(header) + len(self.public) + len(value)
+        except (OSError, ValueError):
+            self.forwarded = False
+        finally:
+            self.child.stdin.close()
+            self.child.stdin = None
+
+    def finish(self):
+        if self.child.stdin is not None:
+            self.child.stdin.close()
+            self.child.stdin = None
+        try:
+            self.child.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            self.child.kill()
+            self.child.wait()
+            self.child.stdout.close()
+            print("shape_result=ChildTimeout", flush=True)
+            return
+        output = self.child.stdout.read(512)
+        self.child.stdout.close()
+        if not self.forwarded or self.child.returncode:
+            print("shape_result=NoCompleteFrame", flush=True)
+            return
+        try:
+            data = json.loads(output)
+            if not isinstance(data, dict) or set(data) != self.flags | {"result"}:
+                raise ValueError()
+            if data["result"] not in self.allowed_reasons or any(type(data[x]) is not bool for x in self.flags):
+                raise ValueError()
+        except (ValueError, TypeError):
+            print("shape_result=ChildOutputRejected", flush=True)
+            return
+        print("shape_result=" + data["result"], flush=True)
+        for flag in sorted(self.flags):
+            print(flag + "=" + str(data[flag]).lower(), flush=True)
+
+
 class Observation:
-    def __init__(self, public_status=None):
+    def __init__(self, public_status=None, shape_process=None):
         self.public_status = public_status
+        self.shape_process = shape_process
         self.count = 0
         self.write_count = 0
 
@@ -106,11 +174,15 @@ class Observation:
             raise InvalidOffset("STATUS offset out of range")
         return dbus.ByteArray(self.public_status[offset:])
 
-    def write(self):
+    def write(self, value=None):
         self.write_count += 1
         if self.write_count == 1:
             print("p2p_write_seen=true", flush=True)
-        raise Denied("Discovery observation only")
+        try:
+            if self.shape_process is not None:
+                self.shape_process.classify_once(value)
+        finally:
+            raise Denied("Discovery observation only")
 
 
 class App(dbus.service.Object):
@@ -150,10 +222,11 @@ class P2PReject(Node):
         super().__init__(bus, P2P, True)
         self.observation = observation
 
-    @dbus.service.method(CHARACTERISTIC, in_signature="aya{sv}", out_signature="")
+    @dbus.service.method(CHARACTERISTIC, in_signature="aya{sv}", out_signature="", byte_arrays=True)
     def WriteValue(self, _value, _options):
-        # D-Bus delivers arguments, but never inspect, parse, copy, log or retain them.
-        self.observation.write()
+        # Default never examines value. Explicit G4 mode forwards one bounded frame.
+        # Never inspect options or touch network. Unconditionally raises Denied.
+        self.observation.write(_value)
 
 
 def main():
@@ -162,7 +235,12 @@ def main():
     parser.add_argument("--full-shape", action="store_true", help="include reject-only public P2P characteristic")
     parser.add_argument("--publish-status", action="store_true", help="return public STATUS only, still reject all P2P")
     parser.add_argument("--allow-local-wifi-mac-disclosure", action="store_true", help="explicitly authorize local Wi-Fi MAC disclosure to nearby clients")
+    parser.add_argument("--classify-request-shape", action="store_true")
+    parser.add_argument("--allow-request-shape-observation", action="store_true")
+    parser.add_argument("--classifier-binary", default="/tmp/lbg-ns01-g4-build/release/ns01-shape")
     args = parser.parse_args()
+    if args.classify_request_shape and not (args.publish_status and args.allow_request_shape_observation):
+        parser.error("shape observation requires STATUS mode and explicit request observation authorization")
     if args.publish_status and not (args.observe and args.full_shape and args.allow_local_wifi_mac_disclosure):
         parser.error("STATUS publication needs --observe --full-shape and explicit address disclosure authorization")
     if not args.observe:
@@ -180,8 +258,21 @@ def main():
     except (ValueError, OSError, ImportError, subprocess.SubprocessError):
         print("BLOCKED: local Wi-Fi or public status unavailable; no address disclosed.")
         return 2
-    observation = Observation(status)
-    name = b"lbg-NS01-G3" if args.publish_status else (b"lbg-NS01-G2" if args.full_shape else b"lbg-NS01")
+    child = None
+    if args.classify_request_shape:
+        try:
+            # Inherit disabled core dumps into child. Never fork after inbound request.
+            resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+            if not Path(args.classifier_binary).is_absolute():
+                raise ValueError()
+            child = ShapeProcess(args.classifier_binary, status)
+        except (OSError, ValueError):
+            print("BLOCKED: bounded classifier unavailable.")
+            return 2
+    observation = Observation(status, child)
+    name = (b"lbg-NS01-G4" if args.classify_request_shape else
+            b"lbg-NS01-G3" if args.publish_status else
+            b"lbg-NS01-G2" if args.full_shape else b"lbg-NS01")
     nodes = [App(bus, args.full_shape), Node(bus, SVC, args.full_shape),
              Status(bus, observation, args.full_shape)]
     if args.full_shape:
@@ -227,6 +318,8 @@ def main():
             node.remove_from_connection()
         observation.public_status = None
         status = None
+        if child is not None:
+            child.finish()
         print("status_read_seen=" + str(observation.count > 0).lower(), flush=True)
         print("p2p_write_seen=" + str(observation.write_count > 0).lower(), flush=True)
         print("explicit_cleanup=" + str(cleanup_ok).lower(), flush=True)

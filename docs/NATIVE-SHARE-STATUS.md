@@ -111,3 +111,22 @@ QA 核读 main d73694d 的入口：
 - 后续手机发送矩阵按真实机型/OS/入口逐项记录：荣耀 Magic6 发送/接收优先，其他安卓品牌需各自验证双向、同/不同/无路由器三拓扑 SHA、用户确认及恢复。不可基于同名设备或公共联盟标签宣称互通。
 
 独立 Rust transport.rs 已编译测试，采用 TransportId::LocalSendV2 / NativeNearField、ScopedPeer (transport, peer)、发现 generation、分别的 Mode/Availability、发送接收能力和身份等级。同名甚至同 scoped_id 的跨协议记录不合并，旧 generation 不重定向，显式解析只路由到对应 worker（未调用任何 worker）。原生实际验收常量 false，设置声称 Ready 也只能 Disabled；LocalSend 测试仍可解析 LocalSend worker。设备投影保留 LocalSend 的 protocol=https，native 只给 transport_id，不伪造 HTTPS；未可用原生投影不提供可发送/接收能力。自动接收必须 explicit trust 且 PersistentVerified、Smart、Ready；SessionVerified 不允许自动接收。这里的身份枚举只是接口合同，尚无真实验证器，不是信任授权。模型 5 个新增测试，Rust 总体14/14 通过。正式运行路径、安装更新、双协议真实并行和九项验收仍未达到。
+
+## 第五轮 G4 P2P 外形分类观察（尚未运行）
+为了用一次试验区分荣耀原生写入是否符合参考 MTA 外层结构，纳入 protocol 组独立 Rust 核心 docs/ns-review/p2p-rust（固定依赖/锁，14/14 测试：11 纯合成核心、3 stdin framing）。包含真实临时 P-256 公钥检查、显式许可门控、4KiB 最大请求、借用外层 JSON、拒绝未知/重复字段、只返回固定枚举及 public_key_present/public_key_valid/ciphertext_shape/unknown_fields 四个布尔。不回传字段名、值、地址、端口或出错字符串；false 也可能只是格式解析失败，不能据此证明不存在扩展。ShapeOnlyRejected 表示外形相符仍然拒绝，不证明实际加密、防重放、对端身份或任何受信任扩展。
+
+新增 G4 可选观察器模式，默认不启用，必须另外明确允许真实请求外层观察及本机 Wi-Fi MAC 披露。父进程在无线注册前预启动固定 Rust 子进程，使用单向匿名管道、空环境、禁 core dump、一次写入不超过4KiB；传递本轮公开 DER 和请求外层。回调不解析 JSON、不检查设备选项，唯一一次非阻塞写入，立即抛出 NotPermitted，后续全部拒绝，不累积或拼接；Rust 私有输入使用 Zeroizing 处理、没有解密/网络入口，退出前关闭管道并限2秒等待，日志只显示受控输出和清理。D-Bus/BlueZ/Python/内核传输自身不可避免有临时内存副本，不能保证所有底层副本即时零化；不会主动保留、打印、写文件、上传或解密真实参数。若手机 GATT 使用多段写入，第一段分类失败不能证明完整结构不兼容。任何格式均不授权网络连接。
+
+**第5轮必须取得单独明确用户许可：** 同意最多90秒内任何成功连接的附近设备可能读取本机真实 Wi-Fi MAC 与一次性公开密钥；同意对一次原生发送产生的 P2P 请求外层进行短时有界内存分类（其可能包含无线临时口令及网络地址），只报告上述匿名布尔/枚举，不保留、不解密、不联网。使用合成无隐私文件点击新名称 lbg-NS01-G4 一次，预期发送失败。未同意时不运行。
+
+准备（本机已构建/验证）：
+```sh
+CARGO_TARGET_DIR=/tmp/lbg-ns01-g4-build cargo test --offline --locked --manifest-path docs/ns-review/p2p-rust/Cargo.toml
+CARGO_TARGET_DIR=/tmp/lbg-ns01-g4-build cargo build --release --offline --locked --manifest-path docs/ns-review/p2p-rust/Cargo.toml
+PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 tests/test_native_share_observer.py
+```
+观察器合成测试10/10通过（真实子进程管道、单次、超限、拒绝、缺额外授权阻塞），未使用真实手机或无线。取得明确许可后由负责人执行（自然结束，不提前强杀）：
+```sh
+timeout --signal=TERM --kill-after=15s 110s env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -u scripts/native-share-gatt-observer.py --observe --full-shape --publish-status --allow-local-wifi-mac-disclosure --classify-request-shape --allow-request-shape-observation
+```
+不变更配置，不组网，不接收。结束核对输出、进程、广告清理及原网络。若证实已知字段形状仍没有可验证独立身份/签名/证书绑定，不能把后续真实接收当作已解锁，必须正规认证证据；未知字段也不能视为认证支持。
