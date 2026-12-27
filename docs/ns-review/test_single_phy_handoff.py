@@ -16,7 +16,9 @@ class TestHandoff(unittest.TestCase):
             def release(self,baseline):events.append("release")
             def released(self):return True
             def rollback(self,path):events.append("rollback");return True
-            def restored(self,baseline):return "rollback" in events
+            def restored(self,baseline):
+                events.append("sample")
+                return "rollback" in events and (mode!="flap" or events.count("sample")!=4)
         class Helper:
             def prepare(self,link):events.append("prepare");return clock.now()+60
             def release_verified(self,link):events.append("verify_release");return mode!="shared"
@@ -45,6 +47,8 @@ class TestHandoff(unittest.TestCase):
         self.assertLess(events.index("checkpoint"),events.index("release"))
         self.assertLess(events.index("stop_owned"),events.index("rollback"))
         self.assertEqual(events[-1],"restored")
+        if mode=="flap":self.assertGreaterEqual(events.count("sample"),9)
+    def test_transient_match_cannot_complete_recovery(self):self.run_case("flap")
     def test_unarmed_inert(self):self.run_case("unarmed")
     def test_ownership_order(self):self.run_case("success")
     def test_shared_ownership_detected(self):self.run_case("shared")

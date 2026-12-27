@@ -102,7 +102,14 @@ def join(ctrl,peer,*,armed=False,owner_guard,verify_group,verify_clean,
             parsed=group_event(event)
             if parsed:
                 iface,role=parsed
-                must(role=='client' and verify_group(iface,peer) is True,'GroupIdentityMismatch')
+                # The BSSID names the data interface. The event must also
+                # agree with the independently parsed GO device address.
+                devices=re.findall(rb'(?:^| )go_dev_addr=([^ ]*)',event)
+                frequencies=re.findall(rb'(?:^| )freq=([^ ]*)',event)
+                event=None
+                must(role=='client' and len(devices)==1 and devices[0].lower()==dev.encode()
+                     and frequencies==[str(peer.freq).encode()] and verify_group(iface,peer) is True,
+                     'GroupIdentityMismatch')
                 group=iface
                 # Remove only the temporary credential entry; the group owns
                 # its current session keys separately.

@@ -18,6 +18,7 @@ def prepare(role,approved=True):
 class Tests(unittest.TestCase):
     def setup_wire(self,stack,session):
         parent,child=socket.socketpair(socket.AF_UNIX,socket.SOCK_SEQPACKET)
+        child.setsockopt(socket.SOL_SOCKET,socket.SO_PASSCRED,1)
         ch=Channel(parent);ret=[]
         mocks={"supervised_deadline":(Path("/run/fixture"),time.monotonic()+55),"_source_gate":True,
                "wired_carrier":True,"base_detached":True,"_local_uid":True,"_device_managed":True,
@@ -26,7 +27,10 @@ class Tests(unittest.TestCase):
         t=threading.Thread(target=lambda:ret.append(n.serve_measurement(_sock=child,session_factory=session)))
         t.start()
         def exchange(data):
-            ch.send(data);return ch.recv(time.monotonic()+3)
+            ch.send(data)
+            reply=ch.recv(time.monotonic()+3)
+            if reply==(b"D",None):ch.send(b"X")
+            return reply
         stack.callback(lambda:t.join(5));stack.callback(ch.close)
         return exchange,ret,t
     def test_client_only_l2_no_socket_path_and_cleanup(self):

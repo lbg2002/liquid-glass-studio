@@ -112,13 +112,16 @@ def main():
                     print("将加密响应复制到client电脑：\n"+response+"\n响应指纹："+fingerprint(response),flush=True)
                     response=None
                     while time.monotonic()<lease.deadline-8:
-                        must(lease.guard() and control(),"CalibrationObserverUnverified")
+                        must(control(),"CalibrationObserverUnverified")
                         if lease.associated():
                             print("GO_AUTHORIZED_CLIENT=verified",flush=True);measured=True
                             # Keep group until client verification and send no payload.
-                            hold=min(time.monotonic()+4,lease.deadline-8)
+                            # GO sees authorization before client readback.
+                            # Leave time for the client's full four-second hold.
+                            hold=time.monotonic()+10
+                            must(hold<=lease.deadline-8,"CalibrationTimeout")
                             while time.monotonic()<hold:
-                                if not lease.guard():measured=False;break
+                                if not (control() and lease.guard()):measured=False;break
                                 time.sleep(.2)
                             break
                         if select.select([sys.stdin],[],[],.1)[0]:
@@ -126,7 +129,8 @@ def main():
                 else:
                     measured=lease.guard()
                     print("L2_SAME_BASE_CLIENT="+("verified" if measured else "unverified"),flush=True)
-                    end=min(time.monotonic()+4,lease.deadline-8)
+                    end=time.monotonic()+4
+                    must(end<=lease.deadline-8,"CalibrationTimeout")
                     while measured and time.monotonic()<end:
                         measured=lease.guard() and control();time.sleep(.2)
         finally:

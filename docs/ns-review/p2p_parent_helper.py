@@ -139,10 +139,17 @@ class ParentHelper:
             return self.deadline
         name,index,local_mac=link
         parent,child=socket.socketpair(socket.AF_UNIX,socket.SOCK_SEQPACKET)
-        self.channel=Channel(parent,verify_sender=lambda pid,uid,gid:_root_sender(self.unit,pid,uid))
         try:
+            # Prepare may queue before systemd finishes authorization. Enable
+            # credentials at the receiving end before the first send.
+            child.setsockopt(socket.SOL_SOCKET,socket.SO_PASSCRED,1)
+            self.channel=Channel(parent,verify_sender=lambda pid,uid,gid:_root_sender(self.unit,pid,uid))
             self.proc=self.process_factory(self.command(),stdin=child.fileno(),stdout=child.fileno(),
                     stderr=subprocess.DEVNULL,close_fds=True)
+        except BaseException:
+            parent.close()
+            self.channel=None
+            raise
         finally:child.close()
         data=self._exchange(self.prepare_frame(link),
                             time.monotonic()+60)
@@ -183,14 +190,20 @@ class ParentHelper:
         try:return (self.endpoint is not None and self.proc.poll() is None and time.monotonic()<self.deadline-2 and
                     self._exchange(b"V",min(self.deadline-1,time.monotonic()+3))==b"Y")
         except Exception:return False
+    def _finish_reply(self):
+        raw,fd=self.channel.recv(min(self.deadline,time.monotonic()+8))
+        if fd is not None:
+            os.close(fd)
+            return False
+        return raw==b"D"
+
     def stop_owned(self):
         if self.channel is not None:
             try:
                 self.channel.send(b"Q")
                 # If the peer has not joined yet, it may close immediately.
                 if self.endpoint is not None:
-                    _,fd=self.channel.recv(min(self.deadline,time.monotonic()+8))
-                    if fd is not None:os.close(fd)
+                    self._finish_reply()
             except Exception:pass
             finally:self.channel.close();self.channel=None
         if self.proc is None:return True

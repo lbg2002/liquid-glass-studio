@@ -123,20 +123,26 @@ def handoff(nm,helper,*,armed=False,owner_local,local_mac,journal,
                 except Exception:clean=False
                 if clean:break
                 sleep(.10)
-        accepted=False
         if cp is not None:
             if clean:
-                try:accepted=nm.rollback(cp) is True
-                except Exception:accepted=False
+                try:nm.rollback(cp)
+                except Exception:pass
             # Service-side timeout remains recovery authority if explicit
             # rollback failed. Never force another network configuration.
             until=max(now()+20,cp_end+20)
+            stable_since=None
             while now()<until:
                 try:
-                    if clean and nm.restored(baseline):
-                        journal.write("restored",baseline[2])
-                        break
-                except Exception:pass
+                    match=clean and nm.restored(baseline) is True
+                except Exception:
+                    match=False
+                if not match:
+                    stable_since=None
+                elif stable_since is None:
+                    stable_since=now()
+                elif now()-stable_since>=1:
+                    journal.write("restored",baseline[2])
+                    break
                 sleep(.25)
             else:
                 journal.write("unverified",baseline[2])

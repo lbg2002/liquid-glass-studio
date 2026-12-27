@@ -86,7 +86,12 @@ def serve_measurement(_sock=None,*,session_factory=l2_session):
                     if cmd==b"W" and role=="GO":channel.send(b"Y" if session.associated() else b"N");continue
                     # No data connections/files/TLS or arbitrary commands.
                     raise Blocked("InvalidCommand")
+                else:
+                    raise Blocked("CalibrationTimeout")
+            # Remain MainPID while the parent authenticates the completion
+            # record. StopPost success alone cannot prove L2 observation.
             channel.send(b"D")
+            must(_recv(channel,min(deadline,time.monotonic()+2))==b"X","InvalidCommand")
             return 0
         raise Blocked("CalibrationTimeout")
     except Exception as exc:

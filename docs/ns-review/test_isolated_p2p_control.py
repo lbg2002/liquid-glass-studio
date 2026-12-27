@@ -1,7 +1,7 @@
 import unittest
 from isolated_p2p_control import Peer,join,Blocked,group_event
 class Fake:
-    def __init__(self,event=b'<3>P2P-GROUP-STARTED fixture0 client psk=secret'):self.calls=[];self.e=event;self.dead=False
+    def __init__(self,event=b'<3>P2P-GROUP-STARTED fixture0 client freq=5180 psk=secret go_dev_addr=02:00:00:00:00:01'):self.calls=[];self.e=event;self.dead=False
     def request(self,c):
         self.calls.append(c)
         if c==b'LIST_NETWORKS':return b'network id / ssid / bssid / flags\n'
@@ -25,6 +25,15 @@ class Tests(unittest.TestCase):
         self.assertEqual(c.calls.count(b'REMOVE_NETWORK 0'),1)
         self.assertIn(b'P2P_GROUP_REMOVE fixture0',c.calls)
         self.assertFalse(any(b'fixture-only-psk' in x for x in c.calls))
+    def test_event_cannot_substitute_interface_address_or_frequency(self):
+        for tail in (b"",b"freq=5180 go_dev_addr=02:00:00:00:00:02",
+                     b"freq=2412 go_dev_addr=02:00:00:00:00:01",
+                     b"freq=5180 go_dev_addr=02:00:00:00:00:01 freq=5180"):
+            c=Fake(b"<3>P2P-GROUP-STARTED fixture0 client "+tail)
+            with self.assertRaisesRegex(Blocked,"GroupIdentityMismatch"):
+                self.run_join(c)
+            self.assertTrue(c.dead)
+            self.assertIn(b"REMOVE_NETWORK 0",c.calls)
     def test_wrong_role(self):
         c=Fake(b'P2P-GROUP-STARTED fixture0 GO psk=secret')
         with self.assertRaises(Blocked):self.run_join(c)

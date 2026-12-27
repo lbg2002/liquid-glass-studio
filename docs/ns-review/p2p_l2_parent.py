@@ -124,11 +124,19 @@ class MeasurementHelper(ParentHelper):
     def associated(self):
         must(self.role=="GO" and self.guard(),"CalibrationObserverUnverified")
         return self._exchange(b"W",min(self.deadline-1,time.monotonic()+5))==b"Y"
+    def _finish_reply(self):
+        if not super()._finish_reply():
+            return False
+        self.channel.send(b"X")
+        self.completed=True
+        return True
+
     def stop_owned(self):
+        self.completed=False
         # Monitor until helper has actually cleaned; observation failure
         # cannot erase cleanup proof or prevent NM restoring its baseline.
         clean=super().stop_owned()
         if self.observer is not None:
-            self.observation_ok=self.observer.finish() and clean;self.observer=None
+            self.observation_ok=self.observer.finish() and clean and self.completed and self.proc.returncode==0;self.observer=None
         self.fixture=None
         return clean

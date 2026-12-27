@@ -40,3 +40,23 @@ class ReceivedSocketPolicy(unittest.TestCase):
             before=values[key];values[key]=value
             self.assertFalse(n.received_socket_ok(s,ep,"fixture"));values[key]=before
         self.assertFalse(n.received_socket_ok(s,("192.168.4.2",123),"fixture"))
+
+class MeasurementCompletion(unittest.TestCase):
+    def test_stop_post_is_independent_of_measurement_result(self):
+        from unittest.mock import Mock
+        from p2p_l2_parent import MeasurementHelper
+        for reply,exitcode,expected in [(b"D",0,True),(b"E:CalibrationCleanupUnverified",2,False),
+                                        (b"D",2,False),(b"Y",0,False)]:
+            helper=MeasurementHelper(armed=True,role="client",owner_local=lambda:True,
+                install_check=lambda:True,device="fixture",peer=None)
+            helper.endpoint=("L2",0)
+            helper.deadline=n.time.monotonic()+20
+            helper.proc=Mock(returncode=exitcode)
+            helper.observer=Mock()
+            helper.observer.finish.return_value=True
+            helper.channel=wire=Mock()
+            wire.recv.return_value=(reply,None)
+            helper._prove_cleanup=lambda:True
+            self.assertTrue(helper.stop_owned())  # rollback must still proceed
+            self.assertIs(helper.observation_ok,expected)
+            self.assertEqual(wire.send.call_count,2 if reply==b"D" else 1)
