@@ -1,3 +1,4 @@
+mod support;
 use ns01_offline_p2p::session_tls::{self, Error, SessionPin};
 use openssl::{
     asn1::Asn1Time,
@@ -10,7 +11,6 @@ use openssl::{
 };
 use std::{
     io::{Read, Write},
-    os::unix::net::UnixStream,
     thread,
     time::Duration,
 };
@@ -31,12 +31,8 @@ fn cert() -> (X509, PKey<Private>) {
     b.sign(&k, MessageDigest::sha256()).unwrap();
     (b.build(), k)
 }
-fn pair(c: &X509, k: &PKey<Private>, expect_app: bool) -> (UnixStream, thread::JoinHandle<()>) {
-    let (cl, srv) = UnixStream::pair().unwrap();
-    for s in [&cl, &srv] {
-        s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-        s.set_write_timeout(Some(Duration::from_secs(3))).unwrap();
-    }
+fn pair(c: &X509, k: &PKey<Private>, expect_app: bool) -> (support::Stream, thread::JoinHandle<()>) {
+    let (cl, srv) = support::pair(Duration::from_secs(3));
     let mut a = SslAcceptor::mozilla_intermediate_v5(SslMethod::tls_server()).unwrap();
     a.set_certificate(c).unwrap();
     a.set_private_key(k).unwrap();

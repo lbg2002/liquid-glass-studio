@@ -1,3 +1,4 @@
+mod support;
 use ns01_offline_p2p::{
     native_receive::{self, Error},
     receive_fixture::{Commit, Entry, PrivateRoot},
@@ -16,7 +17,7 @@ use std::{
     fs::{self, File},
     io::{BufRead, BufReader, Cursor, Write},
     net::SocketAddrV4,
-    os::unix::{fs::PermissionsExt, net::UnixStream},
+    os::unix::fs::PermissionsExt,
     sync::atomic::AtomicBool,
     thread,
     time::Duration,
@@ -46,19 +47,14 @@ fn acceptor(c: &X509, k: &PKey<Private>) -> SslAcceptor {
     a.set_private_key(k).unwrap();
     a.build()
 }
-fn pair() -> (UnixStream, UnixStream) {
-    let (a, b) = UnixStream::pair().unwrap();
-    for s in [&a, &b] {
-        s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-        s.set_write_timeout(Some(Duration::from_secs(3))).unwrap();
-    }
-    (a, b)
+fn pair() -> (support::Stream, support::Stream) {
+    support::pair(Duration::from_secs(3))
 }
 fn ws_server(
     c: &X509,
     k: &PKey<Private>,
     expect_success: bool,
-) -> (UnixStream, thread::JoinHandle<()>) {
+) -> (support::Stream, thread::JoinHandle<()>) {
     let (cl, srv) = pair();
     let a = acceptor(c, k);
     let j = thread::spawn(move || {
@@ -116,7 +112,7 @@ fn http_server(
     archive: Vec<u8>,
     chunked: bool,
     expect_tls: bool,
-) -> (UnixStream, thread::JoinHandle<()>) {
+) -> (support::Stream, thread::JoinHandle<()>) {
     let (cl, srv) = pair();
     let a = acceptor(c, k);
     let j = thread::spawn(move || {

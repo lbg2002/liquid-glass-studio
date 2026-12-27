@@ -254,6 +254,7 @@ pub fn open<'a, S: Read + Write>(
     for _ in 0..16 {
         live(pin, cancel)?;
         let msg = ws.read().map_err(|_| Error::Protocol)?;
+        live(pin, cancel)?;
         let text = match msg {
             Message::Text(t) => t,
             Message::Ping(_) | Message::Pong(_) => {
@@ -354,10 +355,10 @@ fn read_n(
     r: &mut impl Read,
     w: &mut impl Write,
     mut n: u64,
+    buf: &mut [u8; 65536],
     pin: &SessionPin,
     cancel: &AtomicBool,
 ) -> Result<()> {
-    let mut buf = Zeroizing::new([0u8; 65536]);
     while n > 0 {
         live(pin, cancel)?;
         let len = n.min(buf.len() as u64) as usize;
@@ -380,6 +381,9 @@ fn read_archive(
     loop {
         live(pin, cancel)?;
         let line = read_line_bounded(r, MAX_HTTP_HEAD - head.len())?;
+        if !line.ends_with(b"\r\n") {
+            return Err(Error::Protocol);
+        }
         head.extend_from_slice(&line);
         if line == b"\r\n" {
             break;
@@ -400,7 +404,7 @@ fn read_archive(
     let mut chunked = false;
     for h in res.headers {
         if h.name.eq_ignore_ascii_case("Content-Length") {
-            if length.is_some() {
+            if length.is_some() || h.value.is_empty() || !h.value.iter().all(u8::is_ascii_digit) {
                 return Err(Error::Protocol);
             }
             length = Some(
@@ -423,11 +427,13 @@ fn read_archive(
     if chunked && length.is_some() {
         return Err(Error::Protocol);
     }
+    // Reuse one zeroizing buffer even for many tiny HTTP chunks.
+    let mut buf = Zeroizing::new([0u8; 65536]);
     if let Some(n) = length {
         if n == 0 || n > MAX_ARCHIVE {
             return Err(Error::Limit);
         }
-        return read_n(r, w, n, pin, cancel);
+        return read_n(r, w, n, &mut buf, pin, cancel);
     }
     if !chunked {
         return Err(Error::Protocol);
@@ -453,7 +459,7 @@ fn read_archive(
             .checked_add(n)
             .filter(|n| *n <= MAX_ARCHIVE)
             .ok_or(Error::Limit)?;
-        read_n(r, w, n, pin, cancel)?;
+        read_n(r, w, n, &mut buf, pin, cancel)?;
         let mut crlf = [0; 2];
         r.read_exact(&mut crlf).map_err(|_| Error::Io)?;
         if crlf != *b"\r\n" {

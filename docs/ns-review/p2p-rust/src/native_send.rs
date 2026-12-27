@@ -336,7 +336,10 @@ fn read_text<S: Read + Write>(
 ) -> Result<String> {
     for _ in 0..16 {
         s.live(cancel)?;
-        match ws.read().map_err(|_| Error::Protocol)? {
+        let message = ws.read().map_err(|_| Error::Protocol)?;
+        // A blocking read may outlive consent or the session budget.
+        s.live(cancel)?;
+        match message {
             Message::Text(t) if t.len() <= MAX_WIRE => return Ok(t.to_string()),
             Message::Ping(_) | Message::Pong(_) => ws.flush().map_err(|_| Error::Protocol)?,
             _ => return Err(Error::Protocol),

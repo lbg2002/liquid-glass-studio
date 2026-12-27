@@ -1,3 +1,4 @@
+mod support;
 use ns01_offline_p2p::{
     native_receive,
     native_send::{Error, Outcome, PreparedFile, Session},
@@ -16,7 +17,7 @@ use std::{
     fs::{self, File},
     io::{Read, Seek, SeekFrom, Write},
     net::SocketAddrV4,
-    os::unix::{fs::PermissionsExt, net::UnixStream},
+    os::unix::fs::PermissionsExt,
     sync::atomic::AtomicBool,
     thread,
     time::Duration,
@@ -40,13 +41,8 @@ fn cert() -> (X509, PKey<Private>) {
     b.sign(&k, MessageDigest::sha256()).unwrap();
     (b.build(), k)
 }
-fn pair() -> (UnixStream, UnixStream) {
-    let (a, b) = UnixStream::pair().unwrap();
-    for s in [&a, &b] {
-        s.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
-        s.set_write_timeout(Some(Duration::from_secs(4))).unwrap();
-    }
-    (a, b)
+fn pair() -> (support::Stream, support::Stream) {
+    support::pair(Duration::from_secs(4))
 }
 fn entry() -> Entry {
     Entry {
@@ -77,16 +73,34 @@ fn session() -> (Session, SessionPin, SocketAddrV4) {
 }
 #[test]
 fn genuine_tls_ws_https_sender_to_existing_receiver_and_digest() {
+    round_trip(BODY);
+}
+
+#[test]
+fn multiple_tls_records_and_partial_last_chunk() {
+    let body: Vec<u8> = (0..(16 * 65536 + 37)).map(|i| (i % 251) as u8).collect();
+    round_trip(&body);
+}
+
+fn round_trip(body: &[u8]) {
     let (s, p, e) = session();
+    let expected = Entry {
+        name: "fixture.bin".into(),
+        size: body.len() as u64,
+        sha256: sha256(body),
+    };
+    let mut input = tempfile::tempfile().unwrap();
+    input.write_all(body).unwrap();
+    let file =
+        PreparedFile::from_selected(input, expected.clone(), "application/octet-stream", true)
+            .unwrap();
     let (wc, ws) = pair();
     let (dc, ds) = pair();
     let root = tempfile::tempdir().unwrap();
     fs::set_permissions(root.path(), fs::Permissions::from_mode(0o700)).unwrap();
     let srv = thread::spawn(move || {
         let cancel = AtomicBool::new(false);
-        let pending = s
-            .offer(ws, |_| true, prepared(), "fixture", &cancel)
-            .unwrap();
+        let pending = s.offer(ws, |_| true, file, "fixture", &cancel).unwrap();
         let download = s.accept_download(ds, |_| true, &cancel).unwrap();
         pending
             .wait_decision(&cancel)
@@ -95,12 +109,12 @@ fn genuine_tls_ws_https_sender_to_existing_receiver_and_digest() {
     });
     let c = AtomicBool::new(false);
     let pending = native_receive::open(&p, e, wc, &c).unwrap();
-    assert_eq!(pending.offered_file(), ("fixture.bin", BODY.len() as u64));
+    assert_eq!(pending.offered_file(), ("fixture.bin", body.len() as u64));
     let outcome = pending
         .receive_expected(
             dc,
             PrivateRoot::from_handle(File::open(root.path()).unwrap()).unwrap(),
-            entry(),
+            expected,
             true,
             "batch",
             &c,
@@ -110,7 +124,7 @@ fn genuine_tls_ws_https_sender_to_existing_receiver_and_digest() {
     assert!(outcome.sender_notified);
     assert_eq!(
         fs::read(root.path().join("batch/fixture.bin")).unwrap(),
-        BODY
+        body
     );
     assert_eq!(srv.join().unwrap(), Ok(Outcome::PeerReportedSuccess));
 }
