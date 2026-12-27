@@ -1,3 +1,5 @@
+> **review5 更新**：下文 review3/4 安装及混用指令仅供历史复核，已失效。两机需匹配同一审查源码和清单。当前禁止启动，见 [独立审计与前置条件](../NATIVE-SHARE-ACCEPTANCE.md)。
+
 # Independent single-base Wi-Fi Direct calibration (not approved or executed)
 
 This is a validation design, **not a command to generate a certification marker**.
