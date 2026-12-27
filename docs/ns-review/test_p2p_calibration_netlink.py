@@ -39,3 +39,21 @@ class Tests(unittest.TestCase):
         body+=struct.pack("=HHI",8,10,8)
         self.assertFalse(consume(msg(NEWLINK,body),state))
         self.assertTrue(state.original_link_lost)
+
+    def test_finish_drains_idle_and_late_link_without_timeout_polling(self):
+        from unittest.mock import Mock
+        for events,ok in [([],True),([link(7,b"extra")],False)]:
+            sock=Mock()
+            queue=list(events)
+            def receive(*args):
+                sock.setblocking.assert_called_once_with(False)
+                if not queue:raise BlockingIOError()
+                return queue.pop(),[],0,(0,0)
+            sock.recvmsg.side_effect=receive
+            observer=Observer(Observations(4,b"fixture"),armed=True,
+                isolated_owner=lambda:True,deadline=time.monotonic()+10,
+                socket_factory=lambda *args:sock)
+            observer._thread=Mock()
+            observer._thread.is_alive.return_value=False
+            self.assertIs(observer.finish(),ok)
+            sock.close.assert_called_once()

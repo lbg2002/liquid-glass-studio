@@ -132,6 +132,13 @@ class Observer:
         # events racing the final snapshot; bounded overflow/unknown means
         # false. Coordinator must keep exclusive ownership until this ACK.
         if self._thread is not None and not self._thread.is_alive():
+            # Explicit nonblocking mode also disables Python timeout polling
+            # during the drain. An idle queue ends with EAGAIN, not loss.
+            try:self.sock.setblocking(False)
+            except OSError:
+                self.state.mark("lost")
+                self.sock.close()
+                return False
             for _ in range(128):
                 try:data,anc,flags,peer=self.sock.recvmsg(MAX_DATAGRAM,0,socket.MSG_DONTWAIT)
                 except BlockingIOError:break
