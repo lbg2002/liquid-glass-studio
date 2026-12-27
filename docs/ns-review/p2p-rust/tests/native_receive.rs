@@ -106,6 +106,22 @@ fn zip_data(name: &str, body: &[u8]) -> Vec<u8> {
     w.write_all(body).unwrap();
     w.finish().unwrap().into_inner()
 }
+// Android ZipOutputStream writes to a non-seekable HTTP response.
+// CRC and sizes follow the compressed payload in a data descriptor.
+fn streamed_zip() -> Vec<u8> {
+    let mut w = zip::ZipWriter::new_stream(Vec::new());
+    w.start_file(
+        "0/fixture.bin",
+        zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated),
+    )
+    .unwrap();
+    w.write_all(BODY).unwrap();
+    let bytes = w.finish().unwrap().into_inner();
+    assert_ne!(bytes[6] & 8, 0);
+    bytes
+}
+
 fn http_server(
     c: &X509,
     k: &PKey<Private>,
@@ -189,14 +205,11 @@ fn public_reference_wire_two_pinned_tls_sessions_zip_and_checksum() {
         let (http, d) = http_server(
             &c,
             &k,
-            zip_data(
-                if chunked {
-                    "0/fixture.bin"
-                } else {
-                    "fixture.bin"
-                },
-                BODY,
-            ),
+            if chunked {
+                streamed_zip()
+            } else {
+                zip_data("fixture.bin", BODY)
+            },
             chunked,
             true,
         );
@@ -219,7 +232,7 @@ fn bad_hash_traversal_and_changed_certificate_fail_without_publication() {
     let (c, k) = cert();
     let pin = pin(&c);
     let (other, other_key) = cert();
-    for case in 0..3 {
+    for case in 0..5 {
         let (t, h) = root();
         let cancel = AtomicBool::new(false);
         let (ws, w) = ws_server(&c, &k, false);
@@ -228,7 +241,7 @@ fn bad_hash_traversal_and_changed_certificate_fail_without_publication() {
         if case == 0 {
             expected.sha256 = [0; 32]
         }
-        let zip = zip_data(
+        let mut zip = zip_data(
             if case == 1 {
                 "../fixture.bin"
             } else {
@@ -236,6 +249,17 @@ fn bad_hash_traversal_and_changed_certificate_fail_without_publication() {
             },
             BODY,
         );
+        if case == 3 {
+            // Only the local header disagrees. Central name and hash are valid.
+            zip[30..33].copy_from_slice(b"../");
+        }
+        if case == 4 {
+            zip = streamed_zip();
+            let cd =
+                u32::from_le_bytes(zip[zip.len() - 6..zip.len() - 2].try_into().unwrap()) as usize;
+            // Corrupt only the descriptor's size, leaving the data untouched.
+            zip[cd - 1] ^= 1;
+        }
         let (http, d) = if case == 2 {
             http_server(&other, &other_key, zip, false, false)
         } else {
@@ -379,6 +403,8 @@ fn actual_private_trial_entrypoint_scm_rights_loopback_fixture() {
         assert_eq!(ctl.recv(&mut b).unwrap(), 1);
         assert_eq!(&b, b"C");
         let s = TcpStream::connect(ep).unwrap();
+        // Reproduce the flag passed by a Python timeout-mode connector.
+        s.set_nonblocking(true).unwrap();
         let mut data = [b'F', 127, 0, 0, 1, 0, 0];
         data[5..].copy_from_slice(&ep.port().to_be_bytes());
         let mut ancillary = [0usize; 8];

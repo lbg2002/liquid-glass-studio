@@ -3,7 +3,7 @@
 //! Unix datagram with SCM_RIGHTS. No secrets or peer addresses in output.
 use ns01_offline_p2p::{
     native_receive,
-    receive_fixture::{Entry, PrivateRoot},
+    receive_fixture::{Commit, Entry, PrivateRoot},
     session_tls,
 };
 use std::{
@@ -123,6 +123,9 @@ fn request_socket(
     if stream.peer_addr().ok()? != std::net::SocketAddr::V4(remote) {
         return None;
     }
+    // Imported descriptors can carry O_NONBLOCK even if our TcpStream
+    // wrapper is new. SO_RCVTIMEO/SO_SNDTIMEO require blocking I/O.
+    stream.set_nonblocking(false).ok()?;
     Some((DeadlineStream { stream, end }, remote))
 }
 fn run() -> Option<()> {
@@ -235,6 +238,10 @@ fn run() -> Option<()> {
         .receive_expected(s, root, expected, true, "received", &cancel)
         .map_err(|e| println!("HTTPS_BLOCKED={e:?}"))
         .ok()?;
+    if result.commit != Commit::Published {
+        println!("LOCAL_PUBLISHED=true durability=unknown sender_notified=false");
+        return None;
+    }
     println!(
         "LOCAL_PUBLISHED=true sender_notified={}",
         result.sender_notified

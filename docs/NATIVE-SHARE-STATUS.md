@@ -91,3 +91,14 @@ G13 已证失败层是普通 802.11 初始认证超时，尚未达到 4-way/DHCP
 组网事件复核 GO device 与频率，STATUS 独立核对 BSSID。首帧前设置接收端凭据，L2 结束采用 D/X 双向确认，独立 stop-post 成功仍可回滚，但不足以证明测量通过。GO 预留 10 秒让客户端完成 4 秒观察；不足即失败。恢复基线连续匹配至少 1 秒再记录 restored。80/150 秒上限不变。
 
 观察线程停止后显式切换非阻塞模式再排空 netlink 队列，测试覆盖空队列和迟到的新接口。详见 [review5 审计与集中验证门槛](NATIVE-SHARE-ACCEPTANCE.md)。
+
+### 手机发往电脑 · 接收链路复核
+
+本机已安装 review5，28 个 helper 文件内容与审查树相符。用户报告的 SERVICE_MISSING_OR_AMBIGUOUS 出现在反向 STATUS 读取前，无法判断手机发送能力。未更改特权包，未连接手机或启动无线测量。
+
+- Python 超时模式会使交接的连接携带 O_NONBLOCK。合成测试在修复前复现，现移交前和 Rust 接收后均恢复阻塞模式，保留独立超时；发送失败也关闭本地副本。回滚只读核对不再改写未验证的清理结果。无法确认目录持久化时不输出试验成功。
+- 复现 ZIP 本地头文件名与中央目录不一致时仍发送成功状态。现核对两处名称、压缩方法、标志、数据范围及流式描述符。矛盾名称和损坏描述符均不落盘、不回成功。普通 ZIP 和类似 Android ZipOutputStream 的非寻址分块传输均通过。
+- 离线 release 编译通过。原 G6 合成 PNG 275 B，先核对固定 SHA-256，再经真实 TLS/WSS/HTTPS 内存通道收发、原子提交和逐字节比对通过。含此用例的内存通道测试 99/99（排除四项系统 IPC），tests/test_native*.py 26/26。默认 Rust 85/102，另 17 项 EPERM，含修改后的真实 SCM_RIGHTS 测试。此前主机安装脚本的结果不能替代本轮复验。
+- 专项复现时将 NS01_G6_FIXTURE 指向已知合成 PNG，在仓库根目录运行
+  `cargo test --offline --locked --manifest-path docs/ns-review/p2p-rust/Cargo.toml --features memory-loopback --test native_send -- --ignored --exact g6_phone_fixture_round_trip`。不提交 PNG 或本机路径。
+- 尚缺真实系统 IPC 复验、两机 L2 校准、独立恢复证明与手机端点认证。G13 根因没有进一步实机证据，A01～A09 仍全部 BLOCKED。

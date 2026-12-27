@@ -120,3 +120,42 @@ class LocalDisclosedMacFrame(unittest.TestCase):
         for raw in (b"BAD1"+bytes([2,0,0,0,0,7]),b"MAC1"+bytes(6),
                     b"MAC1"+bytes([3,0,0,0,0,7]),b"MAC1"+bytes([2,0,0,0,0,0]),b"MAC1"):
             with self.subTest(n=len(raw)),self.assertRaises(ValueError):trial.disclosed_mac_frame(raw,len(raw))
+
+class ReceiveHandoff(unittest.TestCase):
+    def test_timed_socket_is_blocking_at_transfer_and_local_copy_closes(self):
+        import os, socket
+        from types import SimpleNamespace
+        for fail in (False, True):
+            stream, other = socket.socketpair()
+            with other:
+                stream.settimeout(3)
+                self.assertFalse(os.get_blocking(stream.fileno()))
+                def sendmsg(data, ancillary):
+                    fd = ancillary[0][2][0]
+                    self.assertTrue(os.get_blocking(fd))
+                    if fail:
+                        raise OSError("synthetic")
+                    return len(data[0])
+                def connect():
+                    return stream
+                connect.endpoint = ("192.168.1.1", 4567)
+                ctl = SimpleNamespace(recv=lambda _: b"C", sendmsg=sendmsg)
+                if fail:
+                    with self.assertRaises(OSError):
+                        trial.handoff_socket(ctl, connect)
+                else:
+                    trial.handoff_socket(ctl, connect)
+                self.assertEqual(stream.fileno(), -1)
+
+    def test_snapshot_does_not_promote_pending_cleanup(self):
+        from pathlib import Path
+        from unittest.mock import Mock
+        net = Mock()
+        journal=net.LocalRecoveryJournal.return_value
+        journal.path=Path("/synthetic/rollback-status.json")
+        net._local_snapshot.return_value="a"*64
+        net.PrivateBus.return_value.prop.return_value=[]
+        for state,code in (("pending",2),("unverified",2),("restored",0)):
+            journal.read.return_value={"state":state,"baseline_sha256":"a"*64}
+            self.assertEqual(trial.verify_local(net,journal.path),code)
+        journal.write.assert_not_called()

@@ -73,12 +73,15 @@ def parameter_frame(buf,n,allow_honor=False):
 def handoff_socket(ctl,connect):
     if not ctl.recv(8)==b"C":
         raise ValueError()
-    stream=connect()
-    host,port=connect.endpoint
-    addr=ipaddress.IPv4Address(host)
-    frame=b"F"+addr.packed+struct.pack(">H",port)
-    if ctl.sendmsg([frame],[(socket.SOL_SOCKET,socket.SCM_RIGHTS,array.array("i",[stream.fileno()]))])!=len(frame):
-        raise ValueError()
+    # Python timeout-mode sockets share O_NONBLOCK across SCM_RIGHTS.
+    # The receiver uses blocking TLS with its own per-operation deadlines.
+    # Only the receiver keeps the connection after a successful handoff.
+    with connect() as stream:
+        host,port=connect.endpoint
+        frame=b"F"+ipaddress.IPv4Address(host).packed+struct.pack(">H",port)
+        stream.setblocking(True)
+        if ctl.sendmsg([frame],[(socket.SOL_SOCKET,socket.SCM_RIGHTS,array.array("i",[stream.fileno()]))])!=len(frame):
+            raise ValueError()
 
 def broker(ctl,child,connect,refused=None):
     # Subprocess cannot create its own network sockets. Parent authorizes each
@@ -140,9 +143,11 @@ def verify_local(net,path):
     bus=net.PrivateBus()
     try:ok=not bus.prop(net.ROOT,net.NM,"Checkpoints") and net._local_snapshot(bus)==evidence["baseline_sha256"]
     finally:bus.close()
-    journal.write("restored" if ok else "unverified",evidence["baseline_sha256"])
-    print("LOCAL_ROLLBACK_VERIFIED="+str(ok).lower(),flush=True)
-    return 0 if ok else 2
+    # A later snapshot cannot certify independent watchdog cleanup.
+    verified=ok and evidence["state"]=="restored"
+    print("CURRENT_NETWORK_BASELINE="+("matches" if ok else "unverified"),flush=True)
+    print("LOCAL_ROLLBACK_VERIFIED="+str(verified).lower(),flush=True)
+    return 0 if verified else 2
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)

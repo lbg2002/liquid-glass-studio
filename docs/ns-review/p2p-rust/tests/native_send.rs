@@ -73,27 +73,45 @@ fn session() -> (Session, SessionPin, SocketAddrV4) {
 }
 #[test]
 fn genuine_tls_ws_https_sender_to_existing_receiver_and_digest() {
-    round_trip(BODY);
+    round_trip(BODY, "fixture.bin", "application/octet-stream");
 }
 
 #[test]
 fn multiple_tls_records_and_partial_last_chunk() {
     let body: Vec<u8> = (0..(16 * 65536 + 37)).map(|i| (i % 251) as u8).collect();
-    round_trip(&body);
+    round_trip(&body, "fixture.bin", "application/octet-stream");
 }
 
-fn round_trip(body: &[u8]) {
+#[test]
+#[cfg(feature = "memory-loopback")]
+#[ignore = "requires the local, digest-pinned G6 synthetic fixture"]
+fn g6_phone_fixture_round_trip() {
+    let path = std::env::var_os("NS01_G6_FIXTURE").expect("set NS01_G6_FIXTURE");
+    let mut body = Vec::new();
+    File::open(path)
+        .unwrap()
+        .take(276)
+        .read_to_end(&mut body)
+        .unwrap();
+    assert_eq!(body.len(), 275);
+    let digest: String = sha256(&body).iter().map(|v| format!("{v:02x}")).collect();
+    assert_eq!(
+        digest,
+        "10536d3a049f02a279d53af3f5732838012dc1bc01d8a9cbedde329da2747d4c"
+    );
+    round_trip(&body, "NS01-test-G6.png", "image/png");
+}
+
+fn round_trip(body: &[u8], name: &str, mime: &str) {
     let (s, p, e) = session();
     let expected = Entry {
-        name: "fixture.bin".into(),
+        name: name.into(),
         size: body.len() as u64,
         sha256: sha256(body),
     };
     let mut input = tempfile::tempfile().unwrap();
     input.write_all(body).unwrap();
-    let file =
-        PreparedFile::from_selected(input, expected.clone(), "application/octet-stream", true)
-            .unwrap();
+    let file = PreparedFile::from_selected(input, expected.clone(), mime, true).unwrap();
     let (wc, ws) = pair();
     let (dc, ds) = pair();
     let root = tempfile::tempdir().unwrap();
@@ -109,7 +127,7 @@ fn round_trip(body: &[u8]) {
     });
     let c = AtomicBool::new(false);
     let pending = native_receive::open(&p, e, wc, &c).unwrap();
-    assert_eq!(pending.offered_file(), ("fixture.bin", body.len() as u64));
+    assert_eq!(pending.offered_file(), (name, body.len() as u64));
     let outcome = pending
         .receive_expected(
             dc,
@@ -123,7 +141,7 @@ fn round_trip(body: &[u8]) {
     assert_eq!(outcome.commit, Commit::Published);
     assert!(outcome.sender_notified);
     assert_eq!(
-        fs::read(root.path().join("batch/fixture.bin")).unwrap(),
+        fs::read(root.path().join("batch").join(name)).unwrap(),
         body
     );
     assert_eq!(srv.join().unwrap(), Ok(Outcome::PeerReportedSuccess));

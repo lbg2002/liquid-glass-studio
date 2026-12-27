@@ -170,7 +170,7 @@ impl<S: Read + Write> Pending<'_, S> {
         tls.flush().map_err(|_| Error::Io)?;
         let mut archive = tempfile::tempfile().map_err(|_| Error::Io)?;
         read_archive(&mut BufReader::new(tls), &mut archive, self.pin, cancel)?;
-        single_entry_zip_preflight(&mut archive)?;
+        single_entry_zip_preflight(&mut archive, &expected.name)?;
         archive.seek(SeekFrom::Start(0)).map_err(|_| Error::Io)?;
         let mut zip = zip::ZipArchive::new(archive).map_err(|_| Error::Archive)?;
         if zip.len() != 1 {
@@ -308,7 +308,7 @@ pub fn open<'a, S: Read + Write>(
 }
 /// This minimal 4 MiB single-file trial does not need ZIP64, split archives
 /// or comments. Check the fixed EOCD before allowing library allocation.
-fn single_entry_zip_preflight(archive: &mut (impl Read + Seek)) -> Result<()> {
+fn single_entry_zip_preflight(archive: &mut (impl Read + Seek), expected: &str) -> Result<()> {
     let size = archive.seek(SeekFrom::End(0)).map_err(|_| Error::Io)?;
     if !(22..=MAX_ARCHIVE).contains(&size) {
         return Err(Error::Archive);
@@ -327,6 +327,74 @@ fn single_entry_zip_preflight(archive: &mut (impl Read + Seek)) -> Result<()> {
     let cd_offset = u32::from_le_bytes(end[16..20].try_into().unwrap()) as u64;
     if cd_size < 46 || cd_size > 65536 || cd_offset.checked_add(cd_size) != Some(size - 22) {
         return Err(Error::Archive);
+    }
+    // A ZIP reader may present only the central name. Require both raw
+    // names to describe the same approved file before decompressing it.
+    let mut central = [0u8; 46];
+    let mut local = [0u8; 30];
+    archive
+        .seek(SeekFrom::Start(cd_offset))
+        .map_err(|_| Error::Io)?;
+    archive
+        .read_exact(&mut central)
+        .map_err(|_| Error::Archive)?;
+    let field = |two: &[u8]| u16::from_le_bytes([two[0], two[1]]) as usize;
+    let n = field(&central[28..30]);
+    if &central[..4] != b"PK\x01\x02"
+        || central[34..36] != [0; 2]
+        || central[42..46] != [0; 4]
+        || !(1..=222).contains(&n)
+        || 46 + n + field(&central[30..32]) + field(&central[32..34]) != cd_size as usize
+    {
+        return Err(Error::Archive);
+    }
+    let mut name = vec![0; n];
+    archive.read_exact(&mut name).map_err(|_| Error::Archive)?;
+    if name != expected.as_bytes() && name != format!("0/{expected}").as_bytes() {
+        return Err(Error::Archive);
+    }
+    archive.seek(SeekFrom::Start(0)).map_err(|_| Error::Io)?;
+    archive.read_exact(&mut local).map_err(|_| Error::Archive)?;
+    let payload = 30 + n + field(&local[28..30]);
+    let compressed = u32::from_le_bytes(central[20..24].try_into().unwrap()) as u64;
+    if &local[..4] != b"PK\x03\x04"
+        || local[6..10] != central[8..12]
+        || field(&local[26..28]) != n
+        || payload as u64 + compressed > cd_offset
+    {
+        return Err(Error::Archive);
+    }
+    let mut local_name = vec![0; n];
+    archive
+        .read_exact(&mut local_name)
+        .map_err(|_| Error::Archive)?;
+    if local_name != name {
+        return Err(Error::Archive);
+    }
+    // Accept signed or unsigned streaming descriptors, but no extra
+    // hidden records between the sole entry and the central directory.
+    let end_of_data = payload as u64 + compressed;
+    let gap = cd_offset - end_of_data;
+    if local[6] & 8 == 0 {
+        if gap != 0 || local[14..26] != central[16..28] {
+            return Err(Error::Archive);
+        }
+    } else {
+        if !matches!(gap, 12 | 16) {
+            return Err(Error::Archive);
+        }
+        archive
+            .seek(SeekFrom::Start(end_of_data))
+            .map_err(|_| Error::Io)?;
+        let mut descriptor = vec![0; gap as usize];
+        archive
+            .read_exact(&mut descriptor)
+            .map_err(|_| Error::Archive)?;
+        if (gap == 16 && &descriptor[..4] != b"PK\x07\x08")
+            || descriptor[descriptor.len() - 12..] != central[16..28]
+        {
+            return Err(Error::Archive);
+        }
     }
     Ok(())
 }
