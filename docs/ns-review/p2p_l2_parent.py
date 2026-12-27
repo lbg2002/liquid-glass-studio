@@ -15,16 +15,21 @@ from p2p_l2_runtime import peer_wire,peer_from_wire
 from p2p_calibration_netlink import Observer,Observations
 
 def installed_measurement():
+    # Reject stale review3/4 installations before consent and handoff.
+    # This unprivileged comparison cannot authorize root execution.
+    import hashlib
+    from privileged_install_guard import ROOT, _manifest, _read_trusted, Refused
     try:
-        paths=[Path(HELPER),Path(HELPER).with_name("p2p_l2_runtime.py"),Path(HELPER).with_name("SHA256SUMS")]
-        for path in paths:
-            for p in (path,*path.parents):
-                s=os.lstat(p)
-                if s.st_uid!=0 or s.st_mode&0o022:return False
-                if p==path and not stat.S_ISREG(s.st_mode):return False
-                if p!=path and not stat.S_ISDIR(s.st_mode):return False
+        manifest = _manifest(_read_trusted(ROOT/"SHA256SUMS",4096))
+        for name, expected in manifest.items():
+            installed = _read_trusted(ROOT/name,1024*1024)
+            if hashlib.sha256(installed).hexdigest() != expected:
+                return False
+            if installed != Path(__file__).with_name(name).read_bytes():
+                return False
         return True
-    except OSError:return False
+    except (OSError, Refused):
+        return False
 
 def _observer_main(pipe,name,index,deadline):
     # Spawn, not fork: no parent credential memory inherited. This separate

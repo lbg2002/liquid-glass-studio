@@ -1,8 +1,12 @@
 """Offline parser for public Wi-Fi Direct vendor information elements.
 No scan or radio operations. Never log input. P2P ID is an AP candidate
 binding, not authenticated TLS identity."""
-from owned_p2p import require,Refused
 import re
+
+def require(condition):
+    # Keep the privileged IE decoder independent of user-side NM code.
+    if not condition:
+        raise ValueError("BssIeInvalid")
 
 OUI=b'\x50\x6f\x9a\x09'
 

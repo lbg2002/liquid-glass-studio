@@ -89,7 +89,7 @@ class Channel:
             need(self.sock.send(command)==len(command),"ControlSendFailed")
         except (OSError,TimeoutError):raise ControlError("ControlSendFailed") from None
 
-    def recv(self,deadline):
+    def recv(self,deadline,*,allow_empty=False):
         self.check()
         remaining=deadline-time.monotonic();need(remaining>0,"ControlTimeout")
         self.sock.settimeout(remaining)
@@ -104,7 +104,7 @@ class Channel:
                 items=array.array("i");items.frombytes(value[:len(value)//items.itemsize*items.itemsize])
                 for fd in items:os.close(fd)
                 unexpected=True
-        need(not unexpected and not flags&(socket.MSG_TRUNC|socket.MSG_CTRUNC) and bool(data),"ControlReplyInvalid")
+        need(not unexpected and not flags&(socket.MSG_TRUNC|socket.MSG_CTRUNC) and (allow_empty or bool(data)),"ControlReplyInvalid")
         creds=[x for level,kind,x in anc if level==socket.SOL_SOCKET and kind==socket.SCM_CREDENTIALS]
         need(len(creds)==1 and len(creds[0])==struct.calcsize("3i"),"ControlCredentialsMissing")
         sender_pid,sender_uid,_=struct.unpack("3i",creds[0])
@@ -114,7 +114,13 @@ class Channel:
 
     def request(self,command,deadline):
         self.send(command,deadline)
-        return self.recv(deadline)
+        # Stock 2.11 sends a credential-bearing zero-length datagram for
+        # a cache miss, empty station list, or end of that list. Never
+        # treat an empty event, ACK, timeout or foreign packet as a reply.
+        empty = command == b"STA-FIRST" or re.fullmatch(
+            rb"(?:BSS|STA-NEXT) (?:[0-9a-f]{2}:){5}[0-9a-f]{2}", command
+        ) is not None
+        return self.recv(deadline,allow_empty=empty)
 
     def close(self):
         if self.sock is not None:

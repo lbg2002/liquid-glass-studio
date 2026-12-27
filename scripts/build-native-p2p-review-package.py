@@ -22,7 +22,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="liquidsend-p2p-review-build-") as tmp:
         root=Path(tmp);meta=root/"DEBIAN";meta.mkdir()
         (meta/"control").write_text("""Package: liquidsend-native-p2p-experimental
-Version: 0.1.0~review4
+Version: 0.1.0~review5
 Section: utils
 Priority: optional
 Architecture: all

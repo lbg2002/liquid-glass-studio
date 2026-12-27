@@ -104,3 +104,44 @@ class WireTests(unittest.TestCase):
                 self.assertEqual(list(clients.iterdir()),[])
             finally:f.close()
 if __name__=="__main__":unittest.main()
+
+class StockReplies(unittest.TestCase):
+    def wire(self, replies, pid=41):
+        from unittest.mock import Mock
+        ch=object.__new__(m.Channel)
+        ch.pid=41
+        ch.uid=0
+        ch.check=Mock()
+        ch.sock=Mock()
+        ch.sock.send.side_effect=len
+        credentials=[(socket.SOL_SOCKET,socket.SCM_CREDENTIALS,m.struct.pack("3i",pid,0,0))]
+        ch.sock.recvmsg.side_effect=[(data,credentials,0,None) for data in replies]
+        ctrl=object.__new__(m.PrivateWpaControl)
+        ctrl.requests=ch
+        return ctrl
+
+    def test_empty_station_list_then_one_authorized_peer(self):
+        from p2p_l2_measurement import _station_state
+        mac="02:00:00:00:00:01"
+        row=mac.encode()+b"\nflags=[AUTH][ASSOC][AUTHORIZED]\n"
+        c=self.wire([b"",row,b""])
+        self.assertFalse(_station_state(c,mac))
+        self.assertTrue(_station_state(c,mac))
+        for failure in (b"FAIL\n",b"02:00:00:00:00:02\n"):
+            with self.assertRaises(RuntimeError):
+                _station_state(self.wire([row,failure]),mac)
+
+    def test_empty_cache_allows_only_one_authorized_scan(self):
+        from isolated_p2p_control import targeted_bss
+        c=self.wire([b"",b"OK\n",b"bssid=02:00:00:00:00:02\nfreq=2412\nage=0\n"
+                     b"flags=[WPA2-PSK-CCMP][P2P]\nie=00094449524543542d4162dd12506f9a090202000001030600020000000001"])
+        c.event=lambda deadline:b"<3>CTRL-EVENT-SCAN-RESULTS"
+        self.assertEqual(targeted_bss(c,ssid=b"DIRECT-Ab",bssid="02:00:00:00:00:02",
+            offered_mac="02:00:00:00:00:01",freq=2412,owner_guard=lambda:True,
+            allow_directed_scan=True),"02:00:00:00:00:01")
+        self.assertEqual(c.requests.sock.send.call_count,3)
+
+    def test_empty_still_requires_credentials_and_exact_command(self):
+        for cmd,pid in [(b"STA-FIRST",42),(b"PING",41),(b"BSS FIRST",41),(b"STATUS",41)]:
+            with self.assertRaises(m.ControlError):
+                self.wire([b""],pid).request(cmd)

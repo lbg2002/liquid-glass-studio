@@ -81,12 +81,13 @@ class L2:
 def _station_state(c,expected):
     """Only the exact authorized client may join the ephemeral GO.
     No PSK or raw station table is emitted."""
-    first=c.request(b"STA-FIRST").strip()
-    if first==b"FAIL" or not first:return False
+    first=c.request(b"STA-FIRST")
+    if first==b"":return False
+    must(first.strip() not in (b"",b"FAIL"),"CalibrationObserverUnverified")
     rows=first.splitlines();actual=addr(rows[0].decode("ascii"))
     must(actual==addr(expected),"CalibrationForeignStation")
-    following=c.request(b"STA-NEXT "+actual.encode()).strip()
-    must(following in (b"",b"FAIL"),"CalibrationForeignStation")
+    following=c.request(b"STA-NEXT "+actual.encode())
+    must(following==b"","CalibrationForeignStation")
     flags=[x for x in rows[1:] if x.startswith(b"flags=")]
     return len(flags)==1 and all(x in flags[0] for x in (b"[AUTH]",b"[ASSOC]",b"[AUTHORIZED]"))
 

@@ -19,3 +19,27 @@ class TestGuard(unittest.TestCase):
     def test_root_required(self):
         with patch.object(n.os,"geteuid",return_value=1000),patch.object(n,"_read_trusted",side_effect=AssertionError),self.assertRaises(n.Refused):
             n.verify_install()
+
+    def test_packaged_client_resolves_distinct_go_device_without_checkout(self):
+        from pathlib import Path
+        import tempfile, shutil, subprocess, sys
+        # Mirror exactly the DEB payload. A checkout on sys.path can mask
+        # a missing lazy import until after the original Wi-Fi is released.
+        with tempfile.TemporaryDirectory() as root:
+            for name in n.FILES:
+                shutil.copyfile(Path(__file__).with_name(name), Path(root)/name)
+            subprocess.run([sys.executable, "-I", "-B", "-c", """
+import sys
+sys.path.insert(0, sys.argv[1])
+import p2p_l2_runtime, p2p_helper_runtime
+from isolated_p2p_control import targeted_bss
+class Control:
+    def request(self, cmd):
+        assert cmd == b'BSS 02:00:00:00:00:02'
+        return (b'bssid=02:00:00:00:00:02\\nfreq=2412\\nage=0\\n'
+                b'flags=[WPA2-PSK-CCMP][P2P]\\n'
+                b'ie=00094449524543542d4162dd12506f9a090202000001030600020000000001')
+go = targeted_bss(Control(), ssid=b'DIRECT-Ab', bssid='02:00:00:00:00:02',
+                  offered_mac='02:00:00:00:00:01', freq=2412, owner_guard=lambda: True)
+assert go == '02:00:00:00:00:01'
+""",root],check=True,timeout=5)
