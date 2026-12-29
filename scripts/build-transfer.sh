@@ -7,6 +7,10 @@ else
     LIQUID_TRANSFER_BUILD_SHA=source
 fi
 export LIQUID_TRANSFER_BUILD_SHA
+# GUI and login sessions may not source the user's Rust environment.
+if ! command -v cargo >/dev/null 2>&1 && [[ -x "$HOME/.cargo/bin/cargo" ]]; then
+    export PATH="$HOME/.cargo/bin:$PATH"
+fi
 cargo build --release --locked --manifest-path transfer/Cargo.toml
 mkdir -p libexec
 tmp=$(mktemp libexec/.liquid-transfer.XXXXXX)

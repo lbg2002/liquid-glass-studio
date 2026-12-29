@@ -178,8 +178,28 @@ class Maintenance:
         if UUID in self._run(['gnome-extensions','list','--enabled']).splitlines():raise PolicyError('Disable Liquid Glass Studio extension first')
         if AgentMonitor(self.store).sessions():raise PolicyError('Close running local MCP hosts first')
         if self.active_components():raise PolicyError('Close Liquid Glass settings, Drop Hub, local CLI and browser hosts first')
+    def transfer_ready(self,sha):
+        # Build identifiers are required even when only the UI changed: the
+        # runtime deliberately rejects stale/missing transfer components.
+        binary=self.root/'libexec/liquid-transfer'
+        try:
+            return (binary.is_file() and not binary.is_symlink() and
+                    os.access(binary,os.X_OK) and
+                    binary.with_suffix('.rev').read_text().strip()==sha)
+        except (OSError,UnicodeError):
+            return False
     def compile(self):
         self._run(['glib-compile-schemas','--strict',str(self.root/'extension/schemas')])
+    def ensure_transfer(self,*,allow_build=True):
+        if (self.root/'transfer/Cargo.toml').is_file():
+            sha=self.checkout()
+            if not self.transfer_ready(sha) and allow_build:
+                try:
+                    self._run(['/bin/bash',str(self.root/'scripts/build-transfer.sh')],timeout=900)
+                except PolicyError as exc:
+                    raise PolicyError('传输服务构建失败，请检查 Rust、网络及依赖；不会确认本次更新') from exc
+            if self.checkout()!=sha or not self.transfer_ready(sha):
+                raise PolicyError('传输服务缺失或与当前版本不匹配；不会确认本次更新')
     def switch(self,sha):
         self.git('switch','--detach','--no-overwrite-ignore',sha,timeout=60)
         self.compile()
@@ -196,10 +216,14 @@ class Maintenance:
                 self.switch(state['target'])
                 if after_switch is not None:
                     after_switch()
+                # Full release updates already install the verified binary;
+                # only the legacy Git path may compile. Never hide a bad
+                # package by silently substituting an unverified build.
+                self.ensure_transfer(allow_build=after_switch is None)
             except (PolicyError, OSError):
                 # Restore only when no external edits have appeared.
                 if self.clean() in (state['previous'],state['target']):
-                    self.switch(state['previous']);state['phase']='staged';self._save(state)
+                    self.switch(state['previous']);self.ensure_transfer();state['phase']='staged';self._save(state)
                 raise
             state['phase']='applied';self._save(state);return state
     def rollback(self,expected_target=None):
@@ -212,6 +236,7 @@ class Maintenance:
             self.require_quiet()
             state['phase']='rolling-back';self._save(state)
             self.switch(state['previous'])
+            self.ensure_transfer()
             state['phase']='staged';self._save(state);return state
 
     def last_result(self):

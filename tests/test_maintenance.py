@@ -96,6 +96,81 @@ class TestMaintenance(unittest.TestCase):
             with self.assertRaises(PolicyError):self.m.apply()
         self.assertEqual(self.git('rev-parse','HEAD'),self.old)
         self.assertEqual(self.m.status()['state']['phase'],'staged')
+    def transfer_fixture(self, fail=False, bad_stamp=False):
+        # Real Git commits with a small synthetic builder; no cargo/network.
+        self.git('switch','main')
+        (self.root/'transfer').mkdir(exist_ok=True)
+        (self.root/'transfer/Cargo.toml').write_text('[package]\nname = "fixture"\n')
+        (self.root/'scripts').mkdir(exist_ok=True)
+        (self.root/'.gitignore').write_text('extension/schemas/gschemas.compiled\n/libexec/\n')
+        script=self.root/'scripts/build-transfer.sh'
+        script.write_text('set -eu\nmkdir -p libexec\nprintf x > libexec/liquid-transfer\nchmod 755 libexec/liquid-transfer\n'+
+            ('echo stale > libexec/liquid-transfer.rev\n' if bad_stamp else 'git rev-parse HEAD > libexec/liquid-transfer.rev\n') if not fail else 'exit 1\n')
+        self.commit('3.0.1')
+        self.new=self.git('rev-parse','HEAD');self.git('tag','v3.0.1')
+        self.git('switch','--detach',self.old)
+        self.m.release=lambda:'v3.0.1'
+    def test_transfer_built_on_upgrade_and_verified(self):
+        self.transfer_fixture()
+        self.m.stage()
+        self.assertEqual(self.m.apply()['phase'],'applied')
+        self.assertTrue(self.m.transfer_ready(self.new))
+        self.assertEqual(self.m.rollback()['phase'],'staged')
+        self.assertEqual(self.git('rev-parse','HEAD'),self.old)
+    def test_transfer_rollback_rebuilds_previous_revision(self):
+        self.transfer_fixture()
+        # Install an earlier transfer-capable checkout before staging.
+        self.git('switch','--detach',self.old)
+        (self.root/'transfer').mkdir()
+        (self.root/'transfer/Cargo.toml').write_text('[package]\nname = "oldfixture"\n')
+        (self.root/'scripts').mkdir()
+        (self.root/'.gitignore').write_text('extension/schemas/gschemas.compiled\n/libexec/\n')
+        (self.root/'scripts/build-transfer.sh').write_text('set -eu\nmkdir -p libexec\nprintf old > libexec/liquid-transfer\nchmod 755 libexec/liquid-transfer\ngit rev-parse HEAD > libexec/liquid-transfer.rev\n')
+        self.commit('2.9.3-rc.2');self.old=self.git('rev-parse','HEAD')
+        self.m.compile()
+        self.m.ensure_transfer()
+        self.assertTrue(self.m.transfer_ready(self.old))
+        self.m.stage()
+        self.assertEqual(self.m.apply()['phase'],'applied')
+        self.assertTrue(self.m.transfer_ready(self.new))
+        self.assertEqual(self.m.rollback()['phase'],'staged')
+        self.assertTrue(self.m.transfer_ready(self.old))
+        self.assertEqual((self.root/'libexec/liquid-transfer').read_text(),'old')
+    def test_verified_package_without_cargo(self):
+        self.transfer_fixture(fail=True)
+        self.m.stage()
+        def install_prebuilt():
+            binary=self.root/'libexec/liquid-transfer'
+            binary.parent.mkdir(exist_ok=True)
+            binary.write_text('verified package')
+            binary.chmod(0o755)
+            binary.with_suffix('.rev').write_text(self.new)
+        self.assertEqual(self.m.apply(after_switch=install_prebuilt)['phase'],'applied')
+        self.assertTrue(self.m.transfer_ready(self.new))
+    def test_package_wrong_revision_does_not_fallback_to_build(self):
+        self.transfer_fixture()
+        self.m.stage()
+        def install_invalid():
+            binary=self.root/'libexec/liquid-transfer'
+            binary.parent.mkdir(exist_ok=True)
+            binary.write_text('bad package')
+            binary.chmod(0o755)
+            binary.with_suffix('.rev').write_text('wrong')
+        with self.assertRaises(PolicyError):self.m.apply(after_switch=install_invalid)
+        self.assertEqual(self.git('rev-parse','HEAD'),self.old)
+        self.assertEqual(self.m.status()['state']['phase'],'staged')
+    def test_transfer_build_failure_rolls_back(self):
+        self.transfer_fixture(fail=True)
+        self.m.stage()
+        with self.assertRaises(PolicyError): self.m.apply()
+        self.assertEqual(self.git('rev-parse','HEAD'),self.old)
+        self.assertEqual(self.m.status()['state']['phase'],'staged')
+    def test_transfer_stale_stamp_refuses_update(self):
+        self.transfer_fixture(bad_stamp=True)
+        self.m.stage()
+        with self.assertRaises(PolicyError): self.m.apply()
+        self.assertEqual(self.git('rev-parse','HEAD'),self.old)
+        self.assertEqual(self.m.status()['state']['phase'],'staged')
     def test_quiet_required(self):
         real=Maintenance(self.root,self.store,release=lambda:'v3.0.0')
         with patch.object(real,'_run',return_value=UUID):

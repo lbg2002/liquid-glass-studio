@@ -110,6 +110,8 @@ class Updates(unittest.TestCase):
             git('add', '.')
             git('-c', 'user.name=QA', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'fixture')
             return git('rev-parse', 'HEAD')
+        (self.root/'transfer').mkdir()
+        (self.root/'transfer/Cargo.toml').write_text('[package]\nname = "fixture"\n')
         before = commit()
         for name in ('app/main.py', 'extension/metadata.json'):
             shutil.copy2(self.new/name, self.root/name)
